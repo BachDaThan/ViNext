@@ -55,7 +55,7 @@ jobs:
             echo "## Genesis Guardian Bot Report"
             echo ""
             if [ -f build/genesis_stage2 ]; then
-              echo "- **Self-Hosted Compiler (`genesis_stage2`)**: $(wc -c < build/genesis_stage2) bytes"
+              echo "- **Self-Hosted Compiler (\`genesis_stage2\`)**: $(wc -c < build/genesis_stage2) bytes"
               echo "- **Stage 1 SHA-256**: \`$(sha256sum build/genesis_stage1 | awk '{print $1}')\`"
               echo "- **Stage 2 SHA-256**: \`$(sha256sum build/genesis_stage2 | awk '{print $1}')\`"
               echo "- **Stage 3 SHA-256**: \`$(sha256sum build/genesis_stage3 | awk '{print $1}')\`"
@@ -72,9 +72,15 @@ jobs:
             fi
             if [ -f build/soar_gems_test.json ]; then
               node -e '
-                const s = JSON.parse(require("fs").readFileSync("build/soar_gems_test.json","utf8"));
+                const fs = require("fs");
+                const s = JSON.parse(fs.readFileSync("build/soar_gems_test.json","utf8"));
                 const ver = s.soar_gems.filter(g => g.verified).length;
-                console.log(`- **SOAR Gems (E-Graph + STOKE)**: ${ver}/${s.soar_gems.length} verified, BLAKE3 \`${s.blake3}\``);
+                let committed = "";
+                if (fs.existsSync("core/soar_gems.json")) {
+                  const c = JSON.parse(fs.readFileSync("core/soar_gems.json","utf8"));
+                  committed = ` | committed \`core/soar_gems.json\`: ${c.soar_gems.filter(g => g.verified).length}/${c.soar_gems.length} verified (\`${c.blake3.slice(0,12)}...\`)`;
+                }
+                console.log(`- **SOAR Gems (E-Graph + STOKE)**: fast smoke ${ver}/${s.soar_gems.length} verified${committed}`);
               '
             fi
             PG_LINE=$(grep '\[proofgrid\] Tier-2' build/ci_report.txt 2>/dev/null | tail -n 1 || true)
