@@ -60,6 +60,21 @@ cmp build/test_std_s0 build/test_std_s2
 cmp build/v2_vi_s0 build/v2_vi_s2
 ./build/v2_vi_s2
 
+echo "=== v3.0 Dead-Function Elimination (DCE) Check on std.vn Import ==="
+printf 'import "std.vn";\nfn unused_heavy(n: i64) -> i64 { if (n <= 1) { return n; } return unused_heavy(n - 1) + unused_heavy(n - 2); }\nfn main() -> i64 { print_int(abs_i64(-42)); return 0; }\n' > build/dce_check.vn
+./build/genesis_stage0 build/dce_check.vn -o build/dce_s0 --tiny
+./build/genesis_compiler build/dce_check.vn -o build/dce_s2 --tiny
+cmp build/dce_s0 build/dce_s2
+test "$(./build/dce_s2)" = "42"
+DCE_SZ=$(wc -c < build/dce_s2)
+V2_SZ=$(wc -c < build/v2_vi_s2)
+echo "[dce] import std.vn + abs_i64(-42) + dead fn -> ${DCE_SZ} bytes (Stage 0 == Stage 2, expect < 1024 B)"
+echo "[dce] v2_showcase_vi.vn -> ${V2_SZ} bytes (down from 23920 B pre-DCE)"
+if [ "$DCE_SZ" -ge 1024 ]; then
+    echo "FAIL: DCE binary too large (${DCE_SZ} bytes >= 1024)" >&2
+    exit 1
+fi
+
 echo "=== Require Contract Trap Check (expect exit 42) ==="
 printf 'fn main() { require(1 == 2); return 0; }\n' > build/bad_req.vn
 ./build/genesis_compiler build/bad_req.vn -o build/bad_req --tiny

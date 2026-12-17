@@ -40,11 +40,11 @@ $(BUILD)/genesis_compiler: $(BUILD)/genesis_stage0 core/selfhost/genesis.vn
 	cp $(BUILD)/genesis_stage2 $@
 	chmod +x $@
 
-$(BUILD)/evolve_engine: core/cache_blake3.c core/egraph.c core/diff_fuzz.c core/evolve_engine.c | $(BUILD)
-	$(CC) $(CFLAGS) $^ -lm -o $@
+$(BUILD)/evolve_engine: core/cache_blake3.c core/egraph.c core/diff_fuzz.c core/evolve_engine.c core/evolve_isa.h | $(BUILD)
+	$(CC) $(CFLAGS) $(filter %.c,$^) -lm -o $@
 
-$(BUILD)/proofgrid_node: $(PG_SRC) | $(BUILD)
-	$(CC) $(CFLAGS) -pthread $^ -lm -o $@
+$(BUILD)/proofgrid_node: $(PG_SRC) targets/proofgrid_proto.h core/evolve_isa.h security/security.h | $(BUILD)
+	$(CC) $(CFLAGS) -pthread $(filter %.c,$^) -lm -o $@
 
 $(BUILD)/genesis_cli: core/genesis_cli.c core/cache_blake3.c core/smt.c $(GRAM_LIB) targets/emit_backends.c | $(BUILD)
 	$(CC) $(CFLAGS) $^ -o $@
@@ -115,14 +115,16 @@ test: all
 	bash tests/test_esp32_syntax.sh
 	! ./$(BUILD)/proofgrid_node selftest 2>/dev/null
 	./$(BUILD)/proofgrid_node selftest --opt-in
+	rm -f $(BUILD)/pg_ci.trust
 	./$(BUILD)/proofgrid_node keygen --seed ci-node --out-key $(BUILD)/pg_ci.key --append-trust $(BUILD)/pg_ci.trust >/dev/null
 	./$(BUILD)/proofgrid_node emit-demo --out-dir $(BUILD)/pg_shards >/dev/null
 	./$(BUILD)/proofgrid_node solve-shard --opt-in --key $(BUILD)/pg_ci.key --in $(BUILD)/pg_shards/shard_1_mezo.shard --out $(BUILD)/pg_shards/shard_1_mezo.receipt >/dev/null
 	./$(BUILD)/proofgrid_node verify --trust $(BUILD)/pg_ci.trust --shard $(BUILD)/pg_shards/shard_1_mezo.shard --receipt $(BUILD)/pg_shards/shard_1_mezo.receipt >/dev/null
+	node tests/test_v3_cloud.mjs
 	node targets/test_wasm.mjs
 	node mcp/test_mcp.mjs
 	@echo "========================================"
-	@echo "ALL 9 DIRECTORIES + v2.0 SUITE: PASS"
+	@echo "ALL 9 DIRECTORIES + v3.0 SUITE: PASS"
 	@echo "========================================"
 
 asan: | $(BUILD)

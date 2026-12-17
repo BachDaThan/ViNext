@@ -13,7 +13,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#define GENESIS_VERSION "0.2.0-vinext"
+#define GENESIS_VERSION "0.3.0-vinext"
 #define ELF_VADDR       0x400000ULL
 #define HDR_SIZE        176
 #define DEFAULT_BSS     851968  /* 832 KB (< 1 MB total footprint with text) */
@@ -106,6 +106,8 @@ static uint8_t  namebuf[MAX_NAMEBUF];
 static int64_t  namebuf_len;
 
 static int64_t  fn_noff[MAX_SYMS], fn_nlen[MAX_SYMS], fn_lbl[MAX_SYMS], fn_defined[MAX_SYMS], fn_rtype[MAX_SYMS];
+static int64_t  fn_ls[MAX_SYMS], fn_le[MAX_SYMS];
+static uint8_t  fn_used[MAX_SYMS];
 static int64_t  fn_cnt;
 
 static int64_t  gl_noff[MAX_SYMS], gl_nlen[MAX_SYMS], gl_stype[MAX_SYMS];
@@ -129,7 +131,7 @@ static char     base_dir[512];
 
 static int64_t  loop_brk[MAX_LOOP], loop_cnt_lbl[MAX_LOOP], loop_sp;
 
-static int64_t  opt_folded, opt_eliminated;
+static int64_t  opt_folded, opt_eliminated, opt_dead_fns;
 
 static void die(const char *msg) {
     fprintf(stderr, "genesis0: line %lld: %s\n", (long long)lex_line, msg);
@@ -1213,6 +1215,68 @@ static void emit_cmp(uint8_t setcc) {
     eb(0x50);                           /* push rax */
 }
 
+static int64_t find_fn_by_lbl(int64_t lbl) {
+    for (int64_t i = 0; i < fn_cnt; i++) {
+        if (fn_lbl[i] == lbl) return i;
+    }
+    return -1;
+}
+
+/* Linker-level Dead-Function Elimination (reachability from main) */
+static void dce_lir(int64_t main_idx) {
+    for (int64_t i = 0; i < fn_cnt; i++) { fn_used[i] = 0; fn_ls[i] = -1; fn_le[i] = -1; }
+    for (int64_t i = 0; i < lir_len; ) {
+        if (lir_op[i] == LIR_LABEL && i + 1 < lir_len && lir_op[i + 1] == LIR_FUNC_BEGIN) {
+            int64_t fi = find_fn_by_lbl(lir_arg[i]);
+            int64_t j = i + 2;
+            while (j < lir_len && lir_op[j] != LIR_FUNC_END) j++;
+            if (j < lir_len) j++;
+            if (fi >= 0) { fn_ls[fi] = i; fn_le[fi] = j; }
+            i = j;
+        } else {
+            i++;
+        }
+    }
+    fn_used[main_idx] = 1;
+    int64_t changed = 1;
+    while (changed) {
+        changed = 0;
+        for (int64_t fi = 0; fi < fn_cnt; fi++) {
+            if (fn_used[fi] == 1) {
+                fn_used[fi] = 2;
+                int64_t s = fn_ls[fi], e = fn_le[fi];
+                for (int64_t k = s; k < e; k++) {
+                    if (lir_op[k] == LIR_CALL) {
+                        int64_t ci = lir_arg[k] & 0xfffff;
+                        if (ci >= 0 && ci < fn_cnt && fn_used[ci] == 0) {
+                            fn_used[ci] = 1;
+                            changed = 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    int64_t w = 0;
+    for (int64_t i = 0; i < lir_len; ) {
+        if (lir_op[i] == LIR_LABEL && i + 1 < lir_len && lir_op[i + 1] == LIR_FUNC_BEGIN) {
+            int64_t fi = find_fn_by_lbl(lir_arg[i]);
+            int64_t e = (fi >= 0 && fn_le[fi] > i) ? fn_le[fi] : i + 1;
+            if (fi >= 0 && fn_used[fi] != 0) {
+                for (int64_t k = i; k < e; k++) {
+                    lir_op[w] = lir_op[k]; lir_arg[w] = lir_arg[k]; w++;
+                }
+            } else {
+                opt_dead_fns++;
+            }
+            i = e;
+        } else {
+            lir_op[w] = lir_op[i]; lir_arg[w] = lir_arg[i]; w++; i++;
+        }
+    }
+    lir_len = w;
+}
+
 static void compile_to_elf(const char *out_path, uint64_t bss_size) {
     int64_t main_idx = find_fn_cstr("main");
     if (main_idx < 0 || !fn_defined[main_idx]) die("missing main() function");
@@ -1221,6 +1285,13 @@ static void compile_to_elf(const char *out_path, uint64_t bss_size) {
             fprintf(stderr, "genesis0: undefined function '%.*s'\n", (int)fn_nlen[i], (char *)(namebuf + fn_noff[i]));
             exit(1);
         }
+    }
+    dce_lir(main_idx);
+
+    int64_t need_pstr = 0, need_pint = 0;
+    for (int64_t i = 0; i < lir_len; i++) {
+        if (lir_op[i] == LIR_PRINT_STR) need_pstr = 1;
+        else if (lir_op[i] == LIR_PRINT_INT) need_pint = 1;
     }
 
     /* _start */
@@ -1234,10 +1305,10 @@ static void compile_to_elf(const char *out_path, uint64_t bss_size) {
     eb(0xb8); e32(60);                  /* mov eax, 60 (SYS_exit) */
     eb(0x0f); eb(0x05);                 /* syscall */
 
-    int64_t rt_pstr_off = code_len;
-    emit_rt_print_str();
-    int64_t rt_pint_off = code_len;
-    emit_rt_print_int();
+    int64_t rt_pstr_off = 0;
+    if (need_pstr) { rt_pstr_off = code_len; emit_rt_print_str(); }
+    int64_t rt_pint_off = 0;
+    if (need_pint) { rt_pint_off = code_len; emit_rt_print_int(); }
 
     int64_t active_nparams = 0;
     /* Pass 1: lower Omni-LIR to x86-64 */
@@ -1507,7 +1578,7 @@ int main(int argc, char **argv) {
     uint64_t bss_size = DEFAULT_BSS;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--version") == 0) {
-            printf("INFINITE-GENESIS %s (stage0-c11, omni-lir, x86-64)\n", GENESIS_VERSION);
+            printf("INFINITE-GENESIS %s (stage0-c11, omni-lir, dce, x86-64)\n", GENESIS_VERSION);
             return 0;
         } else if (strcmp(argv[i], "--self-test") == 0) {
             printf("[stage0] self-test OK (sizeof(void*)=%zu, bss=%d)\n", sizeof(void *), DEFAULT_BSS);

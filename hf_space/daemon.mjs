@@ -1,0 +1,369 @@
+#!/usr/bin/env node
+/**
+ * ViNext v3.0 — 24/7 Autonomous Background Evolution Daemon (Hugging Face Space)
+ * - Runs bounded cycles of 3-way differential fuzzing, E-Graph saturation,
+ *   STOKE/MAP-Elites synthesis, Open-Ended Novelty Search, and Anti-Bloat Distillation.
+ * - Sleeps CYCLE_REST_MS between cycles to avoid saturating free 2 vCPU hardware.
+ * - Packs verified new discoveries into FIPS 205 SLH-DSA-SHAKE-128f pg_receipt_t
+ *   and pushes to GitHub /receipts_inbox when GH_TOKEN is set (gracefully skips if unset).
+ * - Serves a minimal read-only status page on 0.0.0.0:7860.
+ * - Zero npm dependencies; never echoes secrets; never scans external networks.
+ */
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+const HOST = process.env.HOST || '0.0.0.0';
+const PORT = Number(process.env.PORT || 7860);
+const BIN_DIR = process.env.BIN_DIR || path.resolve(HERE, '..', 'build');
+const STATE_DIR = process.env.STATE_DIR || '/tmp/vinext_state';
+const SEED_GEMS = process.env.SEED_GEMS || path.resolve(HERE, '..', 'core', 'soar_gems.json');
+const FUZZ_CASES = Math.max(0, Number(process.env.FUZZ_CASES || 1200));
+const STANDALONE_CASES = Math.max(0, Number(process.env.STANDALONE_CASES || 60));
+const STOKE_ITERS = Math.max(1000, Number(process.env.STOKE_ITERS || 80000));
+const NOVELTY_STEPS = Math.max(500, Number(process.env.NOVELTY_STEPS || 35000));
+const CYCLE_REST_MS = Math.max(100, Number(process.env.CYCLE_REST_MS || 25000));
+const MAX_CYCLES = Number(process.env.MAX_CYCLES || 0); /* 0 = run forever */
+
+const GH_TOKEN = (process.env.GH_TOKEN || '').trim();
+const GH_REPO = (process.env.GH_REPO || 'BachDaThan/ViNext').trim();
+const GH_BRANCH = (process.env.GH_BRANCH || 'main').trim();
+const GH_API_BASE = (process.env.GH_API_BASE || 'https://api.github.com').replace(/\/+$/, '');
+const VALID_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(GH_REPO);
+
+const EVOLVE_BIN = path.join(BIN_DIR, 'evolve_engine');
+const PG_BIN = path.join(BIN_DIR, 'proofgrid_node');
+const CC_S0 = path.join(BIN_DIR, 'genesis_stage0');
+const CC_S2 = path.join(BIN_DIR, 'genesis_compiler');
+const INDEX_HTML = fs.readFileSync(path.join(HERE, 'index.html'));
+
+const startedAt = Date.now();
+let stopping = false;
+
+const status = {
+  version: '3.0.0-vinext',
+  state: 'starting',
+  cycle: 0,
+  cycle_rest_ms: CYCLE_REST_MS,
+  uptime_sec: 0,
+  fuzz_total: 0,
+  fuzz_failed: 0,
+  fuzz_last_ms: 0,
+  egraph_merges: 0,
+  egraph_nodes: 0,
+  soar_verified: 0,
+  soar_total: 14,
+  novel_archive_size: 0,
+  novel_unique_total: 0,
+  distill_bench_before: 120,
+  distill_bench_after: 120,
+  distill_lib_before: 0,
+  distill_lib_after: 0,
+  distill_rules: 0,
+  slh_pk: '',
+  receipts_emitted: 0,
+  receipts_pushed: 0,
+  gh_status: !GH_TOKEN ? 'skipped (GH_TOKEN unset)' : (VALID_REPO ? `configured (${GH_REPO})` : 'invalid GH_REPO'),
+  loadavg_1m: '0.00',
+  rss_mb: 0,
+  top_novel: [],
+  events: [],
+};
+
+function log(msg) {
+  const line = `[${new Date().toISOString().slice(11, 19)}] ${msg}`;
+  status.events.unshift(line);
+  if (status.events.length > 20) status.events.length = 20;
+  console.log(line);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    const check = setInterval(() => {
+      if (stopping) { clearTimeout(t); clearInterval(check); resolve(); }
+    }, 100);
+    t.unref?.();
+    check.unref?.();
+  });
+}
+
+async function ensureIdentity(keyPath, seedPath) {
+  if (!fs.existsSync(keyPath)) {
+    let seed = (process.env.PROOFGRID_SEED || '').trim();
+    if (!seed) {
+      if (fs.existsSync(seedPath)) {
+        seed = fs.readFileSync(seedPath, 'utf8').trim();
+      } else {
+        seed = crypto.randomBytes(32).toString('hex');
+        fs.writeFileSync(seedPath, seed + '\n', { mode: 0o600 });
+      }
+    }
+    const { stdout } = await execFileAsync(PG_BIN, ['keygen', '--seed', seed, '--out-key', keyPath]);
+    const info = JSON.parse(stdout.trim());
+    status.slh_pk = info.pk;
+    log(`SLH-DSA-SHAKE-128f key ready (stateless): ${info.pk.slice(0, 16)}...`);
+  } else {
+    const { stdout } = await execFileAsync(PG_BIN, ['pubkey', '--key', keyPath]);
+    const info = JSON.parse(stdout.trim());
+    status.slh_pk = info.pk;
+    log(`SLH-DSA-SHAKE-128f key reloaded: ${info.pk.slice(0, 16)}...`);
+  }
+}
+
+async function githubPutFile(repoRelPath, bytes, message) {
+  const url = `${GH_API_BASE}/repos/${GH_REPO}/contents/${repoRelPath}`;
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${GH_TOKEN}`,
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/json',
+      'User-Agent': 'ViNext-v3-Brain',
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+    body: JSON.stringify({
+      message,
+      content: bytes.toString('base64'),
+      branch: GH_BRANCH,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+}
+
+function loadSeenSet(seenPath) {
+  try {
+    return new Set(JSON.parse(fs.readFileSync(seenPath, 'utf8')));
+  } catch {
+    return new Set();
+  }
+}
+
+function saveSeenSet(seenPath, set) {
+  const arr = Array.from(set).slice(-4096);
+  fs.writeFileSync(seenPath, JSON.stringify(arr), 'utf8');
+}
+
+async function runCycle(cycle, paths, seenFps) {
+  status.cycle = cycle;
+  status.state = 'evolving';
+  const seed = ((cycle * 104729) ^ (Date.now() & 0xfffffff)) >>> 0;
+  log(`cycle ${cycle} start (seed=${seed}, fuzz=${FUZZ_CASES}, novelty=${NOVELTY_STEPS})`);
+
+  const args = [
+    '--seed', String(seed),
+    '--iters', String(STOKE_ITERS),
+    '--novelty', String(NOVELTY_STEPS),
+    '--compiler', CC_S2,
+    '--ref-compiler', CC_S0,
+    '--regress-dir', paths.regressDir,
+    '--out', paths.gemsPath,
+    '--out-discovery', paths.discPath,
+  ];
+  if (FUZZ_CASES > 0) {
+    args.push('--fuzz', String(FUZZ_CASES), '--standalone', String(STANDALONE_CASES), '--fuzz-report', paths.fuzzPath);
+  }
+
+  let evFailed = false;
+  try {
+    await execFileAsync(EVOLVE_BIN, args, { maxBuffer: 4 * 1024 * 1024 });
+  } catch (err) {
+    evFailed = true;
+    log(`cycle ${cycle} evolve_engine exited ${err.code ?? 'err'} (checking reports)`);
+  }
+
+  if (fs.existsSync(paths.fuzzPath)) {
+    try {
+      const fz = JSON.parse(fs.readFileSync(paths.fuzzPath, 'utf8'));
+      status.fuzz_total += Number(fz.total_cases || 0);
+      status.fuzz_failed += Number(fz.failed_cases || 0);
+      status.fuzz_last_ms = Math.round(Number(fz.elapsed_ms || 0));
+    } catch { /* ignore transient parse error */ }
+  }
+
+  let hasFreshDiscovery = false;
+  if (fs.existsSync(paths.gemsPath)) {
+    try {
+      const gm = JSON.parse(fs.readFileSync(paths.gemsPath, 'utf8'));
+      status.egraph_merges = gm.egraph?.merges ?? 0;
+      status.egraph_nodes = gm.egraph?.nodes ?? 0;
+      status.soar_total = (gm.soar_gems || []).length;
+      status.soar_verified = (gm.soar_gems || []).filter((g) => g.verified).length;
+      status.novel_archive_size = (gm.novelty_archive || []).length;
+      status.novel_unique_total += Number(gm.novelty_stats?.unique_behaviors || 0);
+      status.distill_bench_before = gm.anti_bloat?.tokens_before ?? 120;
+      status.distill_bench_after = gm.anti_bloat?.tokens_after ?? 120;
+      status.distill_lib_before = gm.anti_bloat_distillation?.tokens_before ?? 0;
+      status.distill_lib_after = gm.anti_bloat_distillation?.tokens_after ?? 0;
+      status.distill_rules = gm.anti_bloat_distillation?.rules_extracted ?? 0;
+      status.top_novel = (gm.novelty_archive || []).slice(0, 8);
+      for (const n of gm.novelty_archive || []) {
+        if (n.fingerprint && !seenFps.has(n.fingerprint)) {
+          seenFps.add(n.fingerprint);
+          hasFreshDiscovery = true;
+        }
+      }
+      for (const g of gm.soar_gems || []) {
+        if (g.verified && g.name) {
+          const gk = `gem:${g.name}:${g.ops}`;
+          if (!seenFps.has(gk)) {
+            seenFps.add(gk);
+            hasFreshDiscovery = true;
+          }
+        }
+      }
+      saveSeenSet(paths.seenPath, seenFps);
+    } catch { /* ignore */ }
+  }
+
+  if (!evFailed && hasFreshDiscovery && fs.existsSync(paths.discPath)) {
+    const tag = `ev_${Date.now()}_c${cycle}_${status.slh_pk.slice(0, 8)}`;
+    const shardOut = path.join(paths.receiptsDir, `${tag}.shard`);
+    const recOut = path.join(paths.receiptsDir, `${tag}.receipt`);
+    try {
+      const { stdout } = await execFileAsync(PG_BIN, [
+        'pack-evolve', '--opt-in',
+        '--key', paths.keyPath,
+        '--in', paths.discPath,
+        '--out-shard', shardOut,
+        '--out-receipt', recOut,
+        '--job-id', String(cycle),
+        '--shard-id', String(seed & 0xffff),
+      ]);
+      const packed = JSON.parse(stdout.trim());
+      if (packed.ok) {
+        status.receipts_emitted++;
+        log(`signed SLH-DSA receipt ${tag} (${packed.count} verified algos, ${packed.receipt_bytes} B)`);
+        if (GH_TOKEN && VALID_REPO) {
+          try {
+            const msg = `chore(inbox): verified SLH-DSA evolution receipt ${tag}`;
+            await githubPutFile(`receipts_inbox/${tag}.shard`, fs.readFileSync(shardOut), msg);
+            await githubPutFile(`receipts_inbox/${tag}.receipt`, fs.readFileSync(recOut), msg);
+            status.receipts_pushed++;
+            status.gh_status = `pushed (${status.receipts_pushed} ok)`;
+            log(`pushed ${tag}.{shard,receipt} -> ${GH_REPO}/receipts_inbox`);
+            fs.unlinkSync(shardOut);
+            fs.unlinkSync(recOut);
+          } catch (perr) {
+            status.gh_status = `push retry pending (${perr.message})`;
+            log(`GitHub push skipped/failed for ${tag}: ${perr.message} (kept locally)`);
+          }
+        }
+      }
+    } catch (e) {
+      log(`pack-evolve skipped: ${e.code ?? e.message}`);
+    }
+  } else {
+    log(`cycle ${cycle} done (no new discoveries to package; fuzz_total=${status.fuzz_total})`);
+  }
+
+  /* Keep local unpushed receipts directory bounded (max 16 pairs = ~320 KB) */
+  try {
+    const shards = fs.readdirSync(paths.receiptsDir).filter((f) => f.endsWith('.shard')).sort();
+    while (shards.length > 16) {
+      const old = shards.shift();
+      fs.rmSync(path.join(paths.receiptsDir, old), { force: true });
+      fs.rmSync(path.join(paths.receiptsDir, old.slice(0, -6) + '.receipt'), { force: true });
+    }
+  } catch { /* ignore */ }
+}
+
+function startServer() {
+  const srv = http.createServer((req, res) => {
+    const urlPath = (req.url || '/').split('?')[0];
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(405, { 'Content-Type': 'text/plain' });
+      res.end('Method Not Allowed');
+      return;
+    }
+    if (urlPath === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: true, state: status.state, cycle: status.cycle }));
+      return;
+    }
+    if (urlPath === '/api/status') {
+      status.uptime_sec = Math.floor((Date.now() - startedAt) / 1000);
+      status.loadavg_1m = os.loadavg()[0].toFixed(2);
+      status.rss_mb = Math.round(process.memoryUsage().rss / (1024 * 1024));
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(status));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(INDEX_HTML);
+  });
+  return new Promise((resolve, reject) => {
+    srv.on('error', reject);
+    srv.listen(PORT, HOST, () => {
+      log(`status server listening on http://${HOST}:${PORT}`);
+      resolve(srv);
+    });
+  });
+}
+
+async function main() {
+  fs.mkdirSync(STATE_DIR, { recursive: true });
+  const paths = {
+    keyPath: path.join(STATE_DIR, 'node_slh.key'),
+    seedPath: path.join(STATE_DIR, 'node_slh.seed'),
+    gemsPath: path.join(STATE_DIR, 'soar_gems.json'),
+    discPath: path.join(STATE_DIR, 'disc.bin'),
+    fuzzPath: path.join(STATE_DIR, 'fuzz.json'),
+    seenPath: path.join(STATE_DIR, 'seen_fps.json'),
+    receiptsDir: path.join(STATE_DIR, 'receipts'),
+    regressDir: path.join(STATE_DIR, 'regressions'),
+  };
+  fs.mkdirSync(paths.receiptsDir, { recursive: true });
+  fs.mkdirSync(paths.regressDir, { recursive: true });
+  if (!fs.existsSync(paths.gemsPath) && fs.existsSync(SEED_GEMS)) {
+    fs.copyFileSync(SEED_GEMS, paths.gemsPath);
+  }
+
+  await ensureIdentity(paths.keyPath, paths.seedPath);
+  if (!GH_TOKEN) log('GH_TOKEN is unset — receipts will be signed and retained locally only');
+  const srv = await startServer();
+
+  const onStop = () => {
+    if (stopping) return;
+    stopping = true;
+    status.state = 'stopping';
+    log('received stop signal, shutting down cleanly');
+    srv.close();
+  };
+  process.on('SIGTERM', onStop);
+  process.on('SIGINT', onStop);
+
+  const seenFps = loadSeenSet(paths.seenPath);
+  let cycle = 0;
+  while (!stopping) {
+    cycle++;
+    await runCycle(cycle, paths, seenFps);
+    if (MAX_CYCLES > 0 && cycle >= MAX_CYCLES) {
+      status.state = 'done';
+      log(`reached MAX_CYCLES=${MAX_CYCLES}`);
+      if (process.env.EXIT_AFTER_MAX === '1') {
+        srv.close();
+        break;
+      }
+      while (!stopping) await sleep(500);
+      break;
+    }
+    status.state = 'resting';
+    await sleep(CYCLE_REST_MS);
+  }
+}
+
+main().catch((err) => {
+  console.error('[daemon] fatal:', err);
+  process.exit(1);
+});

@@ -56,8 +56,8 @@ int main(void) {
     cpu_compute_dispatch(256, sq_kernel, grid);
     for (uint32_t i = 0; i < 256; i++) assert(grid[i] == i * i);
 
-    /* 6. ProofGrid local TCP + Freivalds + XMSS verification */
+    /* 6. ProofGrid local TCP + Freivalds + SLH-DSA-SHAKE-128f verification */
     assert(proofgrid_local_tcp_test() == 0);
-    printf("[targets] ProofGrid local-loopback (Freivalds 2^-64 + XMSS PQ sig + tamper reject) PASS\n");
+    printf("[targets] ProofGrid local-loopback (Freivalds 2^-64 + SLH-DSA-SHAKE-128f PQ sig + tamper reject) PASS\n");
     return 0;
 }

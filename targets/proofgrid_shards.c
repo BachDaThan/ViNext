@@ -7,6 +7,7 @@
 #include "targets.h"
 #include "../compression/compression.h"
 #include "../graphics_physics/gp.h"
+#include "../core/evolve_isa.h"
 #include <arpa/inet.h>
 #include <math.h>
 #include <netinet/in.h>
@@ -144,7 +145,30 @@ int pg_make_sdf_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
     return 0;
 }
 
-pg_status_t pg_solve_shard(const pg_shard_t *s, xmss_key_t *worker_key, pg_receipt_t *r) {
+int pg_make_evolve_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
+                         const uint8_t *packed_recs, uint32_t count) {
+    if (count == 0 || count > PG_MAX_EV_RECS || !packed_recs) return -1;
+    uint32_t nbytes = 4u + count * EV_REC_BYTES;
+    if (nbytes > PG_MAX_PAYLOAD) return -1;
+    put32(s->payload, count);
+    memcpy(s->payload + 4, packed_recs, (size_t)count * EV_REC_BYTES);
+    finalize_shard_hdr(s, PG_EVOLVE_DISCOVERY, job_id, shard_id, nbytes);
+    return 0;
+}
+
+static int verify_evolve_payload(const uint8_t *buf, uint32_t len) {
+    if (len < 4u) return 0;
+    uint32_t count = get32(buf);
+    if (count == 0 || count > PG_MAX_EV_RECS || len != 4u + count * EV_REC_BYTES) return 0;
+    for (uint32_t i = 0; i < count; i++) {
+        ev_disc_rec_t rec;
+        ev_unpack_rec(buf + 4u + (size_t)i * EV_REC_BYTES, &rec);
+        if (!ev_verify_rec(&rec)) return 0;
+    }
+    return 1;
+}
+
+pg_status_t pg_solve_shard(const pg_shard_t *s, const slh_sk_t *worker_key, pg_receipt_t *r) {
     if (s->magic != PG_SHARD_MAGIC || s->version != PG_PROTO_VERSION || s->payload_len > PG_MAX_PAYLOAD)
         return PG_ERR_FORMAT;
     memset(r, 0, sizeof(*r));
@@ -194,21 +218,24 @@ pg_status_t pg_solve_shard(const pg_shard_t *s, xmss_key_t *worker_key, pg_recei
             for (uint32_t dx = 0; dx < tw; dx++)
                 eval_sdf_pixel(iw, ih, x0 + dx, y0 + dy, r->output + (dy * tw + dx) * 3);
         r->output_len = tw * th * 3;
+    } else if (s->kind == PG_EVOLVE_DISCOVERY) {
+        if (!verify_evolve_payload(s->payload, s->payload_len)) return PG_ERR_BAD_PROOF;
+        memcpy(r->output, s->payload, s->payload_len);
+        r->output_len = s->payload_len;
     } else {
         return PG_ERR_FORMAT;
     }
 
     compute_receipt_commit(r, r->commit);
-    memcpy(r->worker_root, worker_key->root, 32);
-    memcpy(r->worker_pub_seed, worker_key->pub_seed, 32);
-    if (xmss_sign(worker_key, r->commit, 32, &r->sig) != 0) return PG_ERR_BAD_SIG;
+    memcpy(r->worker_pk.raw, worker_key->raw + 2 * SLH_N, SLH_PK_BYTES);
+    if (slh_sign(worker_key, NULL, r->commit, 32, &r->sig) != 0) return PG_ERR_BAD_SIG;
     return PG_OK;
 }
 
-static int is_trusted(const pg_trustlist_t *t, const uint8_t root[32], const uint8_t ps[32]) {
+int pg_trust_contains(const pg_trustlist_t *t, const slh_pk_t *pk) {
+    if (!t || !pk) return 0;
     for (int i = 0; i < t->count; i++) {
-        if (memcmp(t->peers[i].root, root, 32) == 0 && memcmp(t->peers[i].pub_seed, ps, 32) == 0)
-            return 1;
+        if (memcmp(t->peers[i].pk.raw, pk->raw, SLH_PK_BYTES) == 0) return 1;
     }
     return 0;
 }
@@ -226,11 +253,11 @@ pg_status_t pg_verify_receipt(const pg_shard_t *s, const pg_receipt_t *r, const 
         r->output_len > PG_MAX_OUTPUT) return PG_ERR_FORMAT;
     if (r->kind != s->kind || r->job_id != s->job_id || r->shard_id != s->shard_id ||
         memcmp(r->input_hash, s->input_hash, 32) != 0) return PG_ERR_INPUT_MISMATCH;
-    if (trust && !is_trusted(trust, r->worker_root, r->worker_pub_seed)) return PG_ERR_UNTRUSTED;
+    if (trust && !pg_trust_contains(trust, &r->worker_pk)) return PG_ERR_UNTRUSTED;
     uint8_t chk[32];
     compute_receipt_commit(r, chk);
     if (memcmp(chk, r->commit, 32) != 0) return PG_ERR_BAD_COMMIT;
-    if (!xmss_verify(r->worker_root, r->worker_pub_seed, r->commit, 32, &r->sig)) return PG_ERR_BAD_SIG;
+    if (!slh_verify(&r->worker_pk, r->commit, 32, &r->sig)) return PG_ERR_BAD_SIG;
 
     uint64_t seed = fiat_shamir_seed(r->commit, r->shard_id);
     if (s->kind == PG_MATMUL_MOD) {
@@ -286,6 +313,11 @@ pg_status_t pg_verify_receipt(const pg_shard_t *s, const pg_receipt_t *r, const 
         }
         return PG_OK;
     }
+    if (s->kind == PG_EVOLVE_DISCOVERY) {
+        if (r->output_len != s->payload_len || memcmp(r->output, s->payload, s->payload_len) != 0)
+            return PG_ERR_BAD_PROOF;
+        return verify_evolve_payload(r->output, r->output_len) ? PG_OK : PG_ERR_BAD_PROOF;
+    }
     return PG_ERR_FORMAT;
 }
 
@@ -293,7 +325,7 @@ const char *pg_status_str(pg_status_t st) {
     switch (st) {
     case PG_OK: return "OK"; case PG_ERR_IO: return "IO_ERROR";
     case PG_ERR_FORMAT: return "BAD_FORMAT"; case PG_ERR_UNTRUSTED: return "UNTRUSTED_PEER";
-    case PG_ERR_BAD_SIG: return "BAD_XMSS_SIG"; case PG_ERR_BAD_COMMIT: return "BAD_SHA3_COMMIT";
+    case PG_ERR_BAD_SIG: return "BAD_SLH_DSA_SIG"; case PG_ERR_BAD_COMMIT: return "BAD_SHA3_COMMIT";
     case PG_ERR_INPUT_MISMATCH: return "INPUT_MISMATCH"; case PG_ERR_BAD_PROOF: return "BAD_MATH_PROOF";
     default: return "UNKNOWN";
     }
@@ -305,18 +337,17 @@ const char *pg_kind_str(uint32_t kind) {
     case PG_AI_MEZO_SLICE: return "ai_mezo_slice";
     case PG_COMPRESS_CHUNK: return "compress_chunk";
     case PG_SDF_TILE: return "sdf_tile";
+    case PG_EVOLVE_DISCOVERY: return "evolve_discovery";
     default: return "unknown";
     }
 }
 
 void pg_trust_init(pg_trustlist_t *t) { memset(t, 0, sizeof(*t)); }
 
-int pg_trust_add(pg_trustlist_t *t, const uint8_t root[32], const uint8_t pub_seed[32]) {
-    if (is_trusted(t, root, pub_seed)) return 0;
+int pg_trust_add(pg_trustlist_t *t, const slh_pk_t *pk) {
+    if (pg_trust_contains(t, pk)) return 0;
     if (t->count >= PG_MAX_TRUSTED) return -1;
-    memcpy(t->peers[t->count].root, root, 32);
-    memcpy(t->peers[t->count].pub_seed, pub_seed, 32);
-    t->count++;
+    t->peers[t->count++].pk = *pk;
     return 0;
 }
 
@@ -339,10 +370,9 @@ int pg_trust_save(const pg_trustlist_t *t, const char *path) {
     FILE *f = fopen(path, "wb");
     if (!f) return -1;
     for (int i = 0; i < t->count; i++) {
-        char rh[65], ph[65];
-        keccak_hex(t->peers[i].root, 32, rh);
-        keccak_hex(t->peers[i].pub_seed, 32, ph);
-        fprintf(f, "%s %s\n", rh, ph);
+        char ph[65];
+        keccak_hex(t->peers[i].pk.raw, SLH_PK_BYTES, ph);
+        fprintf(f, "%s\n", ph);
     }
     fclose(f);
     return 0;
@@ -354,9 +384,12 @@ int pg_trust_load(pg_trustlist_t *t, const char *path) {
     if (!f) return -1;
     char line[256];
     while (fgets(line, sizeof(line), f)) {
-        if (strlen(line) < 129 || line[64] != ' ') continue;
-        uint8_t r[32], p[32];
-        if (parse_hex32(line, r) == 0 && parse_hex32(line + 65, p) == 0) pg_trust_add(t, r, p);
+        const char *p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '#' || *p == '\n' || *p == '\r' || *p == '\0') continue;
+        if (strlen(p) < 64) continue;
+        slh_pk_t pk;
+        if (parse_hex32(p, pk.raw) == 0) pg_trust_add(t, &pk);
     }
     fclose(f);
     return 0;
@@ -421,7 +454,7 @@ int pg_tcp_serve_one(const char *bind_ip, int port, const pg_shard_t *s,
     return rc;
 }
 
-int pg_tcp_worker_once(const char *host_ip, int port, xmss_key_t *worker_key) {
+int pg_tcp_worker_once(const char *host_ip, int port, const slh_sk_t *worker_key) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return PG_ERR_IO;
     struct sockaddr_in a; memset(&a, 0, sizeof(a));
@@ -465,22 +498,24 @@ static void *st_srv_thread(void *arg) {
 }
 
 int pg_selftest_all(void) {
-    uint8_t sk[32], ps[32], bad_sk[32];
-    for (int i = 0; i < 32; i++) { sk[i] = (uint8_t)(i + 11); ps[i] = (uint8_t)(i + 77); bad_sk[i] = (uint8_t)(i ^ 0x5a); }
-    xmss_key_t wk, cheat_wk;
-    xmss_keygen(sk, ps, &wk);
-    xmss_keygen(bad_sk, ps, &cheat_wk);
+    uint8_t seed[48], bad_seed[48];
+    for (int i = 0; i < 48; i++) { seed[i] = (uint8_t)(i * 5 + 11); bad_seed[i] = (uint8_t)(i ^ 0x5a); }
+    slh_pk_t pk, cheat_pk;
+    slh_sk_t wk, cheat_wk;
+    slh_keygen(seed, &pk, &wk);
+    slh_keygen(bad_seed, &cheat_pk, &cheat_wk);
+    const slh_sk_t wk_snap = wk;
     pg_trustlist_t trust; pg_trust_init(&trust);
-    pg_trust_add(&trust, wk.root, wk.pub_seed);
+    pg_trust_add(&trust, &pk);
 
-    /* 1. Matmul shard */
+    /* 1. Build all 5 workload shards (including PG_EVOLVE_DISCOVERY) */
     uint32_t A[16], B[16], X[16], Wp[16], Wm[16], T[16];
     for (int i = 0; i < 16; i++) {
         A[i] = (uint32_t)(i + 1); B[i] = (uint32_t)(16 - i);
         X[i] = (uint32_t)(i * 3 + 2); Wp[i] = (uint32_t)(i + 5); Wm[i] = (uint32_t)(i + 4); T[i] = (uint32_t)(i * 10);
     }
-    pg_shard_t s_mm, s_ai, s_cp, s_sdf;
-    pg_receipt_t r_mm, r_ai, r_cp, r_sdf;
+    pg_shard_t s_mm, s_ai, s_cp, s_sdf, s_ev;
+    pg_receipt_t r_mm, r_ai, r_cp, r_sdf, r_ev;
     pg_make_matmul_shard(&s_mm, 1, 0, A, B);
     pg_make_mezo_shard(&s_ai, 1, 1, X, Wp, Wm, T);
     uint8_t raw[512];
@@ -489,68 +524,89 @@ int pg_selftest_all(void) {
     pg_make_compress_shard(&s_cp, 1, 2, raw, sizeof(raw));
     pg_make_sdf_shard(&s_sdf, 1, 3, 64, 64, 16, 16, 16, 16);
 
+    /* Valid SOAR mul3_nomul bytecode: shl1 r2, r0; add r0, r2 */
+    ev_disc_rec_t evr;
+    memset(&evr, 0, sizeof(evr));
+    evr.spec_id = 1; evr.ops = 2;
+    evr.prog.ins[0] = (sinstr_t){ SO_SHL1, 2, 0 };
+    evr.prog.ins[1] = (sinstr_t){ SO_ADD,  0, 2 };
+    ev_behavior_t eb = ev_analyze(&evr.prog);
+    evr.alg_flags = eb.s2_alg; evr.collision_pct = eb.collision_pct;
+    evr.fingerprint = eb.s3_fp; evr.s1_trace = eb.s1_trace; evr.novelty_milli = 42000;
+    uint8_t ev_packed[EV_REC_BYTES];
+    ev_pack_rec(&evr, ev_packed);
+    if (pg_make_evolve_shard(&s_ev, 1, 4, ev_packed, 1) != 0) return 21;
+
     if (pg_solve_shard(&s_mm, &wk, &r_mm) != PG_OK || pg_verify_receipt(&s_mm, &r_mm, &trust) != PG_OK) return 1;
     if (pg_solve_shard(&s_ai, &wk, &r_ai) != PG_OK || pg_verify_receipt(&s_ai, &r_ai, &trust) != PG_OK) return 2;
     if (pg_solve_shard(&s_cp, &wk, &r_cp) != PG_OK || pg_verify_receipt(&s_cp, &r_cp, &trust) != PG_OK) return 3;
     if (pg_solve_shard(&s_sdf, &wk, &r_sdf) != PG_OK || pg_verify_receipt(&s_sdf, &r_sdf, &trust) != PG_OK) return 4;
+    if (pg_solve_shard(&s_ev, &wk, &r_ev) != PG_OK || pg_verify_receipt(&s_ev, &r_ev, &trust) != PG_OK) return 22;
 
-    /* Check receipt size < 100 KB */
+    /* Check receipt size < 100 KB and key immutability (stateless!) */
     if (sizeof(pg_receipt_t) >= 100 * 1024) return 5;
+    if (memcmp(&wk, &wk_snap, sizeof(wk)) != 0) return 23;
 
-    /* Adversarial checks */
-    /* (a) Untrusted peer rejected */
+    /* Adversarial checks (8 attacks rejected) */
     pg_receipt_t r_untrusted;
     if (pg_solve_shard(&s_mm, &cheat_wk, &r_untrusted) != PG_OK) return 6;
     if (pg_verify_receipt(&s_mm, &r_untrusted, &trust) != PG_ERR_UNTRUSTED) return 7;
 
-    /* (b) Re-signed cheated matmul caught by Freivalds */
     pg_trustlist_t trust2 = trust;
-    pg_trust_add(&trust2, cheat_wk.root, cheat_wk.pub_seed);
+    pg_trust_add(&trust2, &cheat_pk);
     pg_receipt_t r_fake_mm = r_mm;
     r_fake_mm.output[0] ^= 1u;
     compute_receipt_commit(&r_fake_mm, r_fake_mm.commit);
-    memcpy(r_fake_mm.worker_root, cheat_wk.root, 32);
-    xmss_sign(&cheat_wk, r_fake_mm.commit, 32, &r_fake_mm.sig);
+    r_fake_mm.worker_pk = cheat_pk;
+    slh_sign(&cheat_wk, NULL, r_fake_mm.commit, 32, &r_fake_mm.sig);
     if (pg_verify_receipt(&s_mm, &r_fake_mm, &trust2) != PG_ERR_BAD_PROOF) return 8;
 
-    /* (c) Re-signed cheated MeZO loss caught by verifier */
     pg_receipt_t r_fake_ai = r_ai;
-    r_fake_ai.output[128] ^= 1u; /* flip loss_p */
+    r_fake_ai.output[128] ^= 1u;
     compute_receipt_commit(&r_fake_ai, r_fake_ai.commit);
-    memcpy(r_fake_ai.worker_root, cheat_wk.root, 32);
-    xmss_sign(&cheat_wk, r_fake_ai.commit, 32, &r_fake_ai.sig);
+    r_fake_ai.worker_pk = cheat_pk;
+    slh_sign(&cheat_wk, NULL, r_fake_ai.commit, 32, &r_fake_ai.sig);
     if (pg_verify_receipt(&s_ai, &r_fake_ai, &trust2) != PG_ERR_BAD_PROOF) return 9;
 
-    /* (d) Re-signed corrupted compressed chunk caught by lossless decompress */
     pg_receipt_t r_fake_cp = r_cp;
     r_fake_cp.output[r_fake_cp.output_len - 1] ^= 0xffu;
     compute_receipt_commit(&r_fake_cp, r_fake_cp.commit);
-    memcpy(r_fake_cp.worker_root, cheat_wk.root, 32);
-    xmss_sign(&cheat_wk, r_fake_cp.commit, 32, &r_fake_cp.sig);
+    r_fake_cp.worker_pk = cheat_pk;
+    slh_sign(&cheat_wk, NULL, r_fake_cp.commit, 32, &r_fake_cp.sig);
     if (pg_verify_receipt(&s_cp, &r_fake_cp, &trust2) != PG_ERR_BAD_PROOF) return 10;
 
-    /* (e) Re-signed blanked SDF tile caught by Fiat-Shamir spot-check */
     pg_receipt_t r_fake_sdf = r_sdf;
     for (uint32_t i = 0; i < r_fake_sdf.output_len; i++) r_fake_sdf.output[i] ^= 0x55u;
     compute_receipt_commit(&r_fake_sdf, r_fake_sdf.commit);
-    memcpy(r_fake_sdf.worker_root, cheat_wk.root, 32);
-    xmss_sign(&cheat_wk, r_fake_sdf.commit, 32, &r_fake_sdf.sig);
+    r_fake_sdf.worker_pk = cheat_pk;
+    slh_sign(&cheat_wk, NULL, r_fake_sdf.commit, 32, &r_fake_sdf.sig);
     if (pg_verify_receipt(&s_sdf, &r_fake_sdf, &trust2) != PG_ERR_BAD_PROOF) return 11;
 
-    /* (f) Unsigned tamper caught by SHA3 commit, forged sig caught by XMSS */
+    /* (e2) Re-signed bogus evolution discovery (claims mul5 for mul3 bytecode) */
+    pg_shard_t s_fake_ev = s_ev;
+    s_fake_ev.payload[4] = 2; /* claim spec_id=2 (mul5) instead of 1 (mul3) */
+    sha3_256(s_fake_ev.payload, s_fake_ev.payload_len, s_fake_ev.input_hash);
+    pg_receipt_t r_fake_ev = r_ev;
+    r_fake_ev.output[4] = 2;
+    memcpy(r_fake_ev.input_hash, s_fake_ev.input_hash, 32);
+    compute_receipt_commit(&r_fake_ev, r_fake_ev.commit);
+    r_fake_ev.worker_pk = cheat_pk;
+    slh_sign(&cheat_wk, NULL, r_fake_ev.commit, 32, &r_fake_ev.sig);
+    if (pg_verify_receipt(&s_fake_ev, &r_fake_ev, &trust2) != PG_ERR_BAD_PROOF) return 24;
+
     pg_receipt_t r_tc = r_mm; r_tc.output[0] ^= 1u;
     if (pg_verify_receipt(&s_mm, &r_tc, &trust) != PG_ERR_BAD_COMMIT) return 12;
-    pg_receipt_t r_ts = r_mm; r_ts.sig.wots_sig[0][0] ^= 1u;
+    pg_receipt_t r_ts = r_mm; r_ts.sig.raw[123] ^= 1u;
     if (pg_verify_receipt(&s_mm, &r_ts, &trust) != PG_ERR_BAD_SIG) return 13;
 
-    /* (g) Offline file save/load round-trip */
-    if (pg_save_shard(&s_ai, "/tmp/pg_st.shard") != 0 || pg_save_receipt(&r_ai, "/tmp/pg_st.receipt") != 0) return 14;
+    /* Offline file save/load round-trip */
+    if (pg_save_shard(&s_ev, "/tmp/pg_st.shard") != 0 || pg_save_receipt(&r_ev, "/tmp/pg_st.receipt") != 0) return 14;
     pg_shard_t s_ld; pg_receipt_t r_ld;
     if (pg_load_shard(&s_ld, "/tmp/pg_st.shard") != 0 || pg_load_receipt(&r_ld, "/tmp/pg_st.receipt") != 0) return 15;
     unlink("/tmp/pg_st.shard"); unlink("/tmp/pg_st.receipt");
     if (pg_verify_receipt(&s_ld, &r_ld, &trust) != PG_OK) return 16;
 
-    /* (h) Local-loopback TCP dispatch + worker solve + coordinator verify */
+    /* Local-loopback TCP dispatch + worker solve + coordinator verify */
     int srv = socket(AF_INET, SOCK_STREAM, 0);
     if (srv < 0) return 17;
     struct sockaddr_in a; memset(&a, 0, sizeof(a));
@@ -566,7 +622,7 @@ int pg_selftest_all(void) {
     close(srv);
     if (wrc != PG_OK || sst.rc != PG_OK) return 20;
 
-    printf("[proofgrid] Tier-2 selftest PASS (4 workloads: matmul/mezo/compress(%u->%uB)/sdf_tile | receipt=%zuB | 7 tamper attacks rejected | offline+TCP OK)\n",
+    printf("[proofgrid] Tier-2 selftest PASS (SLH-DSA-SHAKE-128f stateless | 5 workloads: matmul/mezo/compress(%u->%uB)/sdf_tile/evolve_discovery | receipt=%zuB | 8 tamper attacks rejected | offline+TCP OK)\n",
            s_cp.payload_len, r_cp.output_len, sizeof(pg_receipt_t));
     return 0;
 }

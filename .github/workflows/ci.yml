@@ -28,7 +28,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Build & run full 9-directory + v2.0 verification suite
+      - name: Build & run full 9-directory + v3.0 verification suite
         run: |
           set -o pipefail
           chmod +x vinext
@@ -42,16 +42,24 @@ jobs:
           make -C targets/firmware/phicomm_r1 ARCH=armhf OUT="$(pwd)/build/vinext-r1-armhf"
           file build/vinext-r1-armhf
 
+      - name: Validate Hugging Face Space Dockerfile build
+        run: |
+          docker build -f hf_space/Dockerfile -t vinext-v3-brain:ci .
+          docker images vinext-v3-brain:ci --format "HF Space image size: {{.Size}}"
+          docker run --rm -e MAX_CYCLES=1 -e EXIT_AFTER_MAX=1 -e FUZZ_CASES=50 -e STANDALONE_CASES=2 -e STOKE_ITERS=2000 -e NOVELTY_STEPS=1000 vinext-v3-brain:ci
+
       - name: Verify evolve_engine & fuzz JSON outputs
         run: |
           node -e '
             const fs = require("fs");
             const j = JSON.parse(fs.readFileSync("build/soar_gems_test.json", "utf8"));
-            if (!j.blake3 || !Array.isArray(j.soar_gems) || j.soar_gems.length < 10) process.exit(1);
+            if (!j.blake3 || !Array.isArray(j.soar_gems) || j.soar_gems.length < 14) process.exit(1);
+            if (!Array.isArray(j.novelty_archive) || j.novelty_archive.length < 4) process.exit(1);
+            if (!j.anti_bloat_distillation || !j.anti_bloat_distillation.roundtrip_verified) process.exit(1);
             const ver = j.soar_gems.filter(g => g.verified).length;
             const fz = JSON.parse(fs.readFileSync("build/fuzz_report.json", "utf8"));
             if (fz.failed_cases !== 0 || fz.total_cases < 600 || fz.elf_mismatches !== 0 || fz.stage0_mismatches !== 0 || fz.stage2_mismatches !== 0) process.exit(1);
-            console.log(`soar_gems valid (blake3=${j.blake3}, verified=${ver}/${j.soar_gems.length})`);
+            console.log(`soar_gems valid (blake3=${j.blake3}, verified=${ver}/${j.soar_gems.length}, novelty=${j.novelty_archive.length})`);
             console.log(`fuzz_report valid (${fz.passed_cases}/${fz.total_cases} cases, ${fz.elapsed_ms} ms, 0 diffs)`);
           '
 
@@ -70,6 +78,9 @@ jobs:
             fi
             if [ -f build/ex_vi ]; then
               echo "- **Tiny ELF64 examples**: VI=$(wc -c < build/ex_vi)B, EN=$(wc -c < build/ex_en)B, JA=$(wc -c < build/ex_ja)B, KO=$(wc -c < build/ex_ko)B"
+            fi
+            if [ -f build/dce_s2 ]; then
+              echo "- **v3.0 DCE (\`import \"std.vn\"\` + \`abs_i64\`)**: $(wc -c < build/dce_s2) bytes (down from ~23 KB; \`v2_showcase_vi\`=$(wc -c < build/v2_vi_s2)B)"
             fi
             if [ -f build/fuzz_report.json ]; then
               node -e '

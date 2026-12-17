@@ -52,17 +52,17 @@ int freivalds_verify_mod(const uint32_t *A, const uint32_t *B, const uint32_t *C
 }
 
 typedef struct {
-    uint32_t   shard_id;
-    uint32_t   A[16];
-    uint32_t   B[16];
-    uint32_t   C[16];
-    uint8_t    commit[32];
-    xmss_sig_t sig;
+    uint32_t  shard_id;
+    uint32_t  A[16];
+    uint32_t  B[16];
+    uint32_t  C[16];
+    uint8_t   commit[32];
+    slh_sig_t sig;
 } shard_packet_t;
 
 typedef struct {
-    int        port;
-    xmss_key_t key;
+    int      port;
+    slh_sk_t sk;
 } worker_arg_t;
 
 static int recv_exact(int fd, void *buf, size_t n) {
@@ -107,7 +107,7 @@ static void *worker_fn(void *arg) {
                     pkt.C[i * 4 + j] = (uint32_t)(s % MOD);
                 }
             sha3_256((const uint8_t *)pkt.C, sizeof(pkt.C), pkt.commit);
-            xmss_sign(&wa->key, pkt.commit, 32, &pkt.sig);
+            slh_sign(&wa->sk, NULL, pkt.commit, 32, &pkt.sig);
             send_exact(fd, &pkt, sizeof(pkt));
         }
     }
@@ -130,14 +130,12 @@ int proofgrid_local_tcp_test(void) {
     if (getsockname(srv, (struct sockaddr *)&addr, &alen) != 0) { close(srv); return -1; }
     int port = ntohs(addr.sin_port);
 
-    uint8_t sk[32], ps[32];
-    for (int i = 0; i < 32; i++) { sk[i] = (uint8_t)(i + 5); ps[i] = (uint8_t)(i + 55); }
+    uint8_t seed[48];
+    for (int i = 0; i < 48; i++) seed[i] = (uint8_t)(i * 3 + 5);
     worker_arg_t wa;
     wa.port = port;
-    xmss_keygen(sk, ps, &wa.key);
-    uint8_t trusted_root[32], trusted_ps[32];
-    memcpy(trusted_root, wa.key.root, 32);
-    memcpy(trusted_ps, wa.key.pub_seed, 32);
+    slh_pk_t trusted_pk;
+    slh_keygen(seed, &trusted_pk, &wa.sk);
 
     pthread_t th;
     if (pthread_create(&th, NULL, worker_fn, &wa) != 0) { close(srv); return -1; }
@@ -152,7 +150,7 @@ int proofgrid_local_tcp_test(void) {
             uint8_t chk[32];
             sha3_256((const uint8_t *)pkt.C, sizeof(pkt.C), chk);
             int sig_ok = memcmp(chk, pkt.commit, 32) == 0 &&
-                         xmss_verify(trusted_root, trusted_ps, pkt.commit, 32, &pkt.sig);
+                         slh_verify(&trusted_pk, pkt.commit, 32, &pkt.sig);
             int math_ok = freivalds_verify_mod(pkt.A, pkt.B, pkt.C, 4, 1000000007u, 64, 9001);
             /* Confirm tampering is caught */
             pkt.C[0] ^= 1u;

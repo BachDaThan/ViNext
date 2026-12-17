@@ -1,11 +1,16 @@
 /*
- * INFINITE-GENESIS — Zero-API Symbolic & Genetic Evolution Engine (evolve_engine)
- * Pillars 11 (Anti-Bloat), 22 (E-Graph + GI + STOKE), 23 (MAP-Elites / SOAR Gems)
- * + Tier-1 Automated 3-Way Differential Fuzzing (C Oracle vs Stage 0 vs Stage 2)
+ * INFINITE-GENESIS v3.0 — Zero-API Symbolic, Genetic & Open-Ended Evolution Engine
+ * - Tier-1 Automated 3-Way Differential Fuzzing (C Oracle vs Stage 0 vs Stage 2)
+ * - Larger Versioned E-Graph Equality Saturation (8 expressions, 20 rounds)
+ * - STOKE + MAP-Elites Synthesis (14 SOAR tasks incl. data-structure kernels)
+ * - Open-Ended Novelty Search with 3-Scale Path Divergence (k-NN archive)
+ * - Recursive Hierarchical Anti-Bloat Distillation with lossless round-trip check
+ * - Exports verified EVDB discovery batches for ProofGrid SLH-DSA receipts
  */
 #include "egraph.h"
 #include "cache_blake3.h"
 #include "diff_fuzz.h"
+#include "evolve_isa.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -21,85 +26,24 @@ static uint64_t rng_next(void) {
 }
 static double rng_u01(void) { return (double)(rng_next() >> 11) * (1.0 / 9007199254740992.0); }
 
-/* Tiny 4-register straight-line ISA for STOKE / Genetic Improvement */
-enum {
-    SO_NOP = 0, SO_ADD, SO_SUB, SO_SHL1, SO_SHL2, SO_SHR1,
-    SO_XOR, SO_AND, SO_OR, SO_MOV, SO_COUNT
-};
-
-static const char *so_names[SO_COUNT] = {
-    "nop","add","sub","shl1","shl2","shr1","xor","and","or","mov"
-};
-
-#define PROG_LEN 5
-typedef struct { uint8_t op, dst, src; } sinstr_t;
-typedef struct { sinstr_t ins[PROG_LEN]; } sprog_t;
-
-static int64_t exec_sprog(const sprog_t *p, int64_t x, int64_t y) {
-    uint64_t r[4] = { (uint64_t)x, (uint64_t)y, 0, 1 };
-    for (int i = 0; i < PROG_LEN; i++) {
-        uint8_t d = p->ins[i].dst & 3, s = p->ins[i].src & 3;
-        switch (p->ins[i].op) {
-        case SO_NOP:  break;
-        case SO_ADD:  r[d] += r[s]; break;
-        case SO_SUB:  r[d] -= r[s]; break;
-        case SO_SHL1: r[d] = r[s] << 1; break;
-        case SO_SHL2: r[d] = r[s] << 2; break;
-        case SO_SHR1: r[d] = (uint64_t)((int64_t)r[s] >> 1); break;
-        case SO_XOR:  r[d] ^= r[s]; break;
-        case SO_AND:  r[d] &= r[s]; break;
-        case SO_OR:   r[d] |= r[s]; break;
-        case SO_MOV:  r[d] = r[s]; break;
-        default: break;
-        }
-    }
-    return (int64_t)r[0];
-}
-
-static int prog_cost(const sprog_t *p) {
-    int c = 0;
-    for (int i = 0; i < PROG_LEN; i++) if (p->ins[i].op != SO_NOP) c++;
-    return c;
-}
-
 static uint32_t prog_opcode_div(const sprog_t *p) {
     uint32_t mask = 0;
-    for (int i = 0; i < PROG_LEN; i++) if (p->ins[i].op != SO_NOP) mask |= 1u << p->ins[i].op;
-    int c = 0;
-    while (mask) { c += (int)(mask & 1u); mask >>= 1; }
-    return (uint32_t)c;
+    for (int i = 0; i < EV_PROG_LEN; i++) if (p->ins[i].op != SO_NOP) mask |= 1u << p->ins[i].op;
+    return ev_pop64(mask);
 }
 
-typedef int64_t (*spec_fn)(int64_t x, int64_t y);
-static int64_t spec_mul3(int64_t x, int64_t y)    { (void)y; return (int64_t)((uint64_t)x * 3ULL); }
-static int64_t spec_mul5(int64_t x, int64_t y)    { (void)y; return (int64_t)((uint64_t)x * 5ULL); }
-static int64_t spec_mul6(int64_t x, int64_t y)    { (void)y; return (int64_t)((uint64_t)x * 6ULL); }
-static int64_t spec_mul7(int64_t x, int64_t y)    { (void)y; return (int64_t)((uint64_t)x * 7ULL); }
-static int64_t spec_mul9(int64_t x, int64_t y)    { (void)y; return (int64_t)((uint64_t)x * 9ULL); }
-static int64_t spec_mul10(int64_t x, int64_t y)   { (void)y; return (int64_t)((uint64_t)x * 10ULL); }
-static int64_t spec_mul12(int64_t x, int64_t y)   { (void)y; return (int64_t)((uint64_t)x * 12ULL); }
-static int64_t spec_mul15(int64_t x, int64_t y)   { (void)y; return (int64_t)((uint64_t)x * 15ULL); }
-static int64_t spec_add2x_y(int64_t x, int64_t y) { return (int64_t)((uint64_t)x * 2ULL + (uint64_t)y); }
-static int64_t spec_sub3x_y(int64_t x, int64_t y) { return (int64_t)((uint64_t)x * 3ULL - (uint64_t)y); }
-
-static const int64_t TEST_PTS[][2] = {
-    {0,0},{1,0},{-1,0},{2,3},{-5,7},{13,-4},{100,25},{1024,-1024},
-    {65535,17},{-32768,99},{123456,654321},{-99999,11111},
-    {(int64_t)0x4000000000000000ULL, 1}, {(int64_t)0x8000000000000001ULL, -1}
-};
-
-static double prog_error(const sprog_t *p, spec_fn fn) {
+static double prog_error(const sprog_t *p, ev_spec_fn fn) {
     double err = 0.0;
-    size_t n = sizeof(TEST_PTS) / sizeof(TEST_PTS[0]);
-    for (size_t i = 0; i < n; i++) {
-        uint64_t got = (uint64_t)exec_sprog(p, TEST_PTS[i][0], TEST_PTS[i][1]);
-        uint64_t exp = (uint64_t)fn(TEST_PTS[i][0], TEST_PTS[i][1]);
-        if (got != exp) err += (double)__builtin_popcountll(got ^ exp);
+    for (int i = 0; i < 14; i++) {
+        uint64_t got = (uint64_t)exec_sprog(p, EV_TEST_PTS[i][0], EV_TEST_PTS[i][1]);
+        uint64_t exp = (uint64_t)fn(EV_TEST_PTS[i][0], EV_TEST_PTS[i][1]);
+        if (got != exp) err += (double)ev_pop64(got ^ exp);
     }
     return err;
 }
 
-static int verify_exhaustive_sample(const sprog_t *p, spec_fn fn) {
+static int verify_exhaustive_sample(const sprog_t *p, ev_spec_fn fn) {
+    if (!ev_verify_spec(p, fn)) return 0;
     for (int64_t x = -64; x <= 64; x += 3) {
         for (int64_t y = -32; y <= 32; y += 5) {
             if (exec_sprog(p, x, y) != fn(x, y)) return 0;
@@ -117,33 +61,41 @@ static int verify_exhaustive_sample(const sprog_t *p, spec_fn fn) {
     return 1;
 }
 
-static int stoke_synthesize(spec_fn fn, int iters, sprog_t *best_out, int *archive_filled) {
+static sprog_t mutate_sprog(const sprog_t *base) {
+    sprog_t cand = *base;
+    int idx = (int)(rng_next() % EV_PROG_LEN);
+    int kind = (int)(rng_next() % 5);
+    if (kind == 0) cand.ins[idx].op = (uint8_t)(rng_next() % SO_COUNT);
+    else if (kind == 1) cand.ins[idx].dst = (uint8_t)(rng_next() & 3);
+    else if (kind == 2) cand.ins[idx].src = (uint8_t)(rng_next() & 3);
+    else if (kind == 3) {
+        cand.ins[idx].op = (uint8_t)(rng_next() % SO_COUNT);
+        cand.ins[idx].dst = (uint8_t)(rng_next() & 3);
+        cand.ins[idx].src = (uint8_t)(rng_next() & 3);
+    } else {
+        int j = (int)(rng_next() % EV_PROG_LEN);
+        sinstr_t t = cand.ins[idx]; cand.ins[idx] = cand.ins[j]; cand.ins[j] = t;
+    }
+    return cand;
+}
+
+static int stoke_synthesize(ev_spec_fn fn, int iters, sprog_t *best_out, int *archive_filled) {
     sprog_t cur;
     memset(&cur, 0, sizeof(cur));
     int found = 0, best_cost = 999;
-    uint8_t map_elites[PROG_LEN + 1][PROG_LEN + 1];
+    uint8_t map_elites[EV_PROG_LEN + 1][EV_PROG_LEN + 1];
     memset(map_elites, 0, sizeof(map_elites));
     double cur_e = prog_error(&cur, fn);
     double cur_score = cur_e * 2.0 + prog_cost(&cur);
     const double beta = 1.5;
 
     for (int it = 0; it < iters; it++) {
-        sprog_t cand = cur;
-        int idx = (int)(rng_next() % PROG_LEN);
-        int kind = (int)(rng_next() % 4);
-        if (kind == 0) cand.ins[idx].op = (uint8_t)(rng_next() % SO_COUNT);
-        else if (kind == 1) cand.ins[idx].dst = (uint8_t)(rng_next() & 3);
-        else if (kind == 2) cand.ins[idx].src = (uint8_t)(rng_next() & 3);
-        else {
-            cand.ins[idx].op = (uint8_t)(rng_next() % SO_COUNT);
-            cand.ins[idx].dst = (uint8_t)(rng_next() & 3);
-            cand.ins[idx].src = (uint8_t)(rng_next() & 3);
-        }
+        sprog_t cand = mutate_sprog(&cur);
         double e = prog_error(&cand, fn);
         int c = prog_cost(&cand);
-        if (c > 0 && c <= PROG_LEN) {
+        if (c > 0 && c <= EV_PROG_LEN) {
             uint32_t d = prog_opcode_div(&cand);
-            if (d <= PROG_LEN && e < 40.0) map_elites[c][d] = 1;
+            if (d <= EV_PROG_LEN && e < 40.0) map_elites[c][d] = 1;
         }
         double score = e * 2.0 + c;
         if (e == 0.0 && c < best_cost && verify_exhaustive_sample(&cand, fn)) {
@@ -154,52 +106,223 @@ static int stoke_synthesize(spec_fn fn, int iters, sprog_t *best_out, int *archi
         }
     }
     int filled = 0;
-    for (int i = 0; i <= PROG_LEN; i++)
-        for (int j = 0; j <= PROG_LEN; j++) filled += map_elites[i][j];
+    for (int i = 0; i <= EV_PROG_LEN; i++)
+        for (int j = 0; j <= EV_PROG_LEN; j++) filled += map_elites[i][j];
     if (archive_filled) *archive_filled = filled;
     return found;
 }
 
-static void fmt_sprog(const sprog_t *p, char *buf, size_t cap) {
-    buf[0] = '\0';
-    int first = 1;
-    for (int i = 0; i < PROG_LEN; i++) {
-        if (p->ins[i].op == SO_NOP) continue;
-        char tmp[32];
-        snprintf(tmp, sizeof(tmp), "%s%s r%u, r%u", first ? "" : "; ",
-                 so_names[p->ins[i].op], p->ins[i].dst, p->ins[i].src);
-        strncat(buf, tmp, cap - strlen(buf) - 1);
-        first = 0;
+/* =========================================================================
+ * Open-Ended Novelty Search with 3-Scale Path Divergence (v3.0)
+ * ========================================================================= */
+#define MAX_NOVEL_ARCHIVE 64
+#define NOVEL_KNN         7
+
+typedef struct {
+    sprog_t       prog;
+    ev_behavior_t beh;
+    int           ops;
+    double        novelty;
+} novel_entry_t;
+
+static double knn_novelty(const ev_behavior_t *b, const novel_entry_t *arch, int n, int skip_idx) {
+    if (n <= (skip_idx >= 0 ? 1 : 0)) return 100.0;
+    double best[NOVEL_KNN];
+    int nb = 0;
+    for (int i = 0; i < n; i++) {
+        if (i == skip_idx) continue;
+        double d = ev_divergence(b, &arch[i].beh);
+        if (nb < NOVEL_KNN) {
+            best[nb++] = d;
+        } else {
+            int max_i = 0;
+            for (int j = 1; j < nb; j++) if (best[j] > best[max_i]) max_i = j;
+            if (d < best[max_i]) best[max_i] = d;
+        }
     }
+    double sum = 0.0;
+    for (int i = 0; i < nb; i++) sum += best[i];
+    return nb > 0 ? sum / (double)nb : 0.0;
 }
 
-/* Pillar 11: Anti-Bloat iterative digram extraction */
-static int anti_bloat_compress(const int *tokens, int n, int *rules_out, int *final_len_out) {
-    int buf[512], tmp[512];
-    if (n > 512) n = 512;
+/* Strip dead/redundant instructions that do not change semantic fingerprint */
+static sprog_t strip_dead_ins(sprog_t p, uint64_t fp) {
+    for (int i = EV_PROG_LEN - 1; i >= 0; i--) {
+        if (p.ins[i].op == SO_NOP) continue;
+        sprog_t t = p;
+        t.ins[i].op = SO_NOP; t.ins[i].dst = 0; t.ins[i].src = 0;
+        if (ev_analyze(&t).s3_fp == fp) p = t;
+    }
+    return p;
+}
+
+static int run_novelty_search(int steps, const uint64_t *known_fps, int nknown,
+                              novel_entry_t *arch, int *total_unique_out) {
+    int n = 0, unique_seen = 0;
+    for (int st = 0; st < steps; st++) {
+        sprog_t cand;
+        if (n == 0 || (rng_next() % 5) == 0) {
+            for (int i = 0; i < EV_PROG_LEN; i++) {
+                cand.ins[i].op  = (uint8_t)(rng_next() % SO_COUNT);
+                cand.ins[i].dst = (uint8_t)(rng_next() & 3);
+                cand.ins[i].src = (uint8_t)(rng_next() & 3);
+            }
+        } else {
+            int pi = (int)(rng_next() % (uint64_t)n);
+            cand = mutate_sprog(&arch[pi].prog);
+        }
+        int ops = prog_cost(&cand);
+        if (ops < 2 || ops > EV_PROG_LEN) continue;
+
+        /* Fast semantic pre-check before full algebraic analysis */
+        int64_t o0 = exec_sprog(&cand, EV_TEST_PTS[3][0], EV_TEST_PTS[3][1]);
+        int64_t o1 = exec_sprog(&cand, EV_TEST_PTS[4][0], EV_TEST_PTS[4][1]);
+        if (o0 == o1) continue;
+
+        ev_behavior_t beh = ev_analyze(&cand);
+        if (!(beh.s2_alg & EV_ALG_NONTRIVIAL)) continue;
+
+        int is_known = 0;
+        for (int k = 0; k < nknown; k++) {
+            if (known_fps[k] && beh.s3_fp == known_fps[k]) { is_known = 1; break; }
+        }
+        if (is_known) continue;
+
+        /* Check archive for exact semantic match (parsimony pressure: keep fewer ops) */
+        int dup = -1;
+        for (int i = 0; i < n; i++) {
+            if (arch[i].beh.s3_fp == beh.s3_fp) { dup = i; break; }
+        }
+        if (dup >= 0) {
+            if (ops < arch[dup].ops) {
+                sprog_t mp = strip_dead_ins(cand, beh.s3_fp);
+                int mo = prog_cost(&mp);
+                if (mo >= 2) { cand = mp; ops = mo; beh = ev_analyze(&cand); }
+                arch[dup].prog = cand; arch[dup].beh = beh; arch[dup].ops = ops;
+            }
+            continue;
+        }
+        unique_seen++;
+
+        double nov = knn_novelty(&beh, arch, n, -1);
+        /* Mild bonus for discovering structured algebraic/data-structure classes */
+        uint32_t rich = beh.s2_alg & (EV_ALG_BIJECTIVE_8 | EV_ALG_INVOLUTIVE | EV_ALG_LOW_COLLISION |
+                                      EV_ALG_BIT_SHRINK | EV_ALG_COMMUTATIVE);
+        if (rich) nov += 3.5 * (double)ev_pop64(rich);
+
+        int is_new = (n < MAX_NOVEL_ARCHIVE);
+        int min_i = 0;
+        if (!is_new) {
+            for (int i = 1; i < n; i++) {
+                if (arch[i].novelty < arch[min_i].novelty) min_i = i;
+            }
+            if (nov <= arch[min_i].novelty + 1.0) continue;
+        }
+        sprog_t mp = strip_dead_ins(cand, beh.s3_fp);
+        int mo = prog_cost(&mp);
+        if (mo < 2) continue;
+        if (mo < ops) { cand = mp; ops = mo; beh = ev_analyze(&cand); }
+        int slot = is_new ? n++ : min_i;
+        arch[slot].prog = cand; arch[slot].beh = beh; arch[slot].ops = ops; arch[slot].novelty = nov;
+    }
+    /* Refresh final k-NN novelty scores & sort descending */
+    for (int i = 0; i < n; i++) {
+        arch[i].novelty = knn_novelty(&arch[i].beh, arch, n, i);
+    }
+    for (int i = 0; i < n; i++) {
+        for (int j = i + 1; j < n; j++) {
+            if (arch[j].novelty > arch[i].novelty) {
+                novel_entry_t tmp = arch[i]; arch[i] = arch[j]; arch[j] = tmp;
+            }
+        }
+    }
+    if (total_unique_out) *total_unique_out = unique_seen;
+    return n;
+}
+
+/* =========================================================================
+ * Pillar 11 (v3.0): Recursive Hierarchical Anti-Bloat Distillation (Re-Pair)
+ * ========================================================================= */
+#define MAX_DIST_TOKS  1024
+#define MAX_DIST_RULES 32
+#define DIST_BASE_SYM  256
+
+typedef struct { int a, b, depth; } dist_rule_t;
+
+typedef struct {
+    int         orig_len;
+    int         seq_len;
+    int         total_len; /* seq_len + 2 * nrules */
+    int         nrules;
+    int         max_depth;
+    int         roundtrip_ok;
+    dist_rule_t rules[MAX_DIST_RULES];
+} distill_res_t;
+
+static int expand_sym(int sym, const dist_rule_t *rules, int nrules,
+                      int *out, int *pos, int cap, int guard) {
+    if (guard > 64 || *pos >= cap) return 0;
+    if (sym < DIST_BASE_SYM) {
+        out[(*pos)++] = sym;
+        return 1;
+    }
+    int ri = sym - DIST_BASE_SYM;
+    if (ri < 0 || ri >= nrules) return 0;
+    return expand_sym(rules[ri].a, rules, nrules, out, pos, cap, guard + 1) &&
+           expand_sym(rules[ri].b, rules, nrules, out, pos, cap, guard + 1);
+}
+
+static distill_res_t anti_bloat_distill(const int *tokens, int n) {
+    distill_res_t res;
+    memset(&res, 0, sizeof(res));
+    if (n > MAX_DIST_TOKS) n = MAX_DIST_TOKS;
+    res.orig_len = n;
+    int buf[MAX_DIST_TOKS], tmp[MAX_DIST_TOKS], exp_buf[MAX_DIST_TOKS];
     memcpy(buf, tokens, (size_t)n * sizeof(int));
-    int len = n, next_sym = 1000, rules = 0, rule_cost = 0;
-    for (int r = 0; r < 16; r++) {
+    int len = n;
+    for (int r = 0; r < MAX_DIST_RULES; r++) {
         int best_a = -1, best_b = -1, best_cnt = 1;
         for (int i = 0; i + 1 < len; i++) {
             int a = buf[i], b = buf[i + 1], cnt = 0;
+            if (a == 255 || b == 255) continue; /* never merge across program separator */
             for (int j = i; j + 1 < len; j++) {
                 if (buf[j] == a && buf[j + 1] == b) { cnt++; j++; }
             }
             if (cnt > best_cnt) { best_cnt = cnt; best_a = a; best_b = b; }
         }
         if (best_cnt < 3) break;
-        int w = 0;
+        int w = 0, sym = DIST_BASE_SYM + res.nrules;
         for (int i = 0; i < len; i++) {
-            if (i + 1 < len && buf[i] == best_a && buf[i + 1] == best_b) { tmp[w++] = next_sym; i++; }
+            if (i + 1 < len && buf[i] == best_a && buf[i + 1] == best_b) { tmp[w++] = sym; i++; }
             else tmp[w++] = buf[i];
         }
         memcpy(buf, tmp, (size_t)w * sizeof(int));
-        len = w; next_sym++; rules++; rule_cost += 2;
+        len = w;
+        int da = (best_a >= DIST_BASE_SYM) ? res.rules[best_a - DIST_BASE_SYM].depth : 0;
+        int db = (best_b >= DIST_BASE_SYM) ? res.rules[best_b - DIST_BASE_SYM].depth : 0;
+        int d = 1 + (da > db ? da : db);
+        res.rules[res.nrules++] = (dist_rule_t){ best_a, best_b, d };
+        if (d > res.max_depth) res.max_depth = d;
     }
-    *rules_out = rules;
-    *final_len_out = len + rule_cost;
-    return n - (len + rule_cost);
+    res.seq_len = len;
+    res.total_len = len + res.nrules * 2;
+    /* Verify lossless recursive expansion back to exact original token stream */
+    int ep = 0, ok = 1;
+    for (int i = 0; i < len && ok; i++) {
+        if (!expand_sym(buf[i], res.rules, res.nrules, exp_buf, &ep, MAX_DIST_TOKS, 0)) ok = 0;
+    }
+    res.roundtrip_ok = (ok && ep == n && memcmp(exp_buf, tokens, (size_t)n * sizeof(int)) == 0);
+    return res;
+}
+
+static void fmt_sym_label(int sym, char *out, size_t cap) {
+    if (sym >= DIST_BASE_SYM) {
+        snprintf(out, cap, "G%d", sym - DIST_BASE_SYM);
+    } else {
+        int op = sym / 16, dst = (sym / 4) & 3, src = sym & 3;
+        if (op >= 0 && op < SO_COUNT) snprintf(out, cap, "%s r%d,r%d", EV_SO_NAMES[op], dst, src);
+        else snprintf(out, cap, "s%d", sym);
+    }
 }
 
 /* Load a previously saved gem from soar_gems.json for monotonic ratchet merge */
@@ -237,7 +360,7 @@ static char *read_entire_file(const char *path) {
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if (sz <= 0 || sz > 65536) { fclose(f); return NULL; }
+    if (sz <= 0 || sz > 262144) { fclose(f); return NULL; }
     char *buf = (char *)malloc((size_t)sz + 1);
     if (!buf) { fclose(f); return NULL; }
     size_t nr = fread(buf, 1, (size_t)sz, f);
@@ -246,19 +369,46 @@ static char *read_entire_file(const char *path) {
     return buf;
 }
 
+static int parse_asm_sprog(const char *asm_s, sprog_t *out) {
+    memset(out, 0, sizeof(*out));
+    int idx = 0;
+    const char *p = asm_s;
+    while (*p && idx < EV_PROG_LEN) {
+        while (*p == ' ' || *p == ';') p++;
+        if (!*p) break;
+        char op[16]; unsigned d = 0, s = 0;
+        if (sscanf(p, "%15s r%u, r%u", op, &d, &s) == 3) {
+            for (int k = 0; k < SO_COUNT; k++) {
+                if (strcmp(op, EV_SO_NAMES[k]) == 0) {
+                    out->ins[idx++] = (sinstr_t){ (uint8_t)k, (uint8_t)(d & 3), (uint8_t)(s & 3) };
+                    break;
+                }
+            }
+        }
+        const char *sc = strchr(p, ';');
+        if (!sc) break;
+        p = sc + 1;
+    }
+    return idx > 0;
+}
+
 int main(int argc, char **argv) {
     const char *out_path = NULL;
+    const char *out_disc = NULL;
     const char *compiler = "build/genesis_compiler";
     const char *ref_compiler = "build/genesis_stage0";
     const char *regress_dir = "tests/regressions";
     const char *fuzz_report = NULL;
     int json_mode = 0, fuzz_cases = 0, fuzz_standalone = 0, fuzz_only = 0;
-    int iters = 60000;
+    int iters = 60000, novelty_steps = 20000;
     uint64_t seed = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_path = argv[++i];
+        else if (strcmp(argv[i], "--out-discovery") == 0 && i + 1 < argc) out_disc = argv[++i];
         else if (strcmp(argv[i], "--json") == 0) json_mode = 1;
-        else if (strcmp(argv[i], "--fast") == 0) iters = 25000;
+        else if (strcmp(argv[i], "--fast") == 0) { iters = 25000; novelty_steps = 6000; }
+        else if (strcmp(argv[i], "--iters") == 0 && i + 1 < argc) iters = atoi(argv[++i]);
+        else if (strcmp(argv[i], "--novelty") == 0 && i + 1 < argc) novelty_steps = atoi(argv[++i]);
         else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) seed = strtoull(argv[++i], NULL, 10);
         else if (strcmp(argv[i], "--fuzz") == 0 && i + 1 < argc) fuzz_cases = atoi(argv[++i]);
         else if (strcmp(argv[i], "--standalone") == 0 && i + 1 < argc) fuzz_standalone = atoi(argv[++i]);
@@ -291,42 +441,48 @@ int main(int argc, char **argv) {
 
     rng_state = 0x9e3779b97f4a7c15ULL ^ (seed * 0xbf58476d1ce4e5b9ULL);
 
-    /* 1. E-Graph equality saturation */
-    egraph_t eg; eg_init(&eg);
-    int vx = eg_add_var(&eg, 0), vy = eg_add_var(&eg, 1);
-    int e1 = eg_add(&eg, EN_DIV, 0, eg_add(&eg, EN_MUL, 0, vx, eg_add_const(&eg, 2)), eg_add_const(&eg, 2));
-    int e2 = eg_add(&eg, EN_MUL, 0, vx, eg_add_const(&eg, 8));
-    int e3 = eg_add(&eg, EN_SUB, 0, eg_add(&eg, EN_ADD, 0, vx, vy), vy);
-    int e4 = eg_add(&eg, EN_XOR, 0, eg_add(&eg, EN_ADD, 0, vx, eg_add_const(&eg, 0)), vx);
-    int c1b = eg_extract_cost(&eg, e1, NULL), c2b = eg_extract_cost(&eg, e2, NULL);
-    int c3b = eg_extract_cost(&eg, e3, NULL), c4b = eg_extract_cost(&eg, e4, NULL);
-    int merges = eg_saturate(&eg, 12);
-    int c1a = eg_extract_cost(&eg, e1, NULL), c2a = eg_extract_cost(&eg, e2, NULL);
-    int c3a = eg_extract_cost(&eg, e3, NULL), c4a = eg_extract_cost(&eg, e4, NULL);
-    char b1[64], b2[64], b3[64], b4[64];
-    eg_format_best(&eg, e1, b1, sizeof(b1)); eg_format_best(&eg, e2, b2, sizeof(b2));
-    eg_format_best(&eg, e3, b3, sizeof(b3)); eg_format_best(&eg, e4, b4, sizeof(b4));
+    /* 1. Larger Versioned E-Graph equality saturation (8 expressions, 20 rounds) */
+    egraph_t *eg = (egraph_t *)malloc(sizeof(egraph_t));
+    if (!eg) return 1;
+    eg_init(eg);
+    int vx = eg_add_var(eg, 0), vy = eg_add_var(eg, 1);
+    int ex[8];
+    const char *ex_src[8] = {
+        "(v0 * 2) / 2", "v0 * 8", "(v0 + v1) - v1", "(v0 + 0) ^ v0",
+        "v0 * 16", "(v0 * 1) + (v1 * 0)", "v0 ^ v0", "(v0 + 0) * 4"
+    };
+    ex[0] = eg_add(eg, EN_DIV, 0, eg_add(eg, EN_MUL, 0, vx, eg_add_const(eg, 2)), eg_add_const(eg, 2));
+    ex[1] = eg_add(eg, EN_MUL, 0, vx, eg_add_const(eg, 8));
+    ex[2] = eg_add(eg, EN_SUB, 0, eg_add(eg, EN_ADD, 0, vx, vy), vy);
+    ex[3] = eg_add(eg, EN_XOR, 0, eg_add(eg, EN_ADD, 0, vx, eg_add_const(eg, 0)), vx);
+    ex[4] = eg_add(eg, EN_MUL, 0, vx, eg_add_const(eg, 16));
+    ex[5] = eg_add(eg, EN_ADD, 0, eg_add(eg, EN_MUL, 0, vx, eg_add_const(eg, 1)),
+                                  eg_add(eg, EN_MUL, 0, vy, eg_add_const(eg, 0)));
+    ex[6] = eg_add(eg, EN_XOR, 0, vx, vx);
+    ex[7] = eg_add(eg, EN_MUL, 0, eg_add(eg, EN_ADD, 0, vx, eg_add_const(eg, 0)), eg_add_const(eg, 4));
+    int cb[8], ca[8]; char eb[8][64];
+    for (int i = 0; i < 8; i++) cb[i] = eg_extract_cost(eg, ex[i], NULL);
+    int merges = eg_saturate(eg, 20);
+    int eg_nodes = eg->cur.num_nodes, eg_classes = eg->cur.num_classes;
+    for (int i = 0; i < 8; i++) {
+        ca[i] = eg_extract_cost(eg, ex[i], NULL);
+        eg_format_best(eg, ex[i], eb[i], sizeof(eb[i]));
+    }
+    free(eg);
 
     /* 2. STOKE + MAP-Elites synthesis with monotonic ratchet against existing soar_gems.json */
     char *prev_json = out_path ? read_entire_file(out_path) : NULL;
-    struct { const char *name; spec_fn fn; int base_cost; } tasks[] = {
-        { "mul3_nomul",   spec_mul3,    5 },
-        { "mul5_nomul",   spec_mul5,    5 },
-        { "mul6_nomul",   spec_mul6,    5 },
-        { "mul7_nomul",   spec_mul7,    5 },
-        { "mul9_nomul",   spec_mul9,    5 },
-        { "mul10_nomul",  spec_mul10,   5 },
-        { "mul12_nomul",  spec_mul12,   5 },
-        { "mul15_nomul",  spec_mul15,   5 },
-        { "fma2x_y",      spec_add2x_y, 7 },
-        { "sub3x_y",      spec_sub3x_y, 7 }
-    };
-    int ntasks = (int)(sizeof(tasks) / sizeof(tasks[0]));
-    char gem_asm[16][128];
-    int gem_cost[16], gem_ok[16], gem_cells[16];
+    const ev_task_t *tasks = ev_get_tasks();
+    char gem_asm[EV_NTASKS][128];
+    sprog_t gem_prog[EV_NTASKS];
+    int gem_cost[EV_NTASKS], gem_ok[EV_NTASKS], gem_cells[EV_NTASKS], gem_improved[EV_NTASKS];
+    uint64_t known_fps[EV_NTASKS];
+    memset(gem_prog, 0, sizeof(gem_prog));
+    memset(gem_improved, 0, sizeof(gem_improved));
+    memset(known_fps, 0, sizeof(known_fps));
     int improved = 0, verified_cnt = 0;
 
-    for (int t = 0; t < ntasks; t++) {
+    for (int t = 0; t < EV_NTASKS; t++) {
         int p_ops = 999, p_cells = 0;
         char p_asm[128] = {0};
         int has_prev = load_prev_gem(prev_json, tasks[t].name, &p_ops, &p_cells, p_asm, sizeof(p_asm));
@@ -338,74 +494,197 @@ int main(int argc, char **argv) {
 
         if (ok && (!has_prev || ops < p_ops)) {
             fmt_sprog(&best, gem_asm[t], sizeof(gem_asm[t]));
+            gem_prog[t] = best;
             gem_cost[t] = ops; gem_ok[t] = 1; gem_cells[t] = cells;
+            gem_improved[t] = 1;
             improved++;
         } else if (has_prev) {
             snprintf(gem_asm[t], sizeof(gem_asm[t]), "%s", p_asm);
+            parse_asm_sprog(p_asm, &gem_prog[t]);
             gem_cost[t] = p_ops; gem_ok[t] = 1; gem_cells[t] = p_cells;
         } else {
             snprintf(gem_asm[t], sizeof(gem_asm[t]), "unfound");
             gem_cost[t] = -1; gem_ok[t] = 0; gem_cells[t] = cells;
         }
-        if (gem_ok[t]) verified_cnt++;
+        if (gem_ok[t]) {
+            verified_cnt++;
+            known_fps[t] = ev_analyze(&gem_prog[t]).s3_fp;
+        }
     }
     free(prev_json);
 
-    /* 3. Anti-Bloat */
+    /* 3. Open-Ended Novelty Search (Multi-Scale Path Divergence) */
+    novel_entry_t archive[MAX_NOVEL_ARCHIVE];
+    int unique_behaviors = 0;
+    int arch_n = run_novelty_search(novelty_steps, known_fps, EV_NTASKS, archive, &unique_behaviors);
+
+    /* 4. Legacy 120-token Anti-Bloat benchmark + Recursive Library Distillation */
     int corpus[120];
     int pattern[] = { 3, 5, 15, 6, 3, 7, 17, 6 };
     for (int i = 0; i < 120; i++) corpus[i] = pattern[i % 8];
-    int rules = 0, flen = 0;
-    int saved = anti_bloat_compress(corpus, 120, &rules, &flen);
+    distill_res_t bench = anti_bloat_distill(corpus, 120);
 
-    char json[8192];
-    int pos = snprintf(json, sizeof(json),
+    int lib_toks[MAX_DIST_TOKS];
+    int lib_n = 0;
+    for (int t = 0; t < EV_NTASKS; t++) {
+        if (!gem_ok[t]) continue;
+        for (int i = 0; i < EV_PROG_LEN && lib_n < MAX_DIST_TOKS - 1; i++) {
+            sinstr_t ins = gem_prog[t].ins[i];
+            if (ins.op != SO_NOP) lib_toks[lib_n++] = (int)(ins.op * 16 + (ins.dst & 3) * 4 + (ins.src & 3));
+        }
+        if (lib_n < MAX_DIST_TOKS) lib_toks[lib_n++] = 255;
+    }
+    int dist_arch = arch_n < 32 ? arch_n : 32;
+    for (int a = 0; a < dist_arch; a++) {
+        for (int i = 0; i < EV_PROG_LEN && lib_n < MAX_DIST_TOKS - 1; i++) {
+            sinstr_t ins = archive[a].prog.ins[i];
+            if (ins.op != SO_NOP) lib_toks[lib_n++] = (int)(ins.op * 16 + (ins.dst & 3) * 4 + (ins.src & 3));
+        }
+        if (lib_n < MAX_DIST_TOKS) lib_toks[lib_n++] = 255;
+    }
+    distill_res_t lib_dist = anti_bloat_distill(lib_toks, lib_n);
+
+    /* 5. Optional binary discovery batch (EVDB) for ProofGrid SLH-DSA receipt packing */
+    if (out_disc) {
+        ev_disc_rec_t batch[16];
+        uint32_t bn = 0;
+        for (int t = 0; t < EV_NTASKS && bn < 16; t++) {
+            if (gem_improved[t] && gem_ok[t]) {
+                ev_behavior_t b = ev_analyze(&gem_prog[t]);
+                ev_disc_rec_t r = {0};
+                r.spec_id = (uint8_t)(t + 1);
+                r.ops = (uint8_t)prog_cost(&gem_prog[t]);
+                r.alg_flags = b.s2_alg; r.collision_pct = b.collision_pct;
+                r.fingerprint = b.s3_fp; r.s1_trace = b.s1_trace;
+                r.novelty_milli = 0; r.prog = gem_prog[t];
+                if (ev_verify_rec(&r)) batch[bn++] = r;
+            }
+        }
+        for (int a = 0; a < arch_n && bn < 16; a++) {
+            ev_disc_rec_t r = {0};
+            r.spec_id = 0;
+            r.ops = (uint8_t)archive[a].ops;
+            r.alg_flags = archive[a].beh.s2_alg;
+            r.collision_pct = archive[a].beh.collision_pct;
+            r.fingerprint = archive[a].beh.s3_fp;
+            r.s1_trace = archive[a].beh.s1_trace;
+            r.novelty_milli = (uint32_t)(archive[a].novelty * 1000.0);
+            r.prog = archive[a].prog;
+            if (ev_verify_rec(&r)) batch[bn++] = r;
+        }
+        FILE *df = fopen(out_disc, "wb");
+        if (df) {
+            uint8_t hdr[8] = { 'E','V','D','B', 0, 0, 0, 0 };
+            ev_u32_le(hdr + 4, bn);
+            fwrite(hdr, 1, 8, df);
+            for (uint32_t i = 0; i < bn; i++) {
+                uint8_t packed[EV_REC_BYTES];
+                ev_pack_rec(&batch[i], packed);
+                fwrite(packed, 1, EV_REC_BYTES, df);
+            }
+            fclose(df);
+        }
+    }
+
+    /* 6. Emit canonical JSON artifact (heap buffer, backwards-compatible keys) */
+    size_t jcap = 65536;
+    char *json = (char *)malloc(jcap);
+    if (!json) return 1;
+    int pos = snprintf(json, jcap,
         "{\n"
-        "  \"engine\": \"INFINITE-GENESIS evolve_engine (Zero-API)\",\n"
+        "  \"engine\": \"INFINITE-GENESIS evolve_engine v3.0 (Zero-API)\",\n"
         "  \"egraph\": {\n"
         "    \"merges\": %d,\n"
-        "    \"cases\": [\n"
-        "      {\"expr\": \"(v0 * 2) / 2\", \"best\": \"%s\", \"cost_before\": %d, \"cost_after\": %d},\n"
-        "      {\"expr\": \"v0 * 8\", \"best\": \"%s\", \"cost_before\": %d, \"cost_after\": %d},\n"
-        "      {\"expr\": \"(v0 + v1) - v1\", \"best\": \"%s\", \"cost_before\": %d, \"cost_after\": %d},\n"
-        "      {\"expr\": \"(v0 + 0) ^ v0\", \"best\": \"%s\", \"cost_before\": %d, \"cost_after\": %d}\n"
+        "    \"nodes\": %d,\n"
+        "    \"classes\": %d,\n"
+        "    \"cases\": [\n",
+        merges, eg_nodes, eg_classes);
+    for (int i = 0; i < 8; i++) {
+        pos += snprintf(json + pos, jcap - (size_t)pos,
+            "      {\"expr\": \"%s\", \"best\": \"%s\", \"cost_before\": %d, \"cost_after\": %d}%s\n",
+            ex_src[i], eb[i], cb[i], ca[i], (i + 1 < 8) ? "," : "");
+    }
+    int bench_saved = bench.orig_len - bench.total_len;
+    int lib_saved = lib_dist.orig_len - lib_dist.total_len;
+    pos += snprintf(json + pos, jcap - (size_t)pos,
         "    ]\n"
         "  },\n"
-        "  \"anti_bloat\": {\"tokens_before\": 120, \"tokens_after\": %d, \"rules_extracted\": %d, \"saved\": %d},\n"
-        "  \"soar_gems\": [\n",
-        merges, b1, c1b, c1a, b2, c2b, c2a, b3, c3b, c3a, b4, c4b, c4a, flen, rules, saved);
-    for (int t = 0; t < ntasks; t++) {
-        pos += snprintf(json + pos, sizeof(json) - (size_t)pos,
+        "  \"anti_bloat\": {\"tokens_before\": %d, \"tokens_after\": %d, \"rules_extracted\": %d, \"saved\": %d, \"roundtrip_verified\": %s},\n"
+        "  \"anti_bloat_distillation\": {\n"
+        "    \"tokens_before\": %d,\n"
+        "    \"tokens_after\": %d,\n"
+        "    \"rules_extracted\": %d,\n"
+        "    \"max_depth\": %d,\n"
+        "    \"saved\": %d,\n"
+        "    \"roundtrip_verified\": %s,\n"
+        "    \"macros\": [",
+        bench.orig_len, bench.total_len, bench.nrules, bench_saved, bench.roundtrip_ok ? "true" : "false",
+        lib_dist.orig_len, lib_dist.total_len, lib_dist.nrules, lib_dist.max_depth, lib_saved,
+        lib_dist.roundtrip_ok ? "true" : "false");
+    int show_r = lib_dist.nrules < 8 ? lib_dist.nrules : 8;
+    for (int r = 0; r < show_r; r++) {
+        char la[32], lb[32];
+        fmt_sym_label(lib_dist.rules[r].a, la, sizeof(la));
+        fmt_sym_label(lib_dist.rules[r].b, lb, sizeof(lb));
+        pos += snprintf(json + pos, jcap - (size_t)pos,
+            "%s\"G%d=(%s; %s)\"", r ? ", " : "", r, la, lb);
+    }
+    pos += snprintf(json + pos, jcap - (size_t)pos,
+        "]\n  },\n"
+        "  \"novelty_stats\": {\"steps\": %d, \"unique_behaviors\": %d, \"archive_size\": %d},\n"
+        "  \"novelty_archive\": [\n",
+        novelty_steps, unique_behaviors, arch_n);
+    int show_n = arch_n < 12 ? arch_n : 12;
+    for (int a = 0; a < show_n; a++) {
+        char asm_b[128];
+        fmt_sprog(&archive[a].prog, asm_b, sizeof(asm_b));
+        pos += snprintf(json + pos, jcap - (size_t)pos,
+            "    {\"fingerprint\": \"%016llx\", \"alg_class\": \"%s\", \"alg_flags\": %u, \"ops\": %d, \"novelty_score\": %.2f, \"collision_pct\": %u, \"program\": \"%s\"}%s\n",
+            (unsigned long long)archive[a].beh.s3_fp, ev_alg_label(archive[a].beh.s2_alg),
+            archive[a].beh.s2_alg, archive[a].ops, archive[a].novelty,
+            archive[a].beh.collision_pct, asm_b, (a + 1 < show_n) ? "," : "");
+    }
+    pos += snprintf(json + pos, jcap - (size_t)pos, "  ],\n  \"soar_gems\": [\n");
+    for (int t = 0; t < EV_NTASKS; t++) {
+        pos += snprintf(json + pos, jcap - (size_t)pos,
             "    {\"name\": \"%s\", \"verified\": %s, \"ops\": %d, \"baseline_cost\": %d, \"map_elites_cells\": %d, \"program\": \"%s\"}%s\n",
             tasks[t].name, gem_ok[t] ? "true" : "false", gem_cost[t], tasks[t].base_cost,
-            gem_cells[t], gem_asm[t], (t + 1 < ntasks) ? "," : "");
+            gem_cells[t], gem_asm[t], (t + 1 < EV_NTASKS) ? "," : "");
     }
     uint8_t digest[BLAKE3_OUT_LEN];
     char hex[65];
     b3_hash(json, (size_t)pos, digest);
     b3_to_hex(digest, hex);
-    pos += snprintf(json + pos, sizeof(json) - (size_t)pos,
+    pos += snprintf(json + pos, jcap - (size_t)pos,
         "  ],\n  \"blake3\": \"%s\"\n}\n", hex);
 
     if (out_path) {
         FILE *f = fopen(out_path, "wb");
-        if (!f) { perror("open out"); return 1; }
+        if (!f) { perror("open out"); free(json); return 1; }
         fwrite(json, 1, (size_t)pos, f);
         fclose(f);
     }
     if (json_mode) {
         fputs(json, stdout);
     } else {
-        printf("[evolve] E-Graph merges=%d | (v0*2)/2 -> %s (%d->%d) | v0*8 -> %s (%d->%d)\n",
-               merges, b1, c1b, c1a, b2, c2b, c2a);
-        printf("[evolve] Anti-Bloat: 120 -> %d tokens (%d rules, saved %d)\n", flen, rules, saved);
-        for (int t = 0; t < ntasks; t++) {
-            printf("[evolve] SOAR gem %-12s verified=%d ops=%d (%s) [MAP-Elites=%d cells]\n",
+        printf("[evolve] E-Graph merges=%d (nodes=%d classes=%d) | (v0*2)/2 -> %s (%d->%d) | v0*16 -> %s (%d->%d)\n",
+               merges, eg_nodes, eg_classes, eb[0], cb[0], ca[0], eb[4], cb[4], ca[4]);
+        printf("[evolve] Anti-Bloat bench: %d -> %d tokens (%d rules, saved %d, rt=%d) | lib-distill: %d -> %d (%d rules, depth=%d, saved %d, rt=%d)\n",
+               bench.orig_len, bench.total_len, bench.nrules, bench_saved, bench.roundtrip_ok,
+               lib_dist.orig_len, lib_dist.total_len, lib_dist.nrules, lib_dist.max_depth, lib_saved, lib_dist.roundtrip_ok);
+        printf("[evolve] Novelty Search (3-scale path divergence): steps=%d unique=%d archive=%d top_score=%.2f (%s)\n",
+               novelty_steps, unique_behaviors, arch_n,
+               arch_n > 0 ? archive[0].novelty : 0.0,
+               arch_n > 0 ? ev_alg_label(archive[0].beh.s2_alg) : "none");
+        for (int t = 0; t < EV_NTASKS; t++) {
+            printf("[evolve] SOAR gem %-14s verified=%d ops=%d (%s) [MAP-Elites=%d cells]\n",
                    tasks[t].name, gem_ok[t], gem_cost[t], gem_asm[t], gem_cells[t]);
         }
         printf("[evolve] verified=%d/%d improved=%d seed=%llu artifact blake3=%s\n",
-               verified_cnt, ntasks, improved, (unsigned long long)seed, hex);
+               verified_cnt, EV_NTASKS, improved, (unsigned long long)seed, hex);
     }
-    int ev_ok = (verified_cnt >= 5 && saved > 0 && c1a < c1b && c2a < c2b);
+    free(json);
+    int ev_ok = (verified_cnt >= 6 && bench_saved > 0 && bench.roundtrip_ok &&
+                 lib_dist.roundtrip_ok && arch_n >= 4 && ca[0] < cb[0] && ca[1] < cb[1]);
     return (ev_ok && fuzz_rc == 0) ? 0 : 1;
 }

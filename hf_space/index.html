@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ViNext v3.0 — Autonomous Evolution Status</title>
+<style>
+  :root { color-scheme: dark; --bg:#0b0f17; --card:#131a26; --bd:#223047; --fg:#e6edf7; --mut:#8fa3bf; --ok:#38d39f; --warn:#f6c177; --acc:#6ea8fe; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; background:var(--bg); color:var(--fg); padding:20px; }
+  .wrap { max-width:980px; margin:0 auto; }
+  h1 { font-size:18px; margin:0 0 4px; display:flex; align-items:center; gap:10px; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--ok); display:inline-block; }
+  .dot.resting { background:var(--acc); }
+  .dot.warn { background:var(--warn); }
+  .sub { color:var(--mut); margin:0 0 18px; font-size:12px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:10px; margin-bottom:16px; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:8px; padding:12px; }
+  .k { color:var(--mut); font-size:11px; text-transform:uppercase; letter-spacing:.04em; }
+  .v { font-size:20px; font-weight:700; margin-top:4px; }
+  .s { color:var(--mut); font-size:11px; margin-top:2px; word-break:break-all; }
+  .panel { background:var(--card); border:1px solid var(--bd); border-radius:8px; padding:14px; margin-bottom:14px; }
+  .panel h2 { font-size:13px; margin:0 0 10px; color:var(--acc); text-transform:uppercase; letter-spacing:.05em; }
+  table { width:100%; border-collapse:collapse; font-size:12px; }
+  th,td { text-align:left; padding:5px 6px; border-bottom:1px solid var(--bd); }
+  th { color:var(--mut); font-weight:600; }
+  pre { margin:0; font-size:12px; color:#c8d6ea; white-space:pre-wrap; word-break:break-word; }
+  code { color:var(--ok); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1><span id="dot" class="dot"></span> ViNext v3.0 — Autonomous Evolution Brain</h1>
+  <p class="sub">Read-only headless telemetry · Zero-API · Auto-refreshes every 5s · No user interaction required</p>
+
+  <div class="grid">
+    <div class="card"><div class="k">State / Cycle</div><div class="v" id="cycle">0</div><div class="s" id="state">starting</div></div>
+    <div class="card"><div class="k">Diff Fuzz (3-Way)</div><div class="v" id="fuzz">0</div><div class="s" id="fuzz_sub">0 diffs</div></div>
+    <div class="card"><div class="k">SOAR Gems</div><div class="v" id="gems">0/0</div><div class="s" id="egraph">E-Graph: -</div></div>
+    <div class="card"><div class="k">Novelty Archive</div><div class="v" id="novel">0</div><div class="s" id="unique">0 unique</div></div>
+    <div class="card"><div class="k">Anti-Bloat Distill</div><div class="v" id="distill">-</div><div class="s" id="distill_sub">lossless</div></div>
+    <div class="card"><div class="k">SLH-DSA Receipts</div><div class="v" id="pushed">0</div><div class="s" id="gh_mode">-</div></div>
+    <div class="card"><div class="k">Uptime</div><div class="v" id="uptime">0s</div><div class="s" id="sys">load - · rss -</div></div>
+  </div>
+
+  <div class="panel">
+    <h2>Stateless PQ Identity (FIPS 205 SLH-DSA-SHAKE-128f)</h2>
+    <div class="s">Public key (optional: paste into <code>receipts_inbox/TRUSTED_PEERS.txt</code>):</div>
+    <pre id="pk">initializing...</pre>
+  </div>
+
+  <div class="panel">
+    <h2>Top Verified Novelty Discoveries (3-Scale Path Divergence)</h2>
+    <table>
+      <thead><tr><th>Fingerprint</th><th>Class</th><th>Ops</th><th>Score</th><th>Program</th></tr></thead>
+      <tbody id="nov_rows"><tr><td colspan="5" class="s">waiting for first cycle...</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="panel">
+    <h2>Recent Events</h2>
+    <pre id="logs">booting...</pre>
+  </div>
+</div>
+<script>
+function fmtUp(s) {
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = Math.floor(s % 60);
+  return h > 0 ? `${h}h ${m}m` : (m > 0 ? `${m}m ${r}s` : `${r}s`);
+}
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+async function poll() {
+  try {
+    const r = await fetch('./api/status', { cache: 'no-store' });
+    const d = await r.json();
+    const dot = document.getElementById('dot');
+    dot.className = 'dot ' + (d.state === 'resting' ? 'resting' : (d.fuzz_failed > 0 ? 'warn' : ''));
+    document.getElementById('cycle').textContent = d.cycle;
+    document.getElementById('state').textContent = `${d.state} · rest ${Math.round(d.cycle_rest_ms/1000)}s`;
+    document.getElementById('fuzz').textContent = d.fuzz_total.toLocaleString();
+    document.getElementById('fuzz_sub').textContent = `${d.fuzz_failed} diffs · ${d.fuzz_last_ms} ms`;
+    document.getElementById('gems').textContent = `${d.soar_verified}/${d.soar_total}`;
+    document.getElementById('egraph').textContent = `E-Graph: ${d.egraph_merges} merges (${d.egraph_nodes} nodes)`;
+    document.getElementById('novel').textContent = d.novel_archive_size;
+    document.getElementById('unique').textContent = `${d.novel_unique_total.toLocaleString()} unique explored`;
+    document.getElementById('distill').textContent = `${d.distill_bench_before}→${d.distill_bench_after}`;
+    document.getElementById('distill_sub').textContent = `lib ${d.distill_lib_before}→${d.distill_lib_after} (${d.distill_rules} rules)`;
+    document.getElementById('pushed').textContent = `${d.receipts_pushed}/${d.receipts_emitted}`;
+    document.getElementById('gh_mode').textContent = d.gh_status;
+    document.getElementById('uptime').textContent = fmtUp(d.uptime_sec);
+    document.getElementById('sys').textContent = `load ${d.loadavg_1m} · rss ${d.rss_mb} MB`;
+    document.getElementById('pk').textContent = d.slh_pk || 'initializing...';
+    const tb = document.getElementById('nov_rows');
+    if (d.top_novel && d.top_novel.length) {
+      tb.innerHTML = d.top_novel.map(x =>
+        `<tr><td>${esc(x.fingerprint)}</td><td>${esc(x.alg_class)}</td><td>${x.ops}</td><td>${Number(x.novelty_score).toFixed(1)}</td><td><code>${esc(x.program)}</code></td></tr>`
+      ).join('');
+    }
+    document.getElementById('logs').textContent = (d.events || []).join('\n');
+  } catch (e) {
+    document.getElementById('state').textContent = 'reconnecting...';
+  }
+}
+poll();
+setInterval(poll, 5000);
+</script>
+</body>
+</html>
