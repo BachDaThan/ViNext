@@ -2,7 +2,7 @@
 title: ViNext v3.0 Autonomous Evolution
 emoji: 🧬
 colorFrom: indigo
-colorTo: cyan
+colorTo: blue
 sdk: docker
 app_port: 7860
 pinned: false
