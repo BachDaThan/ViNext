@@ -14,7 +14,7 @@
     {"name": "mul3_nomul", "verified": true, "ops": 2, "baseline_cost": 5, "map_elites_cells": 15, "program": "shl1 r3, r0; add r0, r3"},
     {"name": "mul5_nomul", "verified": true, "ops": 2, "baseline_cost": 5, "map_elites_cells": 14, "program": "shl2 r2, r0; add r0, r2"},
     {"name": "mul6_nomul", "verified": true, "ops": 3, "baseline_cost": 5, "map_elites_cells": 14, "program": "shl2 r1, r0; shl1 r0, r0; add r0, r1"},
-    {"name": "mul7_nomul", "verified": true, "ops": 5, "baseline_cost": 5, "map_elites_cells": 10, "program": "add r2, r0; shl2 r3, r0; add r0, r3; add r2, r2; add r0, r2"},
+    {"name": "mul7_nomul", "verified": true, "ops": 4, "baseline_cost": 5, "map_elites_cells": 10, "program": "shl2 r2, r0; shl1 r3, r0; add r2, r3; add r0, r2"},
     {"name": "mul9_nomul", "verified": true, "ops": 3, "baseline_cost": 5, "map_elites_cells": 14, "program": "shl2 r1, r0; add r0, r1; add r0, r1"},
     {"name": "mul10_nomul", "verified": true, "ops": 3, "baseline_cost": 5, "map_elites_cells": 14, "program": "shl1 r0, r0; shl2 r1, r0; add r0, r1"},
     {"name": "mul12_nomul", "verified": true, "ops": 3, "baseline_cost": 5, "map_elites_cells": 13, "program": "shl1 r2, r0; add r2, r0; shl2 r0, r2"},
@@ -22,5 +22,5 @@
     {"name": "fma2x_y", "verified": true, "ops": 2, "baseline_cost": 7, "map_elites_cells": 14, "program": "shl1 r0, r0; add r0, r1"},
     {"name": "sub3x_y", "verified": true, "ops": 3, "baseline_cost": 7, "map_elites_cells": 9, "program": "shl1 r3, r0; add r0, r3; sub r0, r1"}
   ],
-  "blake3": "dd6b4cc4605dcf27b2bd3c644a5952c2d02d17fe871760e6fab2a16e9f4a76cd"
+  "blake3": "4197a757f84f4ad27dad5cda2d620709ecb1edcee5014dcaef18e0f38702a641"
 }
