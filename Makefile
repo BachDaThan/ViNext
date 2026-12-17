@@ -11,9 +11,13 @@ AI_LIB   := ai_train/ff.c ai_train/mezo.c ai_train/hdc.c
 SEC_LIB  := security/sha3.c security/mlkem512.c security/pq_sig.c security/caps_mtd_mfotl_tt.c
 TGT_LIB  := targets/emit_backends.c targets/robotics_rt.c targets/proofgrid.c
 
+PG_SRC   := targets/proofgrid.c targets/proofgrid_shards.c targets/proofgrid_node.c \
+            security/sha3.c security/pq_sig.c compression/entropy.c graphics_physics/sdf.c
+
 .PHONY: all bootstrap test asan evolve ui mcp clean
 
 all: $(BUILD)/genesis_stage0 $(BUILD)/genesis_compiler $(BUILD)/evolve_engine $(BUILD)/genesis_cli \
+     $(BUILD)/proofgrid_node \
      $(BUILD)/test_core $(BUILD)/test_compression $(BUILD)/test_grammar $(BUILD)/test_gp \
      $(BUILD)/test_ai $(BUILD)/test_security $(BUILD)/test_targets
 
@@ -32,8 +36,11 @@ $(BUILD)/genesis_compiler: $(BUILD)/genesis_stage0 core/selfhost/genesis.vn
 	cp $(BUILD)/genesis_stage2 $@
 	chmod +x $@
 
-$(BUILD)/evolve_engine: core/cache_blake3.c core/egraph.c core/evolve_engine.c | $(BUILD)
+$(BUILD)/evolve_engine: core/cache_blake3.c core/egraph.c core/diff_fuzz.c core/evolve_engine.c | $(BUILD)
 	$(CC) $(CFLAGS) $^ -lm -o $@
+
+$(BUILD)/proofgrid_node: $(PG_SRC) | $(BUILD)
+	$(CC) $(CFLAGS) -pthread $^ -lm -o $@
 
 $(BUILD)/genesis_cli: core/genesis_cli.c core/cache_blake3.c core/smt.c $(GRAM_LIB) targets/emit_backends.c | $(BUILD)
 	$(CC) $(CFLAGS) $^ -o $@
@@ -65,7 +72,15 @@ bootstrap: $(BUILD)/genesis_stage0
 test: all
 	bash tests/verify_bootstrap.sh
 	./$(BUILD)/test_core
-	./$(BUILD)/evolve_engine --fast --out $(BUILD)/soar_gems_test.json
+	./$(BUILD)/evolve_engine --fast --fuzz 600 --standalone 40 --seed 1337 \
+		--compiler $(BUILD)/genesis_compiler --ref-compiler $(BUILD)/genesis_stage0 \
+		--regress-dir tests/regressions --fuzz-report $(BUILD)/fuzz_report.json \
+		--out $(BUILD)/soar_gems_test.json
+	@for f in tests/regressions/*.vn; do [ -e "$$f" ] || break; \
+		./$(BUILD)/genesis_stage0 "$$f" -o $(BUILD)/reg_s0 && \
+		./$(BUILD)/genesis_compiler "$$f" -o $(BUILD)/reg_s2 && \
+		cmp $(BUILD)/reg_s0 $(BUILD)/reg_s2; \
+	done
 	./$(BUILD)/test_compression
 	./$(BUILD)/test_grammar
 	node grammar/test_bidi_ui.mjs
@@ -73,6 +88,12 @@ test: all
 	./$(BUILD)/test_ai
 	./$(BUILD)/test_security
 	./$(BUILD)/test_targets
+	! ./$(BUILD)/proofgrid_node selftest 2>/dev/null
+	./$(BUILD)/proofgrid_node selftest --opt-in
+	./$(BUILD)/proofgrid_node keygen --seed ci-node --out-key $(BUILD)/pg_ci.key --append-trust $(BUILD)/pg_ci.trust >/dev/null
+	./$(BUILD)/proofgrid_node emit-demo --out-dir $(BUILD)/pg_shards >/dev/null
+	./$(BUILD)/proofgrid_node solve-shard --opt-in --key $(BUILD)/pg_ci.key --in $(BUILD)/pg_shards/shard_1_mezo.shard --out $(BUILD)/pg_shards/shard_1_mezo.receipt >/dev/null
+	./$(BUILD)/proofgrid_node verify --trust $(BUILD)/pg_ci.trust --shard $(BUILD)/pg_shards/shard_1_mezo.shard --receipt $(BUILD)/pg_shards/shard_1_mezo.receipt >/dev/null
 	node targets/test_wasm.mjs
 	node mcp/test_mcp.mjs
 	@echo "========================================"
@@ -89,12 +110,13 @@ asan: | $(BUILD)
 	$(CC) $(ASAN) $(AI_LIB) ai_train/test_ai.c -lm -o $(BUILD)/tai_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tai_asan
 	$(CC) $(ASAN) $(SEC_LIB) security/test_security.c -o $(BUILD)/ts_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ts_asan
 	$(CC) $(ASAN) -pthread $(TGT_LIB) security/sha3.c security/pq_sig.c targets/test_targets.c -lm -o $(BUILD)/tt_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tt_asan
-	$(CC) $(ASAN) core/cache_blake3.c core/egraph.c core/evolve_engine.c -lm -o $(BUILD)/ev_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ev_asan --fast --out $(BUILD)/ev_asan.json
+	$(CC) $(ASAN) core/cache_blake3.c core/egraph.c core/diff_fuzz.c core/evolve_engine.c -lm -o $(BUILD)/ev_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ev_asan --fast --fuzz 100 --standalone 10 --seed 99 --compiler $(BUILD)/s1_asan --ref-compiler $(BUILD)/genesis_stage0_asan --out $(BUILD)/ev_asan.json
+	$(CC) $(ASAN) -pthread $(PG_SRC) -lm -o $(BUILD)/pg_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/pg_asan selftest --opt-in
 	@echo "ALL ASAN/UBSAN CHECKS PASS"
 
-evolve: $(BUILD)/evolve_engine $(BUILD)/genesis_compiler
+evolve: $(BUILD)/evolve_engine $(BUILD)/genesis_compiler $(BUILD)/genesis_stage0
 	./$(BUILD)/genesis_compiler --self-test --evolve --anti-bloat
-	./$(BUILD)/evolve_engine --out core/soar_gems.json
+	./$(BUILD)/evolve_engine --fuzz 2500 --standalone 100 --compiler $(BUILD)/genesis_compiler --ref-compiler $(BUILD)/genesis_stage0 --fuzz-report $(BUILD)/fuzz_report.json --regress-dir tests/regressions --out core/soar_gems.json
 
 ui:
 	node grammar/bidi_ui_server.mjs

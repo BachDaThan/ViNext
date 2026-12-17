@@ -34,13 +34,17 @@ jobs:
           make all
           make test 2>&1 | tee build/ci_report.txt
 
-      - name: Verify evolve_engine JSON output
+      - name: Verify evolve_engine & fuzz JSON outputs
         run: |
           node -e '
             const fs = require("fs");
             const j = JSON.parse(fs.readFileSync("build/soar_gems_test.json", "utf8"));
-            if (!j.blake3 || !Array.isArray(j.soar_gems) || j.soar_gems.length < 5) process.exit(1);
-            console.log("soar_gems JSON valid, blake3=" + j.blake3);
+            if (!j.blake3 || !Array.isArray(j.soar_gems) || j.soar_gems.length < 10) process.exit(1);
+            const ver = j.soar_gems.filter(g => g.verified).length;
+            const fz = JSON.parse(fs.readFileSync("build/fuzz_report.json", "utf8"));
+            if (fz.failed_cases !== 0 || fz.total_cases < 600 || fz.elf_mismatches !== 0 || fz.stage0_mismatches !== 0 || fz.stage2_mismatches !== 0) process.exit(1);
+            console.log(`soar_gems valid (blake3=${j.blake3}, verified=${ver}/${j.soar_gems.length})`);
+            console.log(`fuzz_report valid (${fz.passed_cases}/${fz.total_cases} cases, ${fz.elapsed_ms} ms, 0 diffs)`);
           '
 
       - name: Publish Genesis Guardian summary
@@ -58,6 +62,24 @@ jobs:
             fi
             if [ -f build/ex_vi ]; then
               echo "- **Tiny ELF64 examples**: VI=$(wc -c < build/ex_vi)B, EN=$(wc -c < build/ex_en)B, JA=$(wc -c < build/ex_ja)B, KO=$(wc -c < build/ex_ko)B"
+            fi
+            if [ -f build/fuzz_report.json ]; then
+              node -e '
+                const f = JSON.parse(require("fs").readFileSync("build/fuzz_report.json","utf8"));
+                const st = f.failed_cases === 0 ? "PASS" : "FAIL";
+                console.log(`- **Tier 1 Differential Fuzzing**: ${st} — ${f.passed_cases}/${f.total_cases} cases (EN=${f.languages.en}, VI=${f.languages.vi}, JA=${f.languages.ja}, KO=${f.languages.ko}) in ${f.elapsed_ms} ms (elf_diff=${f.elf_mismatches}, s0_diff=${f.stage0_mismatches}, s2_diff=${f.stage2_mismatches})`);
+              '
+            fi
+            if [ -f build/soar_gems_test.json ]; then
+              node -e '
+                const s = JSON.parse(require("fs").readFileSync("build/soar_gems_test.json","utf8"));
+                const ver = s.soar_gems.filter(g => g.verified).length;
+                console.log(`- **SOAR Gems (E-Graph + STOKE)**: ${ver}/${s.soar_gems.length} verified, BLAKE3 \`${s.blake3}\``);
+              '
+            fi
+            PG_LINE=$(grep '\[proofgrid\] Tier-2' build/ci_report.txt 2>/dev/null | tail -n 1 || true)
+            if [ -n "$PG_LINE" ]; then
+              echo "- **Tier 2 ProofGrid Micro-Sharding**: \`$PG_LINE\`"
             fi
             if [ -f build/emitted_kernel.wasm ]; then
               echo "- **Emitted Wasm module**: $(wc -c < build/emitted_kernel.wasm) bytes"
@@ -104,9 +126,12 @@ jobs:
           path: |
             build/ci_report.txt
             build/summary.md
+            build/fuzz_report.json
+            build/soar_gems_test.json
             build/sdf_render.ppm
             build/emitted_kernel.wasm
             build/genesis_add64.v
+            tests/regressions/fuzz_fail_*.vn
           if-no-files-found: ignore
 
   sanitizers:
