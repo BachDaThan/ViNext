@@ -30,6 +30,7 @@ const FUZZ_CASES = Math.max(0, Number(process.env.FUZZ_CASES || 1200));
 const STANDALONE_CASES = Math.max(0, Number(process.env.STANDALONE_CASES || 60));
 const STOKE_ITERS = Math.max(1000, Number(process.env.STOKE_ITERS || 80000));
 const NOVELTY_STEPS = Math.max(500, Number(process.env.NOVELTY_STEPS || 35000));
+const WORLD_EPISODES = Math.max(0, Number(process.env.WORLD_EPISODES || 120));
 const CYCLE_REST_MS = Math.max(100, Number(process.env.CYCLE_REST_MS || 25000));
 const MAX_CYCLES = Number(process.env.MAX_CYCLES || 0); /* 0 = run forever */
 
@@ -41,6 +42,7 @@ const VALID_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(GH_REPO);
 
 const EVOLVE_BIN = path.join(BIN_DIR, 'evolve_engine');
 const PG_BIN = path.join(BIN_DIR, 'proofgrid_node');
+const WORLD_BIN = path.join(BIN_DIR, 'world_sim');
 const CC_S0 = path.join(BIN_DIR, 'genesis_stage0');
 const CC_S2 = path.join(BIN_DIR, 'genesis_compiler');
 const INDEX_HTML = fs.readFileSync(path.join(HERE, 'index.html'));
@@ -49,7 +51,7 @@ const startedAt = Date.now();
 let stopping = false;
 
 const status = {
-  version: '3.0.0-vinext',
+  version: '3.1.0-vinext',
   state: 'starting',
   cycle: 0,
   cycle_rest_ms: CYCLE_REST_MS,
@@ -57,6 +59,10 @@ const status = {
   fuzz_total: 0,
   fuzz_failed: 0,
   fuzz_last_ms: 0,
+  world_episodes_total: 0,
+  world_hard_failures: 0,
+  world_loss_sum: 0,
+  world_crc_ub: 1.0,
   egraph_merges: 0,
   egraph_nodes: 0,
   soar_verified: 0,
@@ -265,6 +271,23 @@ async function runCycle(cycle, paths, seenFps) {
     }
   } else {
     log(`cycle ${cycle} done (no new discoveries to package; fuzz_total=${status.fuzz_total})`);
+  }
+
+  /* ViNext v3.1: Adversarial World Architect + Autonomous Metamorphic Testing */
+  if (WORLD_EPISODES > 0 && fs.existsSync(WORLD_BIN)) {
+    const worldOut = path.join(STATE_DIR, 'world_report.json');
+    try {
+      await execFileAsync(WORLD_BIN, ['--seed', String(seed), '--episodes', String(WORLD_EPISODES), '--out', worldOut]);
+      const wr = JSON.parse(fs.readFileSync(worldOut, 'utf8'));
+      status.world_episodes_total += Number(wr.total_episodes || 0);
+      status.world_hard_failures += Number(wr.hard_failures || 0);
+      status.world_loss_sum += Number(wr.loss_sum || 0);
+      status.world_crc_ub = Number(((status.world_loss_sum + 1) / (status.world_episodes_total + 1)).toFixed(6));
+      log(`world_sim ok (+${wr.total_episodes} ep, hf=${wr.hard_failures}, crc_ub=${status.world_crc_ub})`);
+    } catch (we) {
+      status.world_hard_failures++;
+      log(`world_sim flagged failure: ${we.code ?? we.message}`);
+    }
   }
 
   /* Keep local unpushed receipts directory bounded (max 16 pairs = ~320 KB) */

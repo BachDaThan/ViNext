@@ -95,6 +95,19 @@ jobs:
         if: steps.evolve.outputs.rc == '0'
         run: ./build/proofgrid_node selftest --opt-in
 
+      - name: Run v3.1 Adversarial World Architect & Autonomous Metamorphic Testing
+        if: steps.evolve.outputs.rc == '0'
+        run: |
+          SEED="${{ steps.evolve.outputs.seed }}"
+          ./build/world_sim --seed "$SEED" --episodes 240 --out build/world_report.json
+
+      - name: Run v3.1 Hardware Digital Twins (ARMv7 & x86_64 QEMU + ESP32 syntax)
+        if: steps.evolve.outputs.rc == '0'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-arm-linux-gnueabihf libc6-armhf-cross qemu-user
+          bash scripts/digital_twin.sh --out build/digital_twin_report.json
+
       - name: Verify single-command CLI entrypoint
         if: steps.evolve.outputs.rc == '0'
         run: |
@@ -111,6 +124,9 @@ jobs:
             build/evolve_log.txt
             build/fuzz_report.json
             build/ingest_report.json
+            build/world_report.json
+            build/digital_twin_report.json
+            build/conformal_certificate.json
             core/soar_gems.json
             tests/regressions/fuzz_fail_*.vn
           if-no-files-found: ignore
@@ -159,15 +175,41 @@ jobs:
 
       - name: Full verification gate (make test && make asan) before merging to main
         run: |
+          cp build/fuzz_report.json build/fuzz_report_evolve.json
+          cp build/world_report.json build/world_report_evolve.json
           make test
           make asan
+
+      - name: Conformal Risk Control Gate (blocks merge to main on violation)
+        run: |
+          node scripts/conformal_gate.mjs \
+            --fuzz build/fuzz_report_evolve.json \
+            --world build/world_report_evolve.json \
+            --twin build/digital_twin_report.json \
+            --alpha 0.01 \
+            --delta 0.01 \
+            --cp-max 0.01 \
+            --max-hard-failures 0 \
+            --out build/conformal_certificate.json
 
       - name: Write evolution summary
         if: always()
         run: |
           {
-            echo "## Pure Evolution Bot v3.0 (Zero-API — GitHub <-> HF Space)"
+            echo "## Pure Evolution Bot v3.1 (Zero-API — GitHub <-> HF Space + CRC Gate)"
             echo ""
+            if [ -f build/conformal_certificate.json ]; then
+              echo "### Conformal Risk Control Gate Certificate"
+              echo '```json'
+              cat build/conformal_certificate.json
+              echo '```'
+            fi
+            if [ -f build/digital_twin_report.json ]; then
+              echo "### Hardware Digital Twins (QEMU / Renode)"
+              echo '```json'
+              cat build/digital_twin_report.json
+              echo '```'
+            fi
             if [ -f build/ingest_report.json ]; then
               echo "### Receipt Inbox Ingest (FIPS 205 SLH-DSA-SHAKE-128f)"
               echo '```json'
@@ -195,7 +237,7 @@ jobs:
           git config user.email "bot@infinite-genesis.local"
           git add core/soar_gems.json receipts_inbox/
           if ! git diff --staged --quiet; then
-            git commit -m "chore(evolve): merge verified v3.0 gems & inbox receipts"
+            git commit -m "chore(evolve): merge verified v3.1 gems & inbox receipts (CRC certified)"
             git pull --rebase --autostash origin main || true
             git push
           else
@@ -230,7 +272,7 @@ jobs:
             git -C "$STAGE" remote add origin "$SPACE_URL"
           fi
           cp Makefile LICENSE "$STAGE/"
-          cp -r core compression graphics_physics security targets grammar hf_space "$STAGE/"
+          cp -r core compression graphics_physics ai_train security targets grammar scripts hf_space "$STAGE/"
           cp hf_space/Dockerfile "$STAGE/Dockerfile"
           cp hf_space/README.md "$STAGE/README.md"
           cd "$STAGE"

@@ -8,20 +8,26 @@ COMP_LIB := compression/bitnet.c compression/entropy.c compression/tensor_net.c
 GRAM_LIB := grammar/parser.c
 GP_LIB   := graphics_physics/sdf.c graphics_physics/ntc.c graphics_physics/pino.c
 AI_LIB   := ai_train/ff.c ai_train/mezo.c ai_train/hdc.c
-SEC_LIB  := security/sha3.c security/mlkem512.c security/pq_sig.c security/caps_mtd_mfotl_tt.c
+SEC_LIB  := security/sha3.c security/mlkem512.c security/pq_sig.c security/caps_mtd_mfotl_tt.c security/crash_telemetry.c
 TGT_LIB  := targets/emit_backends.c targets/robotics_rt.c targets/proofgrid.c
 
 V2_LIB   := targets/net_tls.c targets/json_gemini.c targets/audio_codec.c \
             targets/tts_formant.c targets/emit_backends.c \
             ai_train/hdc.c ai_train/hdc_memory.c
 
+CT_LIB   := security/sha3.c security/caps_mtd_mfotl_tt.c security/crash_telemetry.c
+
 PG_SRC   := targets/proofgrid.c targets/proofgrid_shards.c targets/proofgrid_node.c \
             security/sha3.c security/pq_sig.c compression/entropy.c graphics_physics/sdf.c
 
-.PHONY: all bootstrap test asan evolve ui portal mcp clean
+WS_SRC   := core/world_sim.c targets/robotics_rt.c $(V2_LIB) \
+            graphics_physics/sdf.c graphics_physics/sdf_wasm.c $(COMP_LIB)
+
+.PHONY: all bootstrap test asan evolve pack ui portal mcp clean
 
 all: $(BUILD)/genesis_stage0 $(BUILD)/genesis_compiler $(BUILD)/evolve_engine $(BUILD)/genesis_cli \
      $(BUILD)/proofgrid_node $(BUILD)/vinext_assistant $(BUILD)/vinext-r1 $(BUILD)/sdf_engine.wasm \
+     $(BUILD)/vinext_pack $(BUILD)/world_sim $(BUILD)/test_arm_twin \
      $(BUILD)/test_core $(BUILD)/test_compression $(BUILD)/test_grammar $(BUILD)/test_gp \
      $(BUILD)/test_ai $(BUILD)/test_security $(BUILD)/test_targets $(BUILD)/test_v2_stack
 
@@ -49,8 +55,19 @@ $(BUILD)/proofgrid_node: $(PG_SRC) targets/proofgrid_proto.h core/evolve_isa.h s
 $(BUILD)/genesis_cli: core/genesis_cli.c core/cache_blake3.c core/smt.c $(GRAM_LIB) targets/emit_backends.c | $(BUILD)
 	$(CC) $(CFLAGS) $^ -o $@
 
-$(BUILD)/vinext_assistant: targets/vinext_assistant.c $(V2_LIB) | $(BUILD)
+$(BUILD)/vinext_assistant: targets/vinext_assistant.c $(V2_LIB) $(CT_LIB) | $(BUILD)
 	$(CC) $(CFLAGS) -pthread $^ -lm -ldl -o $@
+
+$(BUILD)/vinext_pack: targets/vinext_pack.c targets/ape_packer.c targets/emit_backends.c \
+                      graphics_physics/sdf.c graphics_physics/sdf_wasm.c security/sha3.c | $(BUILD)
+	$(CC) $(CFLAGS) $^ -lm -o $@
+
+$(BUILD)/world_sim: $(WS_SRC) core/world_sim.h | $(BUILD)
+	$(CC) $(CFLAGS) -pthread $(filter %.c,$^) -lm -ldl -o $@
+
+$(BUILD)/test_arm_twin: tests/test_arm_twin.c $(CT_LIB) targets/tts_formant.c targets/audio_codec.c \
+                        targets/emit_backends.c targets/net_tls.c ai_train/hdc.c ai_train/hdc_memory.c | $(BUILD)
+	$(CC) $(CFLAGS) $^ -lm -ldl -o $@
 
 $(BUILD)/vinext-r1: targets/firmware/phicomm_r1/r1_daemon.c targets/firmware/phicomm_r1/r1_config.c \
                     targets/firmware/phicomm_r1/r1_audio.c $(V2_LIB) | $(BUILD)
@@ -121,10 +138,14 @@ test: all
 	./$(BUILD)/proofgrid_node solve-shard --opt-in --key $(BUILD)/pg_ci.key --in $(BUILD)/pg_shards/shard_1_mezo.shard --out $(BUILD)/pg_shards/shard_1_mezo.receipt >/dev/null
 	./$(BUILD)/proofgrid_node verify --trust $(BUILD)/pg_ci.trust --shard $(BUILD)/pg_shards/shard_1_mezo.shard --receipt $(BUILD)/pg_shards/shard_1_mezo.receipt >/dev/null
 	node tests/test_v3_cloud.mjs
+	./$(BUILD)/test_arm_twin
+	./$(BUILD)/world_sim --seed 20261217 --episodes 180 --out $(BUILD)/world_report.json
+	bash scripts/digital_twin.sh --out $(BUILD)/digital_twin_report.json
+	node tests/test_v31_suite.mjs
 	node targets/test_wasm.mjs
 	node mcp/test_mcp.mjs
 	@echo "========================================"
-	@echo "ALL 9 DIRECTORIES + v3.0 SUITE: PASS"
+	@echo "ALL 9 DIRECTORIES + v3.1 SUITE: PASS"
 	@echo "========================================"
 
 asan: | $(BUILD)
@@ -142,7 +163,13 @@ asan: | $(BUILD)
 	$(CC) $(ASAN) -pthread tests/test_v2_stack.c $(V2_LIB) graphics_physics/sdf.c graphics_physics/sdf_wasm.c -lm -ldl -o $(BUILD)/tv2_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tv2_asan
 	$(CC) $(ASAN) core/cache_blake3.c core/egraph.c core/diff_fuzz.c core/evolve_engine.c -lm -o $(BUILD)/ev_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ev_asan --fast --fuzz 100 --standalone 10 --seed 99 --compiler $(BUILD)/s1_asan --ref-compiler $(BUILD)/genesis_stage0_asan --out $(BUILD)/ev_asan.json
 	$(CC) $(ASAN) -pthread $(PG_SRC) -lm -o $(BUILD)/pg_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/pg_asan selftest --opt-in
+	$(CC) $(ASAN) -pthread $(WS_SRC) -lm -ldl -o $(BUILD)/ws_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ws_asan --fast --seed 42 --out $(BUILD)/ws_asan.json
+	$(CC) $(ASAN) tests/test_arm_twin.c $(CT_LIB) targets/tts_formant.c targets/audio_codec.c targets/emit_backends.c targets/net_tls.c ai_train/hdc.c ai_train/hdc_memory.c -lm -ldl -o $(BUILD)/at_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/at_asan
+	$(CC) $(ASAN) targets/vinext_pack.c targets/ape_packer.c targets/emit_backends.c graphics_physics/sdf.c graphics_physics/sdf_wasm.c security/sha3.c -lm -o $(BUILD)/vp_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/vp_asan --all --out $(BUILD)/dist_asan >/dev/null
 	@echo "ALL ASAN/UBSAN CHECKS PASS"
+
+pack: $(BUILD)/vinext_pack $(BUILD)/vinext_assistant
+	./$(BUILD)/vinext_pack --all --out $(BUILD)/dist
 
 evolve: $(BUILD)/evolve_engine $(BUILD)/genesis_compiler $(BUILD)/genesis_stage0
 	./$(BUILD)/genesis_compiler --self-test --evolve --anti-bloat

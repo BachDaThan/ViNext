@@ -1,0 +1,19 @@
+# ViNext v3.1 — Renode Hardware Digital Twin Script for ESP32 (Xtensa)
+# Run when Renode + ESP-IDF built ELF are installed:
+#   renode --disable-xwt --console targets/firmware/esp32/renode_esp32.resc
+using sysbus
+$name?="vinext-esp32"
+mach create $name
+machine LoadPlatformDescription @platforms/cpus/esp32.repl
+$bin?=@targets/firmware/esp32/build/vinext_esp32.elf
+
+showAnalyzer sysbus.uart0
+sysbus.uart0 RecordToAsciinema @build/esp32_uart.cast
+
+macro reset
+"""
+    sysbus LoadELF $bin
+"""
+runMacro $reset
+emulation RunFor "00:00:05.000"
+quit

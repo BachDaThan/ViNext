@@ -35,18 +35,28 @@ jobs:
           make all
           make test 2>&1 | tee build/ci_report.txt
 
-      - name: Cross-compile Phicomm R1 firmware (ARMv7 armhf)
+      - name: Cross-compile ARMv7 & Windows PE32+ + QEMU Digital Twin emulation
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc-arm-linux-gnueabihf
+          sudo apt-get install -y -qq gcc-arm-linux-gnueabihf libc6-armhf-cross qemu-user gcc-mingw-w64-x86-64
           make -C targets/firmware/phicomm_r1 ARCH=armhf OUT="$(pwd)/build/vinext-r1-armhf"
           file build/vinext-r1-armhf
+          x86_64-w64-mingw32-gcc -O2 -s -x c - -o build/vinext_win_test.exe <<'EOF'
+          #include <stdio.h>
+          int main(void) { puts("{\"version\":\"3.1.0\",\"os\":\"windows\"}"); return 0; }
+          EOF
+          file build/vinext_win_test.exe
+          bash scripts/digital_twin.sh --out build/digital_twin_report.json
+          cat build/digital_twin_report.json
+          node tests/test_v31_suite.mjs
+          grep -q '"native_pe32plus_relocated"' build/dist_test/build-manifest.json
+          echo "Real MinGW PE32+ relocation inside pc/vinext.com verified!"
 
       - name: Validate Hugging Face Space Dockerfile build
         run: |
           docker build -f hf_space/Dockerfile -t vinext-v3-brain:ci .
           docker images vinext-v3-brain:ci --format "HF Space image size: {{.Size}}"
-          docker run --rm -e MAX_CYCLES=1 -e EXIT_AFTER_MAX=1 -e FUZZ_CASES=50 -e STANDALONE_CASES=2 -e STOKE_ITERS=2000 -e NOVELTY_STEPS=1000 vinext-v3-brain:ci
+          docker run --rm -e MAX_CYCLES=1 -e EXIT_AFTER_MAX=1 -e FUZZ_CASES=50 -e STANDALONE_CASES=2 -e STOKE_ITERS=2000 -e NOVELTY_STEPS=1000 -e WORLD_EPISODES=36 vinext-v3-brain:ci
 
       - name: Verify evolve_engine & fuzz JSON outputs
         run: |
@@ -113,7 +123,22 @@ jobs:
               echo "- **3D SDF Wasm 1.0 engine**: $(wc -c < build/sdf_engine.wasm) bytes"
             fi
             if [ -f build/vinext_assistant ]; then
-              echo "- **ViNext v2.0 Assistant CLI**: $(wc -c < build/vinext_assistant) bytes"
+              echo "- **ViNext v3.1 Assistant CLI**: $(wc -c < build/vinext_assistant) bytes"
+            fi
+            if [ -f build/dist_test/pc/vinext.com ]; then
+              echo "- **PC APE Polyglot (\`vinext.com\`)**: $(wc -c < build/dist_test/pc/vinext.com) bytes (MZ+PE32+ relocated + PKZIP + POSIX exec)"
+            fi
+            if [ -f build/conformal_certificate.json ]; then
+              node -e '
+                const c = JSON.parse(require("fs").readFileSync("build/conformal_certificate.json","utf8"));
+                console.log(`- **v3.1 Conformal Risk Control Gate**: ${c.status} — n=${c.calibration.n_trials}, hard_fail=${c.calibration.hard_failures}, CRC_ub=${c.calibration.crc_upper_bound}, CP99_ub=${c.calibration.clopper_pearson_upper}`);
+              '
+            fi
+            if [ -f build/digital_twin_report.json ]; then
+              node -e '
+                const d = JSON.parse(require("fs").readFileSync("build/digital_twin_report.json","utf8"));
+                console.log("- **Hardware Digital Twins**: " + d.targets.map(t => `${t.name}=\`${t.status}\``).join(", "));
+              '
             fi
             if [ -f build/vinext-r1-armhf ]; then
               echo "- **Phicomm R1 ARMv7 Firmware**: $(wc -c < build/vinext-r1-armhf) bytes (cross-compiled with \`-Wall -Wextra -Werror\`)"

@@ -1,0 +1,9 @@
+{
+  "name": "ViNext 3.1 Smart TV & Web Runtime",
+  "short_name": "ViNext",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#070a10",
+  "theme_color": "#38bdf8",
+  "orientation": "landscape"
+}

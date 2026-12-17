@@ -67,18 +67,39 @@ case "$cmd" in
     firmware-esp32)
         exec bash -c 'cd "$1" && idf.py build' _ "$ROOT/targets/firmware/esp32"
         ;;
+    pack|package)
+        ensure_build
+        [ -x "$ROOT/build/vinext_pack" ] || make -C "$ROOT" build/vinext_pack >/dev/null
+        exec "$ROOT/build/vinext_pack" "$@"
+        ;;
+    telemetry)
+        ensure_build
+        exec "$ROOT/build/vinext_assistant" telemetry-report "$@"
+        ;;
+    world-sim)
+        [ -x "$ROOT/build/world_sim" ] || make -C "$ROOT" build/world_sim >/dev/null
+        exec "$ROOT/build/world_sim" "$@"
+        ;;
+    digital-twin)
+        ensure_build
+        exec bash "$ROOT/scripts/digital_twin.sh" "$@"
+        ;;
     test)
         exec make -C "$ROOT" test
         ;;
     version|--version|-v)
-        echo "ViNext 2.0.0 (genesis 0.2.0-vinext)"
+        echo "ViNext 3.1.0 (genesis 0.3.0-vinext)"
         ;;
     *)
         cat <<'EOF'
-ViNext v2.0 — Single-Command CLI
-  ./vinext setup                        Build & verify the entire v2.0 stack (1 command)
+ViNext v3.1 — Single-Command CLI
+  ./vinext setup                        Build & verify the entire v3.1 stack (1 command)
   ./vinext run <file.vn>                Compile & execute a ViNext source file (zero libc)
   ./vinext build <file.vn> [out]        Compile to standalone ELF64 binary
+  ./vinext pack [--all] [--out dir]     Package PC (APE .com), Mobile, Smart TV/Web & Embedded
+  ./vinext telemetry --opt-in [...]     Package/send anonymized crash trace (strictly opt-in)
+  ./vinext world-sim [--episodes N]     Run Adversarial World Architect + Metamorphic Testing
+  ./vinext digital-twin                 Run QEMU/Renode hardware digital twins (honest skip if absent)
   ./vinext studio                       Launch 60 FPS 3D SDF + Bidirectional Live UI (:4173)
   ./vinext portal                       Launch Wi-Fi/Gemini/TTS device portal (:8080)
   ./vinext speak "Xin chào" out.wav     Offline Vietnamese/English Formant TTS -> WAV
