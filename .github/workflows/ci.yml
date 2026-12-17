@@ -57,6 +57,11 @@ jobs:
           docker build -f hf_space/Dockerfile -t vinext-v3-brain:ci .
           docker images vinext-v3-brain:ci --format "HF Space image size: {{.Size}}"
           docker run --rm -e MAX_CYCLES=1 -e EXIT_AFTER_MAX=1 -e FUZZ_CASES=50 -e STANDALONE_CASES=2 -e STOKE_ITERS=2000 -e NOVELTY_STEPS=1000 -e WORLD_EPISODES=36 vinext-v3-brain:ci
+          rm -rf /tmp/hf_standalone && mkdir -p /tmp/hf_standalone
+          cp hf_space/Dockerfile hf_space/README.md hf_space/daemon.mjs hf_space/index.html /tmp/hf_standalone/
+          docker build -t vinext-v3-brain:standalone /tmp/hf_standalone
+          docker run --rm --entrypoint sh vinext-v3-brain:standalone -c 'node --check /app/hf_space/daemon.mjs && test -x /app/build/evolve_engine -a -x /app/build/world_sim -a -f /app/core/std.vn && echo standalone-ok'
+          rm -rf /tmp/hf_standalone
 
       - name: Verify evolve_engine & fuzz JSON outputs
         run: |

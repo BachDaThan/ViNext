@@ -49,6 +49,8 @@ async function run() {
   assert.match(df, /USER 1000/, 'Dockerfile must run as non-root UID 1000');
   assert.match(df, /evolve_engine/, 'Dockerfile must build evolve_engine');
   assert.match(df, /proofgrid_node/, 'Dockerfile must build proofgrid_node');
+  assert.match(df, /COPY --from=builder.*\/src\/core\/soar_gems\.json/, 'Dockerfile runtime copies core files from builder');
+  assert.match(df, /COPY --from=builder.*\/src\/hf_space\/daemon\.mjs/, 'Dockerfile runtime copies daemon.mjs from builder');
 
   const rm = fs.readFileSync(path.join(ROOT, 'hf_space/README.md'), 'utf8');
   const fmMatch = rm.match(/^---\n([\s\S]*?)\n---/);
