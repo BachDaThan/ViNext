@@ -2,42 +2,161 @@ name: Pure Symbolic & Genetic Self-Evolution (Zero-API)
 
 on:
   schedule:
-    # Tự động thức dậy mỗi 6 tiếng để đột biến & tối ưu lõi trình biên dịch bằng toán học thuần túy
+    # Tự động chạy mỗi 6 tiếng: Differential Fuzzing (Tier 1) + E-Graph/STOKE + ProofGrid (Tier 2)
     - cron: '0 */6 * * *'
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'core/soar_gems.json'
   workflow_dispatch:
+    inputs:
+      fuzz_cases:
+        description: 'Number of batched 3-way differential fuzz cases'
+        required: false
+        default: '2500'
+      standalone_cases:
+        description: 'Number of standalone ELF64 fuzz programs'
+        required: false
+        default: '100'
+      seed:
+        description: 'Optional deterministic seed (defaults to github.run_number)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   symbolic-evolution:
+    name: Tier-1 Fuzzing, E-Graph/STOKE Evolution & ProofGrid Audit
     runs-on: ubuntu-latest
     steps:
-      - name: Tải mã nguồn hiện tại
-        uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v7
 
-      - name: Cài đặt môi trường khởi tạo Stage 0 (nếu chưa hoàn tất Self-Hosting)
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
 
-      - name: Chạy Động cơ Đột biến Di truyền, Nén Anti-Bloat & Chứng minh Toán học
+      - name: Build Stage 0, Self-Host Bootstrap, evolve_engine & proofgrid_node
         run: |
-          if [ -f "genesis_compiler" ]; then
-            echo "Đang chạy trình biên dịch tự chủ (Self-Hosted)..."
-            ./genesis_compiler --self-test --evolve --anti-bloat
-          elif [ -f "Cargo.toml" ]; then
-            echo "Đang chạy giai đoạn khởi tạo Stage 0..."
-            cargo test --release
-            cargo run --release --bin evolve_engine || true
-          else
-            echo "Chờ khởi tạo hạt giống từ AI Agent..."
-          fi
+          make all
+          ./build/genesis_compiler --self-test --evolve --anti-bloat
 
-      - name: Tự động lưu bản tiến hóa mới nhất vào kho
+      - name: Run Tier-1 Differential Fuzzing & Tier-1 E-Graph/STOKE Evolution
+        id: evolve
+        run: |
+          SEED="${{ inputs.seed || github.run_number }}"
+          FUZZ="${{ inputs.fuzz_cases || '2500' }}"
+          STAND="${{ inputs.standalone_cases || '100' }}"
+          echo "Running evolve_engine with seed=$SEED fuzz=$FUZZ standalone=$STAND"
+          set +e
+          ./build/evolve_engine \
+            --seed "$SEED" \
+            --fuzz "$FUZZ" \
+            --standalone "$STAND" \
+            --compiler build/genesis_compiler \
+            --ref-compiler build/genesis_stage0 \
+            --regress-dir tests/regressions \
+            --fuzz-report build/fuzz_report.json \
+            --out core/soar_gems.json 2>&1 | tee build/evolve_log.txt
+          RC=${PIPESTATUS[0]}
+          set -e
+          echo "rc=$RC" >> "$GITHUB_OUTPUT"
+          echo "seed=$SEED" >> "$GITHUB_OUTPUT"
+
+      - name: Run Tier-2 ProofGrid Stateless Micro-Sharding Selftest (local opt-in)
+        if: steps.evolve.outputs.rc == '0'
+        run: ./build/proofgrid_node selftest --opt-in
+
+      - name: Upload fuzz report & any saved reproducers
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evolution-fuzz-artifacts-${{ github.run_id }}
+          path: |
+            build/evolve_log.txt
+            build/fuzz_report.json
+            core/soar_gems.json
+            tests/regressions/fuzz_fail_*.vn
+          if-no-files-found: ignore
+
+      - name: Open deduplicated Issue if Differential Fuzzing found a mismatch
+        if: steps.evolve.outputs.rc != '0'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('fs');
+            const seed = '${{ steps.evolve.outputs.seed }}';
+            const report = fs.existsSync('build/fuzz_report.json')
+              ? fs.readFileSync('build/fuzz_report.json', 'utf8')
+              : 'No fuzz_report.json generated.';
+            const marker = '<!-- genesis-diff-fuzz-alert -->';
+            const title = '[Genesis Bot] Differential Fuzzing detected a compiler mismatch';
+            const body = [
+              marker,
+              `Run: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+              `Branch/Ref: \`${context.ref}\` | Seed: \`${seed}\``,
+              '',
+              '```json',
+              report,
+              '```',
+              '',
+              'The saved `.vn` reproducer (if any) is attached in the workflow artifact `evolution-fuzz-artifacts-' + context.runId + '`.',
+              'No changes were committed to `main`.'
+            ].join('\n');
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo, state: 'open', per_page: 50
+            });
+            const existing = issues.find(i => i.body && i.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo, issue_number: existing.number, body
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner, repo: context.repo.repo, title, body
+              });
+            }
+
+      - name: Fail job if evolve_engine / fuzzing reported an error
+        if: steps.evolve.outputs.rc != '0'
+        run: exit "${{ steps.evolve.outputs.rc }}"
+
+      - name: Regression check (must pass before committing)
+        run: make test
+
+      - name: Write evolution summary
+        if: always()
+        run: |
+          {
+            echo "## Pure Evolution Bot (Zero-API — 2-Tier Closed Loop)"
+            echo ""
+            if [ -f build/fuzz_report.json ]; then
+              echo "### Tier 1: 3-Way Differential Fuzzing"
+              echo '```json'
+              cat build/fuzz_report.json
+              echo '```'
+            fi
+            if [ -f core/soar_gems.json ]; then
+              echo "### Tier 1: SOAR Gems (Monotonic Ratchet)"
+              echo '```json'
+              cat core/soar_gems.json
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit verified evolved gems (main only)
+        if: github.ref == 'refs/heads/main'
         run: |
           git config user.name "Genesis-Evolution-Bot"
           git config user.email "bot@infinite-genesis.local"
-          git add .
-          git diff --staged --quiet || git commit -m "chore(evolve): Tu dong toi uu thuat toan bang E-Graph & GI"
-          git push
+          git add core/soar_gems.json
+          if ! git diff --staged --quiet; then
+            git commit -m "chore(evolve): ratchet verified SOAR gems via E-Graph & STOKE"
+            git push
+          else
+            echo "No monotonic improvement to core/soar_gems.json."
+          fi

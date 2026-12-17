@@ -1,0 +1,17 @@
+# Build artifacts & compiled binaries
+build/
+*.o
+*.a
+*.so
+*.out
+*.wasm
+*.ppm
+genesis_compiler
+genesis_stage*
+
+# Temporary test outputs
+/tmp/
+*.tmp
+*.log
+__pycache__/
+node_modules/

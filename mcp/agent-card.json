@@ -1,0 +1,31 @@
+{
+  "name": "INFINITE-GENESIS",
+  "version": "0.1.0",
+  "description": "Self-hosted multilingual ViNext compiler (Omni-LIR -> x86-64 ELF64, zero LLVM/GCC) with verified E-Graph/STOKE evolution engine, SMT/difference-logic checker, BLAKE3 cache, and multi-target emitters.",
+  "protocol": "mcp-jsonrpc-2.0-stdio",
+  "entrypoint": "node mcp/server.mjs",
+  "languages": ["en", "vi", "ja", "ko"],
+  "targets": {
+    "native_executable": ["linux-x86_64-elf64"],
+    "bytecode_verified": ["wasm32"],
+    "source_and_rtl": ["c11", "verilog-2001", "esp32-template", "phicomm-r1-template"],
+    "instruction_stubs": ["rv64i", "aarch64"]
+  },
+  "capabilities": {
+    "tools": [
+      "compile_vinext",
+      "run_vinext",
+      "parse_multilingual",
+      "evolve_optimize",
+      "verify_diff_bound",
+      "hash_blake3"
+    ],
+    "resources": [
+      "genesis://llms.txt",
+      "genesis://agent-card.json",
+      "genesis://status.md",
+      "genesis://soar-gems.json"
+    ]
+  },
+  "repository": "https://github.com/BachDaThan/ViNext"
+}

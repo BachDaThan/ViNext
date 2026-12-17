@@ -1,0 +1,16 @@
+// ViNext — 한국어 예제
+상수 Y = 6;
+
+함수 팩토리얼(n: i64) -> i64 {
+    만약 (n <= 1) {
+        반환 1;
+    }
+    반환 n * 팩토리얼(n - 1);
+}
+
+함수 main() -> i64 {
+    변수 결과 = 팩토리얼(Y);
+    print_str("Annyeong INFINITE-GENESIS!\n");
+    print_int(결과);
+    반환 0;
+}

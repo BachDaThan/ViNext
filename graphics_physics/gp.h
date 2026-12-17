@@ -1,0 +1,43 @@
+#ifndef GENESIS_GP_H
+#define GENESIS_GP_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* Pillar 13a: Zero-Polygon 3D SDF + Spatial-Hash Radiance Cache + SIREN Neural SDF */
+typedef struct { float x, y, z; } vec3_t;
+
+float sdf_scene(vec3_t p);
+int   sdf_render_ppm(const char *path, int width, int height, uint64_t *cache_hits, uint64_t *cache_misses);
+
+#define SIREN_H 16
+typedef struct {
+    float w1[SIREN_H][3], b1[SIREN_H];
+    float w2[SIREN_H], b2;
+    float omega;
+} siren_sdf_t;
+
+void  siren_init(siren_sdf_t *net, float omega);
+float siren_eval(const siren_sdf_t *net, vec3_t p);
+float siren_train_sphere(siren_sdf_t *net, float radius, int steps, float lr);
+
+/* Pillar 13b: Compact Neural Texture Compression (latent grid + shared MLP) */
+#define NTC_TEX   32
+#define NTC_GRID  8
+#define NTC_CH    4
+#define NTC_HID   12
+typedef struct {
+    int8_t grid[NTC_GRID][NTC_GRID][NTC_CH];
+    float  grid_scale;
+    float  w1[NTC_HID][NTC_CH], b1[NTC_HID];
+    float  w2[3][NTC_HID], b2[3];
+} ntc_model_t;
+
+double ntc_compress_and_eval(const uint8_t rgb[NTC_TEX][NTC_TEX][3], ntc_model_t *m,
+                             int epochs, double *ratio_out);
+
+/* Pillar 13c: Radix-2 FFT + Spectral PINO Operator (1D Heat Equation du/dt = nu u_xx) */
+void   fft_radix2(double *re, double *im, int n, int inverse);
+double pino_heat_solve_and_verify(int n, double nu, double t_final, double *pde_err_out);
+
+#endif

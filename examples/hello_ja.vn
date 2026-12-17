@@ -1,0 +1,13 @@
+// ViNext — 日本語サンプル
+定数 X = 7;
+
+関数 二乗(n: i64) -> i64 {
+    返す n * n;
+}
+
+関数 main() -> i64 {
+    変数 答え = 二乗(X);
+    print_str("Konnichiwa INFINITE-GENESIS!\n");
+    print_int(答え);
+    返す 0;
+}

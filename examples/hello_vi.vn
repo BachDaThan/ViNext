@@ -1,0 +1,17 @@
+// ViNext — Ví dụ tiếng Việt (biên dịch thẳng ra mã máy ELF64 x86-64, không LLVM)
+hằng N: i64 = 12;
+
+hàm fib(n: i64) -> i64 {
+    đảm_bảo(n >= 0);
+    nếu (n <= 1) {
+        trả_về n;
+    }
+    trả_về fib(n - 1) + fib(n - 2);
+}
+
+hàm main() -> i64 {
+    in_chuoi("Xin chao tu INFINITE-GENESIS!\n");
+    biến kq = fib(N);
+    in_so(kq);
+    trả_về 0;
+}
