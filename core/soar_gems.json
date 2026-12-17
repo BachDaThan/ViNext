@@ -1,0 +1,21 @@
+{
+  "engine": "INFINITE-GENESIS evolve_engine (Zero-API)",
+  "egraph": {
+    "merges": 10,
+    "cases": [
+      {"expr": "(v0 * 2) / 2", "best": "v0", "cost_before": 20, "cost_after": 1},
+      {"expr": "v0 * 8", "best": "(v0 << 3)", "cost_before": 7, "cost_after": 4},
+      {"expr": "(v0 + v1) - v1", "best": "v0", "cost_before": 7, "cost_after": 1},
+      {"expr": "(v0 + 0) ^ v0", "best": "0", "cost_before": 7, "cost_after": 1}
+    ]
+  },
+  "anti_bloat": {"tokens_before": 120, "tokens_after": 23, "rules_extracted": 8, "saved": 97},
+  "soar_gems": [
+    {"name": "mul3_nomul", "verified": true, "ops": 2, "baseline_cost": 5, "map_elites_cells": 15, "program": "shl1 r1, r0; add r0, r1"},
+    {"name": "mul5_nomul", "verified": true, "ops": 2, "baseline_cost": 5, "map_elites_cells": 14, "program": "shl2 r2, r0; add r0, r2"},
+    {"name": "mul6_nomul", "verified": true, "ops": 3, "baseline_cost": 5, "map_elites_cells": 14, "program": "shl2 r2, r0; add r2, r0; add r0, r2"},
+    {"name": "mul10_nomul", "verified": true, "ops": 3, "baseline_cost": 5, "map_elites_cells": 14, "program": "shl2 r1, r0; add r0, r1; add r0, r0"},
+    {"name": "fma2x_y", "verified": true, "ops": 2, "baseline_cost": 7, "map_elites_cells": 14, "program": "add r0, r0; add r0, r1"}
+  ],
+  "blake3": "4720602691447fb395bc34e336bff044bcfacc2522eb19536ea1c64e7ea7da30"
+}

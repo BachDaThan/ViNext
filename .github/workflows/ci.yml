@@ -1,0 +1,120 @@
+name: Genesis Guardian Bot (CI & Verification)
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  build-and-test:
+    name: Build, Self-Host Bootstrap & 9-Dir Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build & run full 9-directory verification suite
+        run: |
+          set -o pipefail
+          make all
+          make test 2>&1 | tee build/ci_report.txt
+
+      - name: Verify evolve_engine JSON output
+        run: |
+          node -e '
+            const fs = require("fs");
+            const j = JSON.parse(fs.readFileSync("build/soar_gems_test.json", "utf8"));
+            if (!j.blake3 || !Array.isArray(j.soar_gems) || j.soar_gems.length < 5) process.exit(1);
+            console.log("soar_gems JSON valid, blake3=" + j.blake3);
+          '
+
+      - name: Publish Genesis Guardian summary
+        if: always()
+        run: |
+          mkdir -p build
+          {
+            echo "## Genesis Guardian Bot Report"
+            echo ""
+            if [ -f build/genesis_stage2 ]; then
+              echo "- **Self-Hosted Compiler (`genesis_stage2`)**: $(wc -c < build/genesis_stage2) bytes"
+              echo "- **Stage 1 SHA-256**: \`$(sha256sum build/genesis_stage1 | awk '{print $1}')\`"
+              echo "- **Stage 2 SHA-256**: \`$(sha256sum build/genesis_stage2 | awk '{print $1}')\`"
+              echo "- **Stage 3 SHA-256**: \`$(sha256sum build/genesis_stage3 | awk '{print $1}')\`"
+            fi
+            if [ -f build/ex_vi ]; then
+              echo "- **Tiny ELF64 examples**: VI=$(wc -c < build/ex_vi)B, EN=$(wc -c < build/ex_en)B, JA=$(wc -c < build/ex_ja)B, KO=$(wc -c < build/ex_ko)B"
+            fi
+            if [ -f build/emitted_kernel.wasm ]; then
+              echo "- **Emitted Wasm module**: $(wc -c < build/emitted_kernel.wasm) bytes"
+            fi
+            echo ""
+            echo "<details><summary>Full test output</summary>"
+            echo ""
+            echo '```text'
+            tail -n 120 build/ci_report.txt || true
+            echo '```'
+            echo "</details>"
+          } > build/summary.md
+          cat build/summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment status on Pull Request
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- genesis-guardian-bot -->';
+            const body = marker + '\n' + (fs.existsSync('build/summary.md') ? fs.readFileSync('build/summary.md', 'utf8') : 'Build failed before summary.');
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner, repo: context.repo.repo, comment_id: existing.id, body
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo, issue_number: context.issue.number, body
+              });
+            }
+
+      - name: Upload test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: genesis-ci-artifacts
+          path: |
+            build/ci_report.txt
+            build/summary.md
+            build/sdf_render.ppm
+            build/emitted_kernel.wasm
+            build/genesis_add64.v
+          if-no-files-found: ignore
+
+  sanitizers:
+    name: ASan + UBSan Safety Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run AddressSanitizer & UndefinedBehaviorSanitizer
+        run: make asan

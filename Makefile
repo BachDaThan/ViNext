@@ -1,0 +1,106 @@
+CC      := gcc
+CFLAGS  := -std=c11 -O2 -Wall -Wextra -Werror
+ASAN    := -std=c11 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -Wall -Wextra -Werror
+BUILD   := build
+
+CORE_LIB := core/cache_blake3.c core/egraph.c core/smt.c core/diff_dataflow.c core/type_effects.c
+COMP_LIB := compression/bitnet.c compression/entropy.c compression/tensor_net.c
+GRAM_LIB := grammar/parser.c
+GP_LIB   := graphics_physics/sdf.c graphics_physics/ntc.c graphics_physics/pino.c
+AI_LIB   := ai_train/ff.c ai_train/mezo.c ai_train/hdc.c
+SEC_LIB  := security/sha3.c security/mlkem512.c security/pq_sig.c security/caps_mtd_mfotl_tt.c
+TGT_LIB  := targets/emit_backends.c targets/robotics_rt.c targets/proofgrid.c
+
+.PHONY: all bootstrap test asan evolve ui mcp clean
+
+all: $(BUILD)/genesis_stage0 $(BUILD)/genesis_compiler $(BUILD)/evolve_engine $(BUILD)/genesis_cli \
+     $(BUILD)/test_core $(BUILD)/test_compression $(BUILD)/test_grammar $(BUILD)/test_gp \
+     $(BUILD)/test_ai $(BUILD)/test_security $(BUILD)/test_targets
+
+$(BUILD):
+	@mkdir -p $(BUILD)
+
+$(BUILD)/genesis_stage0: core/stage0/genesis0.c | $(BUILD)
+	$(CC) $(CFLAGS) $< -o $@
+
+$(BUILD)/genesis_compiler: $(BUILD)/genesis_stage0 core/selfhost/genesis.vn
+	./$(BUILD)/genesis_stage0 core/selfhost/genesis.vn -o $(BUILD)/genesis_stage1
+	./$(BUILD)/genesis_stage1 core/selfhost/genesis.vn -o $(BUILD)/genesis_stage2
+	./$(BUILD)/genesis_stage2 core/selfhost/genesis.vn -o $(BUILD)/genesis_stage3
+	cmp $(BUILD)/genesis_stage1 $(BUILD)/genesis_stage2
+	cmp $(BUILD)/genesis_stage2 $(BUILD)/genesis_stage3
+	cp $(BUILD)/genesis_stage2 $@
+	chmod +x $@
+
+$(BUILD)/evolve_engine: core/cache_blake3.c core/egraph.c core/evolve_engine.c | $(BUILD)
+	$(CC) $(CFLAGS) $^ -lm -o $@
+
+$(BUILD)/genesis_cli: core/genesis_cli.c core/cache_blake3.c core/smt.c $(GRAM_LIB) targets/emit_backends.c | $(BUILD)
+	$(CC) $(CFLAGS) $^ -o $@
+
+$(BUILD)/test_core: $(CORE_LIB) core/test_core.c | $(BUILD)
+	$(CC) $(CFLAGS) $^ -o $@
+
+$(BUILD)/test_compression: $(COMP_LIB) compression/test_compression.c | $(BUILD)
+	$(CC) $(CFLAGS) $^ -lm -o $@
+
+$(BUILD)/test_grammar: $(GRAM_LIB) grammar/test_grammar.c | $(BUILD)
+	$(CC) $(CFLAGS) $^ -o $@
+
+$(BUILD)/test_gp: $(GP_LIB) graphics_physics/test_gp.c | $(BUILD)
+	$(CC) $(CFLAGS) $^ -lm -o $@
+
+$(BUILD)/test_ai: $(AI_LIB) ai_train/test_ai.c | $(BUILD)
+	$(CC) $(CFLAGS) $^ -lm -o $@
+
+$(BUILD)/test_security: $(SEC_LIB) security/test_security.c | $(BUILD)
+	$(CC) $(CFLAGS) $^ -o $@
+
+$(BUILD)/test_targets: $(TGT_LIB) security/sha3.c security/pq_sig.c targets/test_targets.c | $(BUILD)
+	$(CC) $(CFLAGS) -pthread $^ -lm -o $@
+
+bootstrap: $(BUILD)/genesis_stage0
+	bash tests/verify_bootstrap.sh
+
+test: all
+	bash tests/verify_bootstrap.sh
+	./$(BUILD)/test_core
+	./$(BUILD)/evolve_engine --fast --out $(BUILD)/soar_gems_test.json
+	./$(BUILD)/test_compression
+	./$(BUILD)/test_grammar
+	node grammar/test_bidi_ui.mjs
+	./$(BUILD)/test_gp
+	./$(BUILD)/test_ai
+	./$(BUILD)/test_security
+	./$(BUILD)/test_targets
+	node targets/test_wasm.mjs
+	node mcp/test_mcp.mjs
+	@echo "========================================"
+	@echo "ALL 9 DIRECTORIES VERIFIED: PASS"
+	@echo "========================================"
+
+asan: | $(BUILD)
+	$(CC) $(ASAN) core/stage0/genesis0.c -o $(BUILD)/genesis_stage0_asan
+	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/genesis_stage0_asan core/selfhost/genesis.vn -o $(BUILD)/s1_asan
+	$(CC) $(ASAN) $(CORE_LIB) core/test_core.c -o $(BUILD)/tc_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tc_asan
+	$(CC) $(ASAN) $(COMP_LIB) compression/test_compression.c -lm -o $(BUILD)/tcomp_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tcomp_asan
+	$(CC) $(ASAN) $(GRAM_LIB) grammar/test_grammar.c -o $(BUILD)/tg_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tg_asan
+	$(CC) $(ASAN) $(GP_LIB) graphics_physics/test_gp.c -lm -o $(BUILD)/tgp_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tgp_asan
+	$(CC) $(ASAN) $(AI_LIB) ai_train/test_ai.c -lm -o $(BUILD)/tai_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tai_asan
+	$(CC) $(ASAN) $(SEC_LIB) security/test_security.c -o $(BUILD)/ts_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ts_asan
+	$(CC) $(ASAN) -pthread $(TGT_LIB) security/sha3.c security/pq_sig.c targets/test_targets.c -lm -o $(BUILD)/tt_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tt_asan
+	$(CC) $(ASAN) core/cache_blake3.c core/egraph.c core/evolve_engine.c -lm -o $(BUILD)/ev_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ev_asan --fast --out $(BUILD)/ev_asan.json
+	@echo "ALL ASAN/UBSAN CHECKS PASS"
+
+evolve: $(BUILD)/evolve_engine $(BUILD)/genesis_compiler
+	./$(BUILD)/genesis_compiler --self-test --evolve --anti-bloat
+	./$(BUILD)/evolve_engine --out core/soar_gems.json
+
+ui:
+	node grammar/bidi_ui_server.mjs
+
+mcp: $(BUILD)/genesis_compiler $(BUILD)/genesis_cli $(BUILD)/evolve_engine
+	node mcp/server.mjs
+
+clean:
+	rm -rf $(BUILD)

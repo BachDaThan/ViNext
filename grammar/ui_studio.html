@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>INFINITE-GENESIS — Bidirectional Live UI</title>
+<style>
+  * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+  body { margin: 0; background: #020617; color: #e2e8f0; display: grid; grid-template-columns: 1fr 1fr; height: 100vh; }
+  .pane { display: flex; flex-direction: column; padding: 16px; gap: 10px; border-right: 1px solid #1e293b; }
+  .bar { display: flex; gap: 8px; align-items: center; }
+  select, button { background: #1e293b; color: #f8fafc; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+  textarea { flex: 1; background: #0f172a; color: #38bdf8; border: 1px solid #334155; border-radius: 8px; padding: 12px; font-family: ui-monospace, monospace; font-size: 13px; }
+  #canvas { position: relative; flex: 1; background: #0f172a; border: 1px dashed #334155; border-radius: 8px; overflow: hidden; }
+  .node { position: absolute; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 600; cursor: grab; user-select: none; box-shadow: 0 4px 12px rgba(0,0,0,.35); padding: 6px 10px; text-align: center; }
+  .node:active { cursor: grabbing; }
+</style>
+</head>
+<body>
+  <div class="pane">
+    <div class="bar">
+      <strong>Source ↔ AST</strong>
+      <select id="lang">
+        <option value="vi">Tiếng Việt</option>
+        <option value="en">English</option>
+        <option value="ja">日本語</option>
+        <option value="ko">한국어</option>
+      </select>
+      <button id="apply">Apply Code → UI</button>
+    </div>
+    <textarea id="code" spellcheck="false"></textarea>
+  </div>
+  <div class="pane">
+    <div class="bar"><strong>Live Canvas (drag widgets → updates code via Lens putback)</strong></div>
+    <div id="canvas"></div>
+  </div>
+<script>
+const codeEl = document.getElementById('code');
+const langEl = document.getElementById('lang');
+const canvas = document.getElementById('canvas');
+
+function render(state) {
+  langEl.value = state.lang;
+  codeEl.value = state.code;
+  canvas.innerHTML = '';
+  for (const n of state.ast.nodes) {
+    const el = document.createElement('div');
+    el.className = 'node';
+    el.textContent = n.label;
+    el.style.left = n.x + 'px'; el.style.top = n.y + 'px';
+    el.style.width = n.w + 'px'; el.style.height = n.h + 'px';
+    el.style.background = n.color;
+    el.onpointerdown = (ev) => {
+      const sx = ev.clientX, sy = ev.clientY, ox = n.x, oy = n.y;
+      el.setPointerCapture(ev.pointerId);
+      el.onpointermove = (mv) => {
+        el.style.left = (ox + mv.clientX - sx) + 'px';
+        el.style.top = (oy + mv.clientY - sy) + 'px';
+      };
+      el.onpointerup = async (up) => {
+        el.onpointermove = null; el.onpointerup = null;
+        const r = await fetch('/api/patch', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: n.id, patch: { x: ox + up.clientX - sx, y: oy + up.clientY - sy } })
+        });
+        render(await r.json());
+      };
+    };
+    canvas.appendChild(el);
+  }
+}
+
+document.getElementById('apply').onclick = async () => {
+  const r = await fetch('/api/code', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: codeEl.value, lang: langEl.value }) });
+  render(await r.json());
+};
+langEl.onchange = async () => {
+  const r = await fetch('/api/lang', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lang: langEl.value }) });
+  render(await r.json());
+};
+fetch('/api/state').then(r => r.json()).then(render);
+</script>
+</body>
+</html>

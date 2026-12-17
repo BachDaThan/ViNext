@@ -2,10 +2,12 @@ name: Pure Symbolic & Genetic Self-Evolution (Zero-API)
 
 on:
   schedule:
-    # Tự động thức dậy mỗi 6 tiếng để đột biến & tối ưu lõi trình biên dịch bằng toán học thuần túy
+    # Tự động chạy mỗi 6 tiếng để kiểm chứng & tiến hóa thuật toán bằng E-Graph + STOKE (0 API)
     - cron: '0 */6 * * *'
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'core/soar_gems.json'
   workflow_dispatch:
 
 permissions:
@@ -13,31 +15,44 @@ permissions:
 
 jobs:
   symbolic-evolution:
+    name: E-Graph + STOKE Evolution & Regression Guard
     runs-on: ubuntu-latest
     steps:
-      - name: Tải mã nguồn hiện tại
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Cài đặt môi trường khởi tạo Stage 0 (nếu chưa hoàn tất Self-Hosting)
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
-      - name: Chạy Động cơ Đột biến Di truyền, Nén Anti-Bloat & Chứng minh Toán học
+      - name: Build Stage 0, Self-Host Bootstrap & evolve_engine
         run: |
-          if [ -f "genesis_compiler" ]; then
-            echo "Đang chạy trình biên dịch tự chủ (Self-Hosted)..."
-            ./genesis_compiler --self-test --evolve --anti-bloat
-          elif [ -f "Cargo.toml" ]; then
-            echo "Đang chạy giai đoạn khởi tạo Stage 0..."
-            cargo test --release
-            cargo run --release --bin evolve_engine || true
-          else
-            echo "Chờ khởi tạo hạt giống từ AI Agent..."
-          fi
+          make all
+          ./build/genesis_compiler --self-test --evolve --anti-bloat
+          ./build/evolve_engine --out core/soar_gems.json
 
-      - name: Tự động lưu bản tiến hóa mới nhất vào kho
+      - name: Regression check (must pass before committing)
+        run: make test
+
+      - name: Write evolution summary
+        run: |
+          {
+            echo "## Pure Evolution Bot (Zero-API)"
+            echo '```json'
+            cat core/soar_gems.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit verified evolved gems (main only)
+        if: github.ref == 'refs/heads/main'
         run: |
           git config user.name "Genesis-Evolution-Bot"
           git config user.email "bot@infinite-genesis.local"
-          git add .
-          git diff --staged --quiet || git commit -m "chore(evolve): Tu dong toi uu thuat toan bang E-Graph & GI"
-          git push
+          git add core/soar_gems.json
+          if ! git diff --staged --quiet; then
+            git commit -m "chore(evolve): update verified SOAR gems via E-Graph & STOKE"
+            git push
+          else
+            echo "No changes to core/soar_gems.json."
+          fi
