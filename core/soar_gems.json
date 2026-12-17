@@ -17,28 +17,37 @@
   },
   "anti_bloat": {"tokens_before": 120, "tokens_after": 23, "rules_extracted": 8, "saved": 97, "roundtrip_verified": true},
   "anti_bloat_distillation": {
-    "tokens_before": 179,
-    "tokens_after": 176,
-    "rules_extracted": 3,
+    "tokens_before": 166,
+    "tokens_after": 164,
+    "rules_extracted": 2,
     "max_depth": 1,
-    "saved": 3,
+    "saved": 2,
     "roundtrip_verified": true,
-    "macros": ["G0=(shl1 r0,r0; add r0,r1)", "G1=(shl2 r1,r0; add r0,r1)", "G2=(xor r1,r0; shr1 r0,r1)"]
+    "macros": ["G0=(shl2 r1,r0; add r0,r1)", "G1=(shl1 r0,r0; shr1 r0,r0)"]
   },
-  "novelty_stats": {"steps": 35000, "unique_behaviors": 9762, "archive_size": 64},
+  "novelty_stats": {"steps": 25000, "unique_behaviors": 6922, "archive_size": 21},
   "novelty_archive": [
+    {"fingerprint": "cc7e33eb9ef6d855", "alg_class": "bitset_filter", "alg_flags": 578, "ops": 3, "novelty_score": 82.07, "collision_pct": 59, "program": "sub r1, r0; or r0, r1; sub r0, r1"},
     {"fingerprint": "9103545b1ce9f1ad", "alg_class": "bitset_filter", "alg_flags": 576, "ops": 2, "novelty_score": 80.79, "collision_pct": 89, "program": "or r0, r3; xor r0, r3"},
     {"fingerprint": "6a94f9c0fb1ebef7", "alg_class": "bitset_filter", "alg_flags": 576, "ops": 4, "novelty_score": 80.36, "collision_pct": 79, "program": "add r2, r0; or r1, r3; shl2 r0, r1; and r0, r2"},
     {"fingerprint": "a834bfc4b1e1f9e1", "alg_class": "bitset_filter", "alg_flags": 841, "ops": 2, "novelty_score": 80.07, "collision_pct": 96, "program": "and r3, r1; and r0, r3"},
     {"fingerprint": "f7d009dbcc7d07ef", "alg_class": "hash_2d_mix", "alg_flags": 642, "ops": 4, "novelty_score": 79.93, "collision_pct": 35, "program": "sub r1, r0; xor r0, r1; add r1, r1; sub r0, r1"},
+    {"fingerprint": "aadd000ddeec19e5", "alg_class": "bitset_filter", "alg_flags": 832, "ops": 2, "novelty_score": 79.29, "collision_pct": 64, "program": "sub r2, r1; and r0, r2"},
+    {"fingerprint": "49b8d7f563ae4204", "alg_class": "bitset_filter", "alg_flags": 835, "ops": 2, "novelty_score": 79.21, "collision_pct": 62, "program": "or r2, r1; and r0, r2"},
+    {"fingerprint": "7d0174f6a793fc33", "alg_class": "bitset_filter", "alg_flags": 584, "ops": 2, "novelty_score": 79.00, "collision_pct": 96, "program": "or r2, r3; and r0, r2"},
     {"fingerprint": "13597984643cc619", "alg_class": "bitset_filter", "alg_flags": 576, "ops": 4, "novelty_score": 78.86, "collision_pct": 96, "program": "add r2, r0; shl2 r1, r3; shl1 r0, r1; and r0, r2"},
     {"fingerprint": "5e77b03e03a14383", "alg_class": "commutative_op", "alg_flags": 521, "ops": 5, "novelty_score": 78.64, "collision_pct": 96, "program": "xor r1, r0; and r1, r3; shl1 r0, r1; shl2 r0, r0; add r0, r1"},
     {"fingerprint": "59fdd9044cb918da", "alg_class": "bitset_filter", "alg_flags": 576, "ops": 4, "novelty_score": 78.57, "collision_pct": 96, "program": "add r2, r0; shl2 r1, r3; shl2 r0, r1; and r0, r2"},
+    {"fingerprint": "9481bd4df1db4f54", "alg_class": "bitset_filter", "alg_flags": 576, "ops": 2, "novelty_score": 78.21, "collision_pct": 60, "program": "add r3, r1; and r0, r3"},
     {"fingerprint": "1f8b7f5ba8b39a09", "alg_class": "involutive_codec", "alg_flags": 560, "ops": 3, "novelty_score": 77.93, "collision_pct": 78, "program": "or r3, r1; xor r1, r3; xor r0, r1"},
-    {"fingerprint": "2f90207527263da9", "alg_class": "bitset_filter", "alg_flags": 578, "ops": 2, "novelty_score": 76.86, "collision_pct": 62, "program": "or r3, r1; and r0, r3"},
-    {"fingerprint": "61d444ef5818e8cd", "alg_class": "bijective_perm", "alg_flags": 787, "ops": 2, "novelty_score": 76.50, "collision_pct": 53, "program": "or r1, r0; mov r0, r1"},
+    {"fingerprint": "eec08afe2031514f", "alg_class": "commutative_op", "alg_flags": 521, "ops": 2, "novelty_score": 77.86, "collision_pct": 96, "program": "sub r0, r1; and r0, r3"},
+    {"fingerprint": "2f90207527263da9", "alg_class": "bitset_filter", "alg_flags": 578, "ops": 2, "novelty_score": 77.71, "collision_pct": 62, "program": "or r3, r1; and r0, r3"},
+    {"fingerprint": "61d444ef5818e8cd", "alg_class": "bijective_perm", "alg_flags": 787, "ops": 2, "novelty_score": 76.50, "collision_pct": 53, "program": "or r2, r1; or r0, r2"},
     {"fingerprint": "e870c3af37774eb1", "alg_class": "bijective_perm", "alg_flags": 848, "ops": 3, "novelty_score": 76.50, "collision_pct": 62, "program": "shl2 r3, r1; or r0, r3; xor r0, r3"},
-    {"fingerprint": "c9add6532a95a668", "alg_class": "bijective_hash_mix", "alg_flags": 658, "ops": 5, "novelty_score": 76.07, "collision_pct": 0, "program": "add r2, r0; xor r1, r0; shl2 r1, r1; shl1 r0, r1; xor r0, r2"}
+    {"fingerprint": "d251631dd4faec59", "alg_class": "hash_2d_mix", "alg_flags": 641, "ops": 4, "novelty_score": 76.21, "collision_pct": 29, "program": "xor r0, r1; shl1 r0, r0; shr1 r0, r0; shr1 r0, r0"},
+    {"fingerprint": "83c049adef637a64", "alg_class": "involutive_codec", "alg_flags": 560, "ops": 2, "novelty_score": 76.14, "collision_pct": 87, "program": "sub r3, r0; mov r0, r3"},
+    {"fingerprint": "c9add6532a95a668", "alg_class": "bijective_hash_mix", "alg_flags": 658, "ops": 5, "novelty_score": 76.07, "collision_pct": 0, "program": "add r2, r0; xor r1, r0; shl2 r1, r1; shl1 r0, r1; xor r0, r2"},
+    {"fingerprint": "5040ebb7856bd3d7", "alg_class": "bijective_perm", "alg_flags": 848, "ops": 3, "novelty_score": 75.86, "collision_pct": 60, "program": "shl2 r3, r1; add r3, r0; and r0, r3"}
   ],
   "soar_gems": [
     {"name": "mul3_nomul", "verified": true, "ops": 2, "baseline_cost": 5, "map_elites_cells": 15, "program": "shl1 r3, r0; add r0, r3"},
@@ -56,5 +65,5 @@
     {"name": "ds_ring_next", "verified": true, "ops": 2, "baseline_cost": 5, "map_elites_cells": 15, "program": "add r0, r3; and r0, r1"},
     {"name": "ds_avg_noovf", "verified": false, "ops": -1, "baseline_cost": 8, "map_elites_cells": 10, "program": "unfound"}
   ],
-  "blake3": "bf77ddd3e99ea283d71ba4447e644e8deb34abccdca36c6778dfbd570e933a63"
+  "blake3": "780ef17df593a938d298a887cf14d8697a7f39e84a4d56a6170a61c40a29b8f7"
 }
