@@ -28,6 +28,7 @@ CPU hardware (2 vCPU, 16 GB RAM):
 | Name | Required | Description |
 | --- | --- | --- |
 | `GH_TOKEN` | Optional | Fine-grained GitHub PAT with `Contents: Read and write` on `BachDaThan/ViNext` (pushes signed receipts to `/receipts_inbox`). |
+| `HF_TOKEN` | Optional | Hugging Face Access Token; when set, `daemon.mjs` automatically attaches `Authorization: Bearer <HF_TOKEN>` to outbound HTTPS requests targeting `huggingface.co` or `hf.co` (including subdomains) to avoid anonymous rate limits, and skips gracefully when unset. |
 | `PROOFGRID_SEED` | Optional | Secret seed string so this Space keeps a stable `SLH-DSA-SHAKE-128f` public key across restarts. |
 | `GH_REPO` | Optional | Target repo `owner/name` (default: `BachDaThan/ViNext`). |
 | `GH_BRANCH` | Optional | Target branch (default: `main`). |
