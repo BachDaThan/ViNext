@@ -51,7 +51,18 @@ async function run() {
   assert.match(df, /proofgrid_node/, 'Dockerfile must build proofgrid_node');
 
   const rm = fs.readFileSync(path.join(ROOT, 'hf_space/README.md'), 'utf8');
-  assert.match(rm, /^---\n[\s\S]*sdk:\s*docker[\s\S]*app_port:\s*7860[\s\S]*\n---/, 'HF README YAML frontmatter valid');
+  const fmMatch = rm.match(/^---\n([\s\S]*?)\n---/);
+  assert.ok(fmMatch, 'HF README YAML frontmatter valid');
+  const fm = fmMatch[1];
+  assert.match(fm, /^sdk:\s*docker$/m, 'HF README sdk must be docker');
+  assert.match(fm, /^app_port:\s*7860$/m, 'HF README app_port must be 7860');
+  const validHfColors = new Set(['red', 'yellow', 'green', 'blue', 'indigo', 'purple', 'pink', 'gray']);
+  const colorFrom = fm.match(/^colorFrom:\s*(\S+)$/m)?.[1];
+  const colorTo = fm.match(/^colorTo:\s*(\S+)$/m)?.[1];
+  assert.ok(validHfColors.has(colorFrom), `HF README colorFrom must be a valid HF palette color (got ${colorFrom})`);
+  assert.ok(validHfColors.has(colorTo), `HF README colorTo must be a valid HF palette color (got ${colorTo})`);
+  const shortDesc = fm.match(/^short_description:\s*(.+)$/m)?.[1]?.trim() || '';
+  assert.ok(shortDesc.length > 0 && shortDesc.length <= 60, `HF README short_description must be 1..60 chars (got ${shortDesc.length})`);
   assert.ok(fs.existsSync(path.join(ROOT, 'receipts_inbox/.gitkeep')), 'receipts_inbox/.gitkeep exists');
   assert.ok(fs.existsSync(path.join(ROOT, 'receipts_inbox/TRUSTED_PEERS.txt')), 'TRUSTED_PEERS.txt exists');
 
