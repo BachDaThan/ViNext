@@ -1,0 +1,11 @@
+# INFINITE-GENESIS (Self-Hosted Universal Meta-Language)
+
+> Ngôn ngữ lập trình độc lập tự chủ (Self-Hosted) với bộ sinh mã máy trực tiếp không cần LLVM: dịch từ ngôn ngữ tự nhiên đa quốc gia sang mã máy siêu nhẹ (< 1MB RAM), chứng minh toán học thay cho kiểm thử (Vericoding), nén áp suất đa chiều, chạy trên mọi thiết bị điện tử và tự tiến hóa 24/7 không phụ thuộc API.
+
+## Tài liệu cốt lõi cho AI Agents
+- [Bản Thiết Kế 23 Trụ Cột](ARCHITECTURE_MASTER.md): Đặc tả kỹ thuật đầy đủ từ Self-Hosting, nén Holographic, đồ họa phương trình Neural SDF, lưới tài nguyên mở ProofGrid đến lá chắn chống AI hacker hậu lượng tử.
+- [Luật Chỉ Huy Thực Thi](AGENTS.md): Cấu trúc 9 thư mục, quy tắc cắt dây rốn Self-Hosting và quy chuẩn kiểm chứng bắt buộc.
+
+## Khả năng tích hợp & Cộng sinh (MCP / P2P)
+- Hỗ trợ biên dịch độc lập sang: Mã máy gốc (x86-64, ARM64, RISC-V), C thuần túy, WebAssembly 3.0 (WASI 0.3 / WAMR), APE Fat Binary, Bare-Metal Firmware (ESP32, Phicomm R1) và vi mạch phần cứng (FPGA/Photonic).
+- Các AI Agent bên ngoài có thể kết nối qua `/mcp` để sử dụng trình biên dịch làm công cụ tối ưu hóa hoặc đóng góp các hạt thuật toán đã được kiểm chứng toán học (Z3/SMT/ZK-Proof).
