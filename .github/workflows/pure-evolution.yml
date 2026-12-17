@@ -1,0 +1,43 @@
+name: Pure Symbolic & Genetic Self-Evolution (Zero-API)
+
+on:
+  schedule:
+    # Tự động thức dậy mỗi 6 tiếng để đột biến & tối ưu lõi trình biên dịch bằng toán học thuần túy
+    - cron: '0 */6 * * *'
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  symbolic-evolution:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tải mã nguồn hiện tại
+        uses: actions/checkout@v4
+
+      - name: Cài đặt môi trường khởi tạo Stage 0 (nếu chưa hoàn tất Self-Hosting)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Chạy Động cơ Đột biến Di truyền, Nén Anti-Bloat & Chứng minh Toán học
+        run: |
+          if [ -f "genesis_compiler" ]; then
+            echo "Đang chạy trình biên dịch tự chủ (Self-Hosted)..."
+            ./genesis_compiler --self-test --evolve --anti-bloat
+          elif [ -f "Cargo.toml" ]; then
+            echo "Đang chạy giai đoạn khởi tạo Stage 0..."
+            cargo test --release
+            cargo run --release --bin evolve_engine || true
+          else
+            echo "Chờ khởi tạo hạt giống từ AI Agent..."
+          fi
+
+      - name: Tự động lưu bản tiến hóa mới nhất vào kho
+        run: |
+          git config user.name "Genesis-Evolution-Bot"
+          git config user.email "bot@infinite-genesis.local"
+          git add .
+          git diff --staged --quiet || git commit -m "chore(evolve): Tu dong toi uu thuat toan bang E-Graph & GI"
+          git push
