@@ -1,0 +1,694 @@
+// ============================================================================
+// ViNext Standard Library v2.0 (core/std.vn)
+// Pure ViNext — zero libc, zero external dependencies (Linux x86-64 syscalls)
+// Includes: mmap allocator, UTF-8 Str, dynamic Vec, hash Map, File I/O, math.
+// ============================================================================
+
+const STD_SYS_READ     = 0;
+const STD_SYS_WRITE    = 1;
+const STD_SYS_CLOSE    = 3;
+const STD_SYS_LSEEK    = 8;
+const STD_SYS_MMAP     = 9;
+const STD_SYS_MUNMAP   = 11;
+const STD_SYS_EXIT     = 60;
+const STD_SYS_OPENAT   = 257;
+const STD_SYS_MKDIRAT  = 258;
+const STD_SYS_UNLINKAT = 263;
+
+const STD_AT_FDCWD     = -100;
+const STD_O_RDONLY     = 0;
+const STD_O_WRTRUNC    = 577;  // O_WRONLY | O_CREAT | O_TRUNC
+const STD_O_WRAPPEND   = 1089; // O_WRONLY | O_CREAT | O_APPEND
+const STD_MODE_0644    = 420;
+const STD_MODE_0755    = 493;
+
+const STD_SLAB_SIZE    = 65536;
+global std_slab_cur;
+global std_slab_end;
+
+// ---- Dynamic Memory (mmap-backed slab + direct large mmap) ----
+
+fn std_mmap(sz: i64) -> i64 {
+    let p = syscall6(STD_SYS_MMAP, 0, sz, 3, 34, -1, 0);
+    if (p < 0) { return 0; }
+    return p;
+}
+
+fn std_munmap(p: i64, sz: i64) -> i64 {
+    if (p == 0 || sz <= 0) { return 0; }
+    return syscall2(STD_SYS_MUNMAP, p, sz);
+}
+
+fn mem_alloc(n: i64) -> i64 {
+    if (n <= 0) { n = 8; }
+    let sz = (n + 7) & (~7);
+    if (sz >= 32768) {
+        return std_mmap(sz);
+    }
+    if (std_slab_cur == 0 || std_slab_cur + sz > std_slab_end) {
+        let slab = std_mmap(STD_SLAB_SIZE);
+        require(slab != 0);
+        std_slab_cur = slab;
+        std_slab_end = slab + STD_SLAB_SIZE;
+    }
+    let out = std_slab_cur;
+    std_slab_cur += sz;
+    return out;
+}
+
+fn mem_zero(dst: i64, n: i64) {
+    let i = 0;
+    while (i + 8 <= n) {
+        store64(dst + i, 0);
+        i += 8;
+    }
+    while (i < n) {
+        store8(dst + i, 0);
+        i += 1;
+    }
+}
+
+fn mem_copy(dst: i64, src_p: i64, n: i64) {
+    let i = 0;
+    while (i < n) {
+        store8(dst + i, load8(src_p + i));
+        i += 1;
+    }
+}
+
+fn mem_set(dst: i64, b: i64, n: i64) {
+    let i = 0;
+    while (i < n) {
+        store8(dst + i, b);
+        i += 1;
+    }
+}
+
+fn mem_cmp(a: i64, b: i64, n: i64) -> i64 {
+    let i = 0;
+    while (i < n) {
+        let ca = load8(a + i);
+        let cb = load8(b + i);
+        if (ca != cb) { return ca - cb; }
+        i += 1;
+    }
+    return 0;
+}
+
+fn mem_free(p: i64, sz: i64) {
+    if (sz >= 32768) { std_munmap(p, sz); }
+}
+
+// ---- Math & Hashing ----
+
+fn abs_i64(x: i64) -> i64 { if (x < 0) { return -x; } return x; }
+fn min_i64(a: i64, b: i64) -> i64 { if (a < b) { return a; } return b; }
+fn max_i64(a: i64, b: i64) -> i64 { if (a > b) { return a; } return b; }
+fn clamp_i64(x: i64, lo: i64, hi: i64) -> i64 { return max_i64(lo, min_i64(hi, x)); }
+
+fn fnv1a_bytes(p: i64, n: i64) -> i64 {
+    let h = 1469598103934665603;
+    for (let i = 0; i < n; i += 1) {
+        h = (h ^ load8(p + i)) * 1099511628211;
+    }
+    return h;
+}
+
+fn cstr_len(s: i64) -> i64 {
+    if (s == 0) { return 0; }
+    let i = 0;
+    while (load8(s + i) != 0) { i += 1; }
+    return i;
+}
+
+fn cstr_eq(a: i64, b: i64) -> i64 {
+    if (a == b) { return 1; }
+    if (a == 0 || b == 0) { return 0; }
+    let i = 0;
+    while (1) {
+        let ca = load8(a + i);
+        let cb = load8(b + i);
+        if (ca != cb) { return 0; }
+        if (ca == 0) { return 1; }
+        i += 1;
+    }
+    return 0;
+}
+
+fn cstr_dup(s: i64) -> i64 {
+    let n = cstr_len(s);
+    let p = mem_alloc(n + 1);
+    mem_copy(p, s, n);
+    store8(p + n, 0);
+    return p;
+}
+
+fn fnv1a_str(s: i64) -> i64 {
+    return fnv1a_bytes(s, cstr_len(s));
+}
+
+// ---- UTF-8 Dynamic String (Str) ----
+
+struct Str {
+    data: i64,
+    len: i64,
+    cap: i64
+}
+
+fn str_new(cap: i64) -> Str {
+    if (cap < 16) { cap = 16; }
+    let s: Str = mem_alloc(sizeof(Str));
+    s.data = mem_alloc(cap + 1);
+    s.len = 0;
+    s.cap = cap;
+    store8(s.data, 0);
+    return s;
+}
+
+fn str_from_bytes(p: i64, n: i64) -> Str {
+    let s: Str = str_new(max_i64(16, n));
+    if (n > 0) { mem_copy(s.data, p, n); }
+    s.len = n;
+    store8(s.data + n, 0);
+    return s;
+}
+
+fn str_from_cstr(c: i64) -> Str {
+    return str_from_bytes(c, cstr_len(c));
+}
+
+fn str_reserve(s: Str, extra: i64) {
+    let need = s.len + extra;
+    if (need <= s.cap) { return; }
+    let nc = s.cap * 2;
+    while (nc < need) { nc = nc * 2; }
+    let nd = mem_alloc(nc + 1);
+    if (s.len > 0) { mem_copy(nd, s.data, s.len); }
+    store8(nd + s.len, 0);
+    mem_free(s.data, s.cap + 1);
+    s.data = nd;
+    s.cap = nc;
+}
+
+fn str_push_byte(s: Str, b: i64) {
+    str_reserve(s, 1);
+    store8(s.data + s.len, b & 0xff);
+    s.len += 1;
+    store8(s.data + s.len, 0);
+}
+
+fn str_push_bytes(s: Str, p: i64, n: i64) {
+    if (n <= 0) { return; }
+    str_reserve(s, n);
+    mem_copy(s.data + s.len, p, n);
+    s.len += n;
+    store8(s.data + s.len, 0);
+}
+
+fn str_push_cstr(s: Str, c: i64) {
+    str_push_bytes(s, c, cstr_len(c));
+}
+
+fn str_push_utf8(s: Str, cp: i64) {
+    if (cp < 0x80) {
+        str_push_byte(s, cp);
+    } else if (cp < 0x800) {
+        str_push_byte(s, 0xc0 | (cp >> 6));
+        str_push_byte(s, 0x80 | (cp & 0x3f));
+    } else if (cp < 0x10000) {
+        str_push_byte(s, 0xe0 | (cp >> 12));
+        str_push_byte(s, 0x80 | ((cp >> 6) & 0x3f));
+        str_push_byte(s, 0x80 | (cp & 0x3f));
+    } else {
+        str_push_byte(s, 0xf0 | (cp >> 18));
+        str_push_byte(s, 0x80 | ((cp >> 12) & 0x3f));
+        str_push_byte(s, 0x80 | ((cp >> 6) & 0x3f));
+        str_push_byte(s, 0x80 | (cp & 0x3f));
+    }
+}
+
+fn str_utf8_decode(p: i64, out_cp: i64) -> i64 {
+    let b0 = load8(p);
+    if (b0 < 0x80) {
+        store64(out_cp, b0);
+        return 1;
+    }
+    if ((b0 & 0xe0) == 0xc0) {
+        let b1 = load8(p + 1);
+        store64(out_cp, ((b0 & 0x1f) << 6) | (b1 & 0x3f));
+        return 2;
+    }
+    if ((b0 & 0xf0) == 0xe0) {
+        let b1 = load8(p + 1);
+        let b2 = load8(p + 2);
+        store64(out_cp, ((b0 & 0x0f) << 12) | ((b1 & 0x3f) << 6) | (b2 & 0x3f));
+        return 3;
+    }
+    if ((b0 & 0xf8) == 0xf0) {
+        let b1 = load8(p + 1);
+        let b2 = load8(p + 2);
+        let b3 = load8(p + 3);
+        store64(out_cp, ((b0 & 0x07) << 18) | ((b1 & 0x3f) << 12) | ((b2 & 0x3f) << 6) | (b3 & 0x3f));
+        return 4;
+    }
+    store64(out_cp, 0xfffd);
+    return 1;
+}
+
+fn str_len(s: Str) -> i64 { return s.len; }
+fn str_cstr(s: Str) -> i64 { return s.data; }
+
+fn str_utf8_len(s: Str) -> i64 {
+    let cnt = 0;
+    for (let i = 0; i < s.len; i += 1) {
+        if ((load8(s.data + i) & 0xc0) != 0x80) { cnt += 1; }
+    }
+    return cnt;
+}
+
+fn str_concat(a: Str, b: Str) -> Str {
+    let out: Str = str_new(a.len + b.len);
+    str_push_bytes(out, a.data, a.len);
+    str_push_bytes(out, b.data, b.len);
+    return out;
+}
+
+fn str_eq(a: Str, b: Str) -> i64 {
+    if (a.len != b.len) { return 0; }
+    return mem_cmp(a.data, b.data, a.len) == 0;
+}
+
+fn str_eq_cstr(s: Str, c: i64) -> i64 {
+    let n = cstr_len(c);
+    if (s.len != n) { return 0; }
+    return mem_cmp(s.data, c, n) == 0;
+}
+
+fn str_starts_with(s: Str, pref: i64) -> i64 {
+    let n = cstr_len(pref);
+    if (n > s.len) { return 0; }
+    return mem_cmp(s.data, pref, n) == 0;
+}
+
+fn str_find(s: Str, needle: i64) -> i64 {
+    let nl = cstr_len(needle);
+    if (nl == 0) { return 0; }
+    if (nl > s.len) { return -1; }
+    let lim = s.len - nl;
+    for (let i = 0; i <= lim; i += 1) {
+        if (mem_cmp(s.data + i, needle, nl) == 0) { return i; }
+    }
+    return -1;
+}
+
+fn str_contains(s: Str, needle: i64) -> i64 {
+    return str_find(s, needle) >= 0;
+}
+
+fn str_slice(s: Str, start: i64, end: i64) -> Str {
+    if (start < 0) { start = 0; }
+    if (end > s.len) { end = s.len; }
+    if (end <= start) { return str_new(8); }
+    return str_from_bytes(s.data + start, end - start);
+}
+
+fn std_is_space(b: i64) -> i64 {
+    return b == 32 || b == 9 || b == 10 || b == 13;
+}
+
+fn str_trim(s: Str) -> Str {
+    let a = 0;
+    while (a < s.len && std_is_space(load8(s.data + a))) { a += 1; }
+    let b = s.len;
+    while (b > a && std_is_space(load8(s.data + b - 1))) { b -= 1; }
+    return str_slice(s, a, b);
+}
+
+fn str_from_int(n: i64) -> Str {
+    let s: Str = str_new(24);
+    if (n == 0) { str_push_byte(s, '0'); return s; }
+    let neg = 0;
+    let v = n;
+    if (v < 0) { neg = 1; v = -v; }
+    let tmp = mem_alloc(32);
+    let k = 0;
+    while (v > 0) {
+        store8(tmp + k, '0' + (v % 10));
+        v = v / 10;
+        k += 1;
+    }
+    if (neg) { str_push_byte(s, '-'); }
+    while (k > 0) {
+        k -= 1;
+        str_push_byte(s, load8(tmp + k));
+    }
+    return s;
+}
+
+fn str_to_int(s: Str) -> i64 {
+    let i = 0;
+    while (i < s.len && std_is_space(load8(s.data + i))) { i += 1; }
+    let sign = 1;
+    if (i < s.len && load8(s.data + i) == '-') { sign = -1; i += 1; }
+    else if (i < s.len && load8(s.data + i) == '+') { i += 1; }
+    let v = 0;
+    while (i < s.len) {
+        let c = load8(s.data + i);
+        if (c < '0' || c > '9') { break; }
+        v = v * 10 + (c - '0');
+        i += 1;
+    }
+    return sign * v;
+}
+
+fn str_print(s: Str) {
+    if (s.len > 0) { syscall3(STD_SYS_WRITE, 1, s.data, s.len); }
+}
+
+fn str_println(s: Str) {
+    str_print(s);
+    print_str("\n");
+}
+
+fn str_free(s: Str) {
+    if (s == 0) { return; }
+    mem_free(s.data, s.cap + 1);
+}
+
+// ---- Dynamic Array (Vec) ----
+
+struct Vec {
+    items: i64,
+    len: i64,
+    cap: i64
+}
+
+fn vec_with_cap(cap: i64) -> Vec {
+    if (cap < 8) { cap = 8; }
+    let v: Vec = mem_alloc(sizeof(Vec));
+    v.items = mem_alloc(cap * 8);
+    v.len = 0;
+    v.cap = cap;
+    return v;
+}
+
+fn vec_new() -> Vec { return vec_with_cap(8); }
+fn vec_len(v: Vec) -> i64 { return v.len; }
+
+fn vec_push(v: Vec, val: i64) {
+    if (v.len >= v.cap) {
+        let nc = v.cap * 2;
+        let nd = mem_alloc(nc * 8);
+        mem_copy(nd, v.items, v.len * 8);
+        mem_free(v.items, v.cap * 8);
+        v.items = nd;
+        v.cap = nc;
+    }
+    let arr = v.items;
+    arr[v.len] = val;
+    v.len += 1;
+}
+
+fn vec_get(v: Vec, i: i64) -> i64 {
+    require(i >= 0 && i < v.len);
+    let arr = v.items;
+    return arr[i];
+}
+
+fn vec_set(v: Vec, i: i64, val: i64) {
+    require(i >= 0 && i < v.len);
+    let arr = v.items;
+    arr[i] = val;
+}
+
+fn vec_pop(v: Vec) -> i64 {
+    require(v.len > 0);
+    v.len -= 1;
+    let arr = v.items;
+    return arr[v.len];
+}
+
+fn vec_clear(v: Vec) { v.len = 0; }
+
+fn vec_contains(v: Vec, val: i64) -> i64 {
+    let arr = v.items;
+    for (let i = 0; i < v.len; i += 1) {
+        if (arr[i] == val) { return 1; }
+    }
+    return 0;
+}
+
+fn vec_reverse(v: Vec) {
+    let arr = v.items;
+    let a = 0;
+    let b = v.len - 1;
+    while (a < b) {
+        let t = arr[a];
+        arr[a] = arr[b];
+        arr[b] = t;
+        a += 1; b -= 1;
+    }
+}
+
+fn vec_sort(v: Vec) {
+    let arr = v.items;
+    for (let i = 1; i < v.len; i += 1) {
+        let key = arr[i];
+        let j = i - 1;
+        while (j >= 0 && arr[j] > key) {
+            arr[j + 1] = arr[j];
+            j -= 1;
+        }
+        arr[j + 1] = key;
+    }
+}
+
+fn vec_free(v: Vec) {
+    if (v == 0) { return; }
+    mem_free(v.items, v.cap * 8);
+}
+
+// ---- Hash Map (String key -> i64 value, open addressing + rehash) ----
+
+const MAP_EMPTY = 0;
+const MAP_USED  = 1;
+const MAP_TOMB  = 2;
+
+struct Map {
+    keys: i64,
+    vals: i64,
+    state: i64,
+    len: i64,
+    used: i64,
+    cap: i64
+}
+
+fn map_with_cap(cap: i64) -> Map {
+    let c = 16;
+    while (c < cap) { c = c * 2; }
+    let m: Map = mem_alloc(sizeof(Map));
+    m.keys = mem_alloc(c * 8);
+    m.vals = mem_alloc(c * 8);
+    m.state = mem_alloc(c * 8);
+    mem_zero(m.keys, c * 8);
+    mem_zero(m.vals, c * 8);
+    mem_zero(m.state, c * 8);
+    m.len = 0;
+    m.used = 0;
+    m.cap = c;
+    return m;
+}
+
+fn map_new() -> Map { return map_with_cap(16); }
+fn map_len(m: Map) -> i64 { return m.len; }
+
+fn map_rehash(m: Map, ncap: i64) {
+    let ok = m.keys;
+    let ov = m.vals;
+    let os = m.state;
+    let oc = m.cap;
+
+    let nk = mem_alloc(ncap * 8);
+    let nv = mem_alloc(ncap * 8);
+    let ns = mem_alloc(ncap * 8);
+    mem_zero(nk, ncap * 8);
+    mem_zero(nv, ncap * 8);
+    mem_zero(ns, ncap * 8);
+
+    let mask = ncap - 1;
+    let cnt = 0;
+    for (let i = 0; i < oc; i += 1) {
+        if (os[i] == MAP_USED) {
+            let k = ok[i];
+            let slot = fnv1a_str(k) & mask;
+            while (ns[slot] == MAP_USED) { slot = (slot + 1) & mask; }
+            nk[slot] = k;
+            nv[slot] = ov[i];
+            ns[slot] = MAP_USED;
+            cnt += 1;
+        }
+    }
+    mem_free(ok, oc * 8);
+    mem_free(ov, oc * 8);
+    mem_free(os, oc * 8);
+    m.keys = nk;
+    m.vals = nv;
+    m.state = ns;
+    m.cap = ncap;
+    m.len = cnt;
+    m.used = cnt;
+}
+
+fn map_set(m: Map, key: i64, val: i64) {
+    if ((m.used + 1) * 10 >= m.cap * 6) {
+        map_rehash(m, m.cap * 2);
+    }
+    let mask = m.cap - 1;
+    let keys = m.keys;
+    let vals = m.vals;
+    let st = m.state;
+    let slot = fnv1a_str(key) & mask;
+    let first_tomb = -1;
+    while (1) {
+        let s = st[slot];
+        if (s == MAP_EMPTY) {
+            let dst = slot;
+            if (first_tomb >= 0) { dst = first_tomb; }
+            else { m.used += 1; }
+            keys[dst] = cstr_dup(key);
+            vals[dst] = val;
+            st[dst] = MAP_USED;
+            m.len += 1;
+            return;
+        }
+        if (s == MAP_TOMB) {
+            if (first_tomb < 0) { first_tomb = slot; }
+        } else if (cstr_eq(keys[slot], key)) {
+            vals[slot] = val;
+            return;
+        }
+        slot = (slot + 1) & mask;
+    }
+}
+
+fn map_find_slot(m: Map, key: i64) -> i64 {
+    let mask = m.cap - 1;
+    let keys = m.keys;
+    let st = m.state;
+    let slot = fnv1a_str(key) & mask;
+    for (let i = 0; i < m.cap; i += 1) {
+        let s = st[slot];
+        if (s == MAP_EMPTY) { return -1; }
+        if (s == MAP_USED && cstr_eq(keys[slot], key)) { return slot; }
+        slot = (slot + 1) & mask;
+    }
+    return -1;
+}
+
+fn map_has(m: Map, key: i64) -> i64 { return map_find_slot(m, key) >= 0; }
+
+fn map_get(m: Map, key: i64, def: i64) -> i64 {
+    let slot = map_find_slot(m, key);
+    if (slot < 0) { return def; }
+    let vals = m.vals;
+    return vals[slot];
+}
+
+fn map_del(m: Map, key: i64) -> i64 {
+    let slot = map_find_slot(m, key);
+    if (slot < 0) { return 0; }
+    let st = m.state;
+    st[slot] = MAP_TOMB;
+    m.len -= 1;
+    return 1;
+}
+
+// ---- File I/O (POSIX/Linux syscalls) ----
+
+fn std_write_fd(fd: i64, p: i64, n: i64) -> i64 {
+    let done = 0;
+    while (done < n) {
+        let r = syscall3(STD_SYS_WRITE, fd, p + done, n - done);
+        if (r <= 0) { return -1; }
+        done += r;
+    }
+    return done;
+}
+
+fn file_write_all(path: i64, p: i64, n: i64) -> i64 {
+    let fd = syscall4(STD_SYS_OPENAT, STD_AT_FDCWD, path, STD_O_WRTRUNC, STD_MODE_0644);
+    if (fd < 0) { return -1; }
+    let rc = std_write_fd(fd, p, n);
+    syscall1(STD_SYS_CLOSE, fd);
+    return rc;
+}
+
+fn file_write_str(path: i64, s: Str) -> i64 {
+    return file_write_all(path, s.data, s.len);
+}
+
+fn file_append_cstr(path: i64, c: i64) -> i64 {
+    let fd = syscall4(STD_SYS_OPENAT, STD_AT_FDCWD, path, STD_O_WRAPPEND, STD_MODE_0644);
+    if (fd < 0) { return -1; }
+    let rc = std_write_fd(fd, c, cstr_len(c));
+    syscall1(STD_SYS_CLOSE, fd);
+    return rc;
+}
+
+fn file_size(path: i64) -> i64 {
+    let fd = syscall4(STD_SYS_OPENAT, STD_AT_FDCWD, path, STD_O_RDONLY, 0);
+    if (fd < 0) { return -1; }
+    let sz = syscall3(STD_SYS_LSEEK, fd, 0, 2);
+    syscall1(STD_SYS_CLOSE, fd);
+    return sz;
+}
+
+fn file_exists(path: i64) -> i64 {
+    let fd = syscall4(STD_SYS_OPENAT, STD_AT_FDCWD, path, STD_O_RDONLY, 0);
+    if (fd < 0) { return 0; }
+    syscall1(STD_SYS_CLOSE, fd);
+    return 1;
+}
+
+fn file_read_all(path: i64) -> Str {
+    let fd = syscall4(STD_SYS_OPENAT, STD_AT_FDCWD, path, STD_O_RDONLY, 0);
+    if (fd < 0) { return null; }
+    let sz = syscall3(STD_SYS_LSEEK, fd, 0, 2);
+    syscall3(STD_SYS_LSEEK, fd, 0, 0);
+    if (sz < 0) { syscall1(STD_SYS_CLOSE, fd); return null; }
+    let s: Str = str_new(max_i64(16, sz));
+    let got = 0;
+    while (got < sz) {
+        let r = syscall3(STD_SYS_READ, fd, s.data + got, sz - got);
+        if (r <= 0) { break; }
+        got += r;
+    }
+    syscall1(STD_SYS_CLOSE, fd);
+    s.len = got;
+    store8(s.data + got, 0);
+    return s;
+}
+
+fn file_remove(path: i64) -> i64 {
+    return syscall3(STD_SYS_UNLINKAT, STD_AT_FDCWD, path, 0);
+}
+
+fn dir_create(path: i64) -> i64 {
+    return syscall3(STD_SYS_MKDIRAT, STD_AT_FDCWD, path, STD_MODE_0755);
+}
+
+// ---- Vietnamese Bilingual Aliases ----
+
+fn in_dong(s: Str) { str_println(s); }
+fn chuoi_tu(c: i64) -> Str { return str_from_cstr(c); }
+fn chuoi_do_dai_utf8(s: Str) -> i64 { return str_utf8_len(s); }
+fn chuoi_noi(a: Str, b: Str) -> Str { return str_concat(a, b); }
+fn mang_moi() -> Vec { return vec_new(); }
+fn mang_them(v: Vec, x: i64) { vec_push(v, x); }
+fn mang_lay(v: Vec, i: i64) -> i64 { return vec_get(v, i); }
+fn mang_sap_xep(v: Vec) { vec_sort(v); }
+fn bang_moi() -> Map { return map_new(); }
+fn bang_dat(m: Map, k: i64, v: i64) { map_set(m, k, v); }
+fn bang_lay(m: Map, k: i64, d: i64) -> i64 { return map_get(m, k, d); }
+fn tep_ghi(p: i64, s: Str) -> i64 { return file_write_str(p, s); }
+fn tep_doc(p: i64) -> Str { return file_read_all(p); }

@@ -49,6 +49,17 @@ test "$(./build/ex_en | sed -n '3p')" = "-42"
 test "$(./build/ex_ja | tail -n 1)" = "49"
 test "$(./build/ex_ko | tail -n 1)" = "720"
 
+echo "=== v2.0 Language + std.vn Verification (Stage 0 == Stage 2) ==="
+./build/genesis_stage0 tests/test_std.vn -o build/test_std_s0
+./build/genesis_compiler tests/test_std.vn -o build/test_std_s2
+cmp build/test_std_s0 build/test_std_s2
+./build/test_std_s2
+
+./build/genesis_stage0 examples/v2_showcase_vi.vn -o build/v2_vi_s0 --tiny
+./build/genesis_compiler examples/v2_showcase_vi.vn -o build/v2_vi_s2 --tiny
+cmp build/v2_vi_s0 build/v2_vi_s2
+./build/v2_vi_s2
+
 echo "=== Require Contract Trap Check (expect exit 42) ==="
 printf 'fn main() { require(1 == 2); return 0; }\n' > build/bad_req.vn
 ./build/genesis_compiler build/bad_req.vn -o build/bad_req --tiny

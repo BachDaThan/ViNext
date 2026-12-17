@@ -1,0 +1,62 @@
+#ifndef VINEXT_PORTAL_HTML_H
+#define VINEXT_PORTAL_HTML_H
+
+/* Shared lightweight (~3.8 KB) offline configuration & voice portal
+ * Embedded directly into both ESP32 (ESP-IDF) and Phicomm R1 (Linux ARM) firmware.
+ * Never loads external CDN resources; API keys & passwords are never echoed back.
+ */
+static const char VINEXT_PORTAL_HTML[] =
+"<!doctype html><html lang='vi'><head><meta charset='utf-8'>"
+"<meta name='viewport' content='width=device-width,initial-scale=1'>"
+"<title>ViNext v2.0 — Cau hinh thiet bi</title>"
+"<style>"
+"*{box-sizing:border-box;font-family:system-ui,-apple-system,sans-serif}"
+"body{margin:0;background:#0b1120;color:#e2e8f0;padding:16px;display:flex;justify-content:center}"
+".wrap{width:100%;max-width:540px;display:flex;flex-direction:column;gap:14px}"
+".card{background:#111827;border:1px solid #1f2937;border-radius:12px;padding:16px}"
+"h1{margin:0 0 6px;font-size:20px;color:#38bdf8}h2{margin:0 0 10px;font-size:15px;color:#cbd5e1}"
+"label{display:block;font-size:12px;color:#94a3b8;margin:8px 0 4px}"
+"input,select,textarea{width:100%;padding:9px 10px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#f8fafc;font-size:14px}"
+".row{display:grid;grid-template-columns:1fr 1fr;gap:10px}"
+"button{margin-top:10px;padding:10px 14px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;width:100%}"
+"button.sec{background:#0f766e}pre{background:#020617;padding:10px;border-radius:8px;font-size:12px;overflow:auto;white-space:pre-wrap;min-height:48px}"
+".badge{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;background:#1e293b;color:#38bdf8}"
+"</style></head><body><div class='wrap'>"
+"<div class='card'><h1>ViNext v2.0 Device Portal</h1>"
+"<div id='st'><span class='badge'>Dang tai trang thai...</span></div></div>"
+"<div class='card'><h2>Wi-Fi &amp; Gemini API</h2>"
+"<label>Wi-Fi SSID</label><input id='ssid' placeholder='Ten mang Wi-Fi'>"
+"<label>Mat khau Wi-Fi (de trong de giu nguyen)</label><input id='wpass' type='password' autocomplete='off'>"
+"<label>Gemini API Key (de trong de giu nguyen)</label><input id='akey' type='password' autocomplete='off'>"
+"<div class='row'><div><label>Model Gemini</label><input id='model' value='gemini-2.5-flash'></div>"
+"<div><label>Base URL (tuy chon)</label><input id='burl' placeholder='https://generativelanguage.googleapis.com'></div></div>"
+"<div class='row'><div><label>Giong noi F0 (Hz)</label><input id='f0' type='number' value='138'></div>"
+"<div><label>Toc do doc</label><input id='spd' type='number' step='0.1' value='1.0'></div></div>"
+"<button onclick='saveCfg()'>Luu cau hinh</button>"
+"<pre id='cmsg'></pre></div>"
+"<div class='card'><h2>Thu Tro ly AI &amp; TTS Offline</h2>"
+"<textarea id='prm' rows='2' placeholder='Xin chao ViNext!'></textarea>"
+"<div class='row'><button onclick='askAI()'>Hoi Gemini</button>"
+"<button class='sec' onclick='testTTS()'>Doc TTS Offline</button></div>"
+"<pre id='amsg'></pre></div>"
+"</div><script>"
+"async function loadSt(){const r=await fetch('/api/status');const j=await r.json();"
+"document.getElementById('st').innerHTML='<span class=badge>'+j.device+' v'+j.version+'</span> '+"
+"'<span class=badge>WiFi: '+(j.ssid||'(chua dat)')+'</span> '+"
+"'<span class=badge>API Key: '+(j.has_api_key?'da luu':'chua co')+'</span> '+"
+"'<span class=badge>Ky uc: '+(j.memories||0)+'</span>';"
+"if(j.ssid)ssid.value=j.ssid;if(j.model)model.value=j.model;if(j.base_url)burl.value=j.base_url;"
+"if(j.tts_f0)f0.value=j.tts_f0;if(j.tts_speed)spd.value=j.tts_speed;}"
+"async function saveCfg(){const b={ssid:ssid.value,wifi_pass:wpass.value,api_key:akey.value,"
+"model:model.value,base_url:burl.value,tts_f0:Number(f0.value),tts_speed:Number(spd.value)};"
+"const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});"
+"cmsg.textContent=await r.text();wpass.value='';akey.value='';loadSt();}"
+"async function askAI(){amsg.textContent='Dang hoi...';"
+"const r=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:prm.value})});"
+"amsg.textContent=await r.text();loadSt();}"
+"async function testTTS(){amsg.textContent='Dang tong hop TTS...';"
+"const r=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:prm.value||'Xin chao!'})});"
+"amsg.textContent=await r.text();}"
+"loadSt();</script></body></html>";
+
+#endif

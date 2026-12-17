@@ -1,85 +1,365 @@
 <!doctype html>
 <html lang="vi">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>INFINITE-GENESIS — Bidirectional Live UI</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>ViNext v2.0 — Bidirectional Live UI &amp; 3D SDF Studio (60 FPS)</title>
 <style>
-  * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
-  body { margin: 0; background: #020617; color: #e2e8f0; display: grid; grid-template-columns: 1fr 1fr; height: 100vh; }
-  .pane { display: flex; flex-direction: column; padding: 16px; gap: 10px; border-right: 1px solid #1e293b; }
-  .bar { display: flex; gap: 8px; align-items: center; }
-  select, button { background: #1e293b; color: #f8fafc; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
-  textarea { flex: 1; background: #0f172a; color: #38bdf8; border: 1px solid #334155; border-radius: 8px; padding: 12px; font-family: ui-monospace, monospace; font-size: 13px; }
-  #canvas { position: relative; flex: 1; background: #0f172a; border: 1px dashed #334155; border-radius: 8px; overflow: hidden; }
-  .node { position: absolute; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 600; cursor: grab; user-select: none; box-shadow: 0 4px 12px rgba(0,0,0,.35); padding: 6px 10px; text-align: center; }
-  .node:active { cursor: grabbing; }
+  *{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,sans-serif}
+  body{margin:0;background:#020617;color:#e2e8f0;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+  header{display:flex;align-items:center;gap:10px;padding:8px 14px;background:#0f172a;border-bottom:1px solid #1e293b;flex-wrap:wrap}
+  header h1{margin:0;font-size:15px;color:#38bdf8;margin-right:auto}
+  select,button,input[type=range]{background:#1e293b;color:#f8fafc;border:1px solid #334155;border-radius:6px;padding:5px 9px;font-size:12px}
+  button{cursor:pointer;font-weight:600} button.active{background:#2563eb;border-color:#3b82f6}
+  .pill{font-size:11px;padding:3px 8px;border-radius:999px;background:#1e293b;color:#7dd3fc}
+  main{flex:1;display:grid;grid-template-columns:1.1fr 0.9fr;min-height:0}
+  @media(max-width:900px){main{grid-template-columns:1fr;grid-template-rows:1fr 1fr}}
+  .stage{position:relative;overflow:hidden;touch-action:none;background:#040814}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+  #overlay{position:absolute;inset:0;pointer-events:none}
+  .node{position:absolute;pointer-events:auto;border-radius:10px;padding:8px 12px;cursor:grab;user-select:none;
+        touch-action:none;border:1px solid rgba(255,255,255,0.22);box-shadow:0 8px 24px rgba(0,0,0,0.45);
+        backdrop-filter:blur(6px);color:#f8fafc;font-size:13px;display:flex;align-items:center;justify-content:center;text-align:center}
+  .node:active{cursor:grabbing;outline:2px solid #38bdf8}
+  .node.mesh{border-style:dashed;border-radius:999px;font-size:11px;background:rgba(56,189,248,0.18)!important}
+  .node.label{border:0;box-shadow:none;backdrop-filter:none;justify-content:flex-start;padding:2px 4px;background:transparent!important}
+  .side{display:flex;flex-direction:column;border-left:1px solid #1e293b;background:#0b1120;min-height:0}
+  .bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid #1e293b;font-size:12px;color:#94a3b8}
+  textarea{flex:1;width:100%;background:#020617;color:#a5f3fc;border:0;padding:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+           font-size:13px;line-height:1.5;resize:none;outline:none}
+  .hint{padding:8px 12px;font-size:11px;color:#64748b;border-top:1px solid #1e293b}
 </style>
 </head>
 <body>
-  <div class="pane">
+<header>
+  <h1>ViNext v2.0 — Live UI + 3D SDF</h1>
+  <span class="pill" id="fps">-- FPS</span>
+  <span class="pill" id="modeBadge">Init...</span>
+  <button id="btnGL" class="active">WebGL</button>
+  <button id="btnWasm">Wasm 1.0</button>
+  <label style="font-size:11px;color:#94a3b8">Morph <input id="morph" type="range" min="0" max="1" step="0.02" value="0.55"></label>
+  <select id="lang">
+    <option value="vi">Tiếng Việt</option>
+    <option value="en">English</option>
+    <option value="ja">日本語</option>
+    <option value="ko">한국어</option>
+  </select>
+</header>
+<main>
+  <div class="stage" id="stage">
+    <canvas id="glCanvas"></canvas>
+    <canvas id="wasmCanvas" style="display:none"></canvas>
+    <div id="overlay"></div>
+  </div>
+  <div class="side">
     <div class="bar">
-      <strong>Source ↔ AST</strong>
-      <select id="lang">
-        <option value="vi">Tiếng Việt</option>
-        <option value="en">English</option>
-        <option value="ja">日本語</option>
-        <option value="ko">한국어</option>
-      </select>
-      <button id="apply">Apply Code → UI</button>
+      <span>Mã nguồn AST hai chiều (GetPut / PutGet)</span>
+      <button id="btnAddMesh" style="margin-left:auto">+ Thêm khối SDF</button>
     </div>
     <textarea id="code" spellcheck="false"></textarea>
+    <div class="hint">Kéo nền bằng chuột / 1 ngón để xoay camera 3D · Cuộn chuột / chụm 2 ngón để zoom · Kéo thả widget &amp; vòng tròn <code>khối</code> để cập nhật mã nguồn + hình khối 3D tức thì.</div>
   </div>
-  <div class="pane">
-    <div class="bar"><strong>Live Canvas (drag widgets → updates code via Lens putback)</strong></div>
-    <div id="canvas"></div>
-  </div>
+</main>
 <script>
+const stage = document.getElementById('stage');
+const glCanvas = document.getElementById('glCanvas');
+const wasmCanvas = document.getElementById('wasmCanvas');
+const overlay = document.getElementById('overlay');
 const codeEl = document.getElementById('code');
 const langEl = document.getElementById('lang');
-const canvas = document.getElementById('canvas');
+const morphEl = document.getElementById('morph');
+const fpsEl = document.getElementById('fps');
+const modeBadge = document.getElementById('modeBadge');
+const btnGL = document.getElementById('btnGL');
+const btnWasm = document.getElementById('btnWasm');
 
-function render(state) {
-  langEl.value = state.lang;
-  codeEl.value = state.code;
-  canvas.innerHTML = '';
+let state = { lang: 'vi', ast: { nodes: [] }, code: '' };
+let cam = { yaw: 0.45, pitch: 0.28, dist: 3.6, auto: true };
+let backend = 'webgl';
+let wasmMod = null;
+let wasmImg = null;
+const W_RES = 160, H_RES = 120;
+
+// ---- WebGL2 / WebGL1 60 FPS SDF Shader ----
+const gl = glCanvas.getContext('webgl2') || glCanvas.getContext('webgl');
+let glProg = null, glUni = {};
+if (gl) {
+  const vs = `attribute vec2 p; varying vec2 uv; void main(){ uv = p; gl_Position = vec4(p,0.0,1.0); }`;
+  const fs = `precision highp float;
+  varying vec2 uv;
+  uniform vec2 u_res;
+  uniform vec3 u_cam; // yaw, pitch, dist
+  uniform float u_morph;
+  uniform vec3 u_sat; // orbiting satellite position
+  uniform vec3 u_col; // satellite tint
+  float smin(float a, float b, float k){
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h*h*k*0.25;
+  }
+  float map(vec3 p){
+    float s1 = length(p) - 0.85;
+    float s2 = length(p - u_sat) - 0.46;
+    float b = smin(s1, s2, 0.35 + u_morph * 0.35);
+    return min(b, p.y + 1.05);
+  }
+  vec3 calcN(vec3 p){
+    vec2 e = vec2(0.002, 0.0);
+    return normalize(vec3(
+      map(p+e.xyy)-map(p-e.xyy),
+      map(p+e.yxy)-map(p-e.yxy),
+      map(p+e.yyx)-map(p-e.yyx)
+    ));
+  }
+  float softShadow(vec3 ro, vec3 rd){
+    float res = 1.0, t = 0.03;
+    for(int i=0;i<24;i++){
+      float h = map(ro + rd*t);
+      res = min(res, 10.0*h/t);
+      t += clamp(h, 0.02, 0.25);
+      if(res < 0.01 || t > 6.0) break;
+    }
+    return clamp(res, 0.15, 1.0);
+  }
+  void main(){
+    float asp = u_res.x / max(u_res.y, 1.0);
+    vec2 q = vec2(uv.x * asp, uv.y);
+    float sy = sin(u_cam.x), cy = cos(u_cam.x), sp = sin(u_cam.y), cp = cos(u_cam.y);
+    vec3 ro = vec3(u_cam.z*cp*sy, u_cam.z*sp + 0.1, u_cam.z*cp*cy);
+    vec3 fwd = vec3(-cp*sy, -sp, -cp*cy);
+    vec3 right = vec3(cy, 0.0, -sy);
+    vec3 up = vec3(-sp*sy, cp, -sp*cy);
+    vec3 rd = normalize(fwd*1.55 + right*q.x + up*q.y);
+    float t = 0.0; bool hit = false;
+    for(int i=0;i<64;i++){
+      float d = map(ro + rd*t);
+      if(d < 0.0015){ hit = true; break; }
+      t += d; if(t > 16.0) break;
+    }
+    vec3 col;
+    if(hit){
+      vec3 p = ro + rd*t;
+      vec3 n = calcN(p);
+      vec3 l = normalize(vec3(0.58, 0.72, 0.42));
+      float sh = softShadow(p + n*0.01, l);
+      float diff = max(dot(n, l), 0.0) * sh;
+      float spec = pow(max(dot(reflect(-l, n), -rd), 0.0), 32.0) * sh;
+      float rim = pow(1.0 - max(dot(n, -rd), 0.0), 3.0);
+      if(p.y < -1.03){
+        float chk = mod(floor(p.x*2.0) + floor(p.z*2.0), 2.0);
+        col = mix(vec3(0.05,0.08,0.14), vec3(0.11,0.16,0.26), chk) * (0.35 + 0.65*sh);
+      } else {
+        col = mix(vec3(0.10,0.26,0.52), u_col, clamp(0.4 + 0.6*diff, 0.0, 1.0)) * (0.28 + 0.72*diff);
+        col += vec3(0.6,0.85,1.0)*rim*0.55 + vec3(1.0)*spec*0.5;
+      }
+      col = mix(col, vec3(0.03,0.06,0.14), clamp(t/15.0, 0.0, 1.0));
+    } else {
+      col = mix(vec3(0.02,0.04,0.10), vec3(0.06,0.13,0.26), 0.5*(uv.y+1.0));
+    }
+    gl_FragColor = vec4(pow(col, vec3(0.92)), 1.0);
+  }`;
+  const comp = (t, s) => { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); return sh; };
+  glProg = gl.createProgram();
+  gl.attachShader(glProg, comp(gl.VERTEX_SHADER, vs));
+  gl.attachShader(glProg, comp(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(glProg);
+  gl.useProgram(glProg);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(glProg, 'p');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  for (const u of ['u_res','u_cam','u_morph','u_sat','u_col']) glUni[u] = gl.getUniformLocation(glProg, u);
+}
+
+// ---- Load standalone Wasm 1.0 SDF module ----
+async function loadWasm() {
+  try {
+    const r = await fetch('/sdf_engine.wasm');
+    if (!r.ok) return;
+    const bytes = await r.arrayBuffer();
+    const { instance } = await WebAssembly.instantiate(bytes, {});
+    wasmMod = instance.exports;
+    wasmCanvas.width = W_RES; wasmCanvas.height = H_RES;
+    wasmImg = wasmCanvas.getContext('2d').createImageData(W_RES, H_RES);
+    if (!gl) setBackend('wasm');
+  } catch (_) {}
+}
+
+function setBackend(b) {
+  backend = (b === 'wasm' && wasmMod) ? 'wasm' : (gl ? 'webgl' : 'wasm');
+  glCanvas.style.display = backend === 'webgl' ? 'block' : 'none';
+  wasmCanvas.style.display = backend === 'wasm' ? 'block' : 'none';
+  btnGL.classList.toggle('active', backend === 'webgl');
+  btnWasm.classList.toggle('active', backend === 'wasm');
+  modeBadge.textContent = backend === 'webgl' ? 'WebGL GLSL' : 'Wasm 1.0 CPU';
+}
+btnGL.onclick = () => setBackend('webgl');
+btnWasm.onclick = () => setBackend('wasm');
+
+function hexToRgb(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+  if (!m) return [0.22, 0.74, 0.97];
+  const n = parseInt(m[1], 16);
+  return [((n>>16)&255)/255, ((n>>8)&255)/255, (n&255)/255];
+}
+
+// ---- Bidirectional AST <-> DOM ----
+let draggingNode = null;
+function renderOverlay() {
+  overlay.innerHTML = '';
   for (const n of state.ast.nodes) {
     const el = document.createElement('div');
-    el.className = 'node';
+    el.className = 'node ' + n.kind;
     el.textContent = n.label;
     el.style.left = n.x + 'px'; el.style.top = n.y + 'px';
     el.style.width = n.w + 'px'; el.style.height = n.h + 'px';
-    el.style.background = n.color;
-    el.onpointerdown = (ev) => {
-      const sx = ev.clientX, sy = ev.clientY, ox = n.x, oy = n.y;
-      el.setPointerCapture(ev.pointerId);
-      el.onpointermove = (mv) => {
-        el.style.left = (ox + mv.clientX - sx) + 'px';
-        el.style.top = (oy + mv.clientY - sy) + 'px';
-      };
-      el.onpointerup = async (up) => {
-        el.onpointermove = null; el.onpointerup = null;
-        const r = await fetch('/api/patch', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: n.id, patch: { x: ox + up.clientX - sx, y: oy + up.clientY - sy } })
-        });
-        render(await r.json());
-      };
+    if (n.kind === 'label') el.style.color = n.color;
+    else el.style.background = n.color + 'cc';
+    el.addEventListener('pointerdown', e => {
+      e.stopPropagation();
+      el.setPointerCapture(e.pointerId);
+      draggingNode = { id: n.id, sx: e.clientX, sy: e.clientY, ox: n.x, oy: n.y, el };
+    });
+    el.addEventListener('pointermove', e => {
+      if (!draggingNode || draggingNode.id !== n.id) return;
+      const nx = Math.round(draggingNode.ox + e.clientX - draggingNode.sx);
+      const ny = Math.round(draggingNode.oy + e.clientY - draggingNode.sy);
+      n.x = nx; n.y = ny;
+      el.style.left = nx + 'px'; el.style.top = ny + 'px';
+    });
+    const finish = async () => {
+      if (!draggingNode || draggingNode.id !== n.id) return;
+      const { id } = draggingNode; draggingNode = null;
+      const r = await fetch('/api/patch', {
+        method: 'POST', headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ id, patch: { x: n.x, y: n.y } })
+      });
+      applyState(await r.json(), true);
     };
-    canvas.appendChild(el);
+    el.addEventListener('pointerup', finish);
+    el.addEventListener('pointercancel', finish);
+    overlay.appendChild(el);
   }
 }
 
-document.getElementById('apply').onclick = async () => {
-  const r = await fetch('/api/code', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: codeEl.value, lang: langEl.value }) });
-  render(await r.json());
+function applyState(s, skipOverlay) {
+  state = s;
+  langEl.value = s.lang;
+  if (document.activeElement !== codeEl) codeEl.value = s.code;
+  if (!skipOverlay) renderOverlay();
+}
+
+async function initState() {
+  const r = await fetch('/api/state');
+  applyState(await r.json(), false);
+}
+
+let codeTimer = null;
+codeEl.addEventListener('input', () => {
+  clearTimeout(codeTimer);
+  codeTimer = setTimeout(async () => {
+    const r = await fetch('/api/code', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ lang: state.lang, code: codeEl.value })
+    });
+    applyState(await r.json(), false);
+  }, 120);
+});
+langEl.addEventListener('change', async () => {
+  const r = await fetch('/api/lang', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ lang: langEl.value })
+  });
+  applyState(await r.json(), false);
+});
+document.getElementById('btnAddMesh').onclick = async () => {
+  const kw = { vi:'khối', en:'mesh', ja:'メッシュ', ko:'메시' }[state.lang] || 'mesh';
+  const id = 'orb_' + (state.ast.nodes.length + 1);
+  const next = state.code.trimEnd() + `\n${kw} ${id} "SDF ${state.ast.nodes.length+1}" 180 120 64 48 "#22d3ee"\n`;
+  const r = await fetch('/api/code', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ lang: state.lang, code: next })
+  });
+  applyState(await r.json(), false);
 };
-langEl.onchange = async () => {
-  const r = await fetch('/api/lang', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lang: langEl.value }) });
-  render(await r.json());
-};
-fetch('/api/state').then(r => r.json()).then(render);
+
+// ---- Mouse & Multi-Touch Orbit + Pinch Zoom ----
+const ptrs = new Map();
+let lastPinch = 0;
+stage.addEventListener('pointerdown', e => {
+  if (e.target.closest('.node')) return;
+  stage.setPointerCapture(e.pointerId);
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  cam.auto = false;
+});
+stage.addEventListener('pointermove', e => {
+  if (!ptrs.has(e.pointerId)) return;
+  const prev = ptrs.get(e.pointerId);
+  const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+  ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (ptrs.size === 1) {
+    cam.yaw -= dx * 0.008;
+    cam.pitch = Math.max(-1.1, Math.min(1.2, cam.pitch + dy * 0.008));
+  } else if (ptrs.size === 2) {
+    const [a, b] = [...ptrs.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (lastPinch > 0) cam.dist = Math.max(1.8, Math.min(8.0, cam.dist * (lastPinch / d)));
+    lastPinch = d;
+  }
+});
+const dropPtr = e => { ptrs.delete(e.pointerId); if (ptrs.size < 2) lastPinch = 0; };
+stage.addEventListener('pointerup', dropPtr);
+stage.addEventListener('pointercancel', dropPtr);
+stage.addEventListener('wheel', e => {
+  e.preventDefault();
+  cam.dist = Math.max(1.8, Math.min(8.0, cam.dist + e.deltaY * 0.003));
+}, { passive: false });
+
+// ---- 60 FPS Render Loop ----
+let frames = 0, lastFps = performance.now();
+function tick(now) {
+  const t = now * 0.001;
+  if (cam.auto) cam.yaw = 0.45 + t * 0.35;
+  const morph = Number(morphEl.value);
+  const mesh = state.ast.nodes.find(n => n.kind === 'mesh');
+  const rect = stage.getBoundingClientRect();
+  let ox = Math.cos(t * 1.1) * 1.05, oy = Math.sin(t * 0.9) * 0.25, oz = Math.sin(t * 1.1) * 0.95;
+  let col = [0.22, 0.74, 0.97];
+  if (mesh && rect.width > 10 && rect.height > 10) {
+    ox = ((mesh.x / rect.width) - 0.5) * 2.8 + Math.cos(t) * 0.2;
+    oy = (0.5 - (mesh.y / rect.height)) * 1.8;
+    oz = Math.sin(t * 0.9) * 0.75;
+    col = hexToRgb(mesh.color);
+  }
+  if (backend === 'webgl' && gl) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rw = Math.max(1, Math.floor(rect.width * dpr)), rh = Math.max(1, Math.floor(rect.height * dpr));
+    if (glCanvas.width !== rw || glCanvas.height !== rh) { glCanvas.width = rw; glCanvas.height = rh; }
+    gl.viewport(0, 0, rw, rh);
+    gl.uniform2f(glUni.u_res, rw, rh);
+    gl.uniform3f(glUni.u_cam, cam.yaw, cam.pitch, cam.dist);
+    gl.uniform1f(glUni.u_morph, morph);
+    gl.uniform3f(glUni.u_sat, ox, oy, oz);
+    gl.uniform3f(glUni.u_col, col[0], col[1], col[2]);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  } else if (wasmMod && wasmImg) {
+    wasmMod.render(W_RES, H_RES, Math.sin(cam.yaw), Math.cos(cam.yaw), Math.sin(cam.pitch), Math.cos(cam.pitch), cam.dist, morph, ox, oz);
+    wasmImg.data.set(new Uint8Array(wasmMod.memory.buffer, 0, W_RES * H_RES * 4));
+    wasmCanvas.getContext('2d').putImageData(wasmImg, 0, 0);
+  }
+  frames++;
+  if (now - lastFps >= 500) {
+    fpsEl.textContent = Math.round(frames * 1000 / (now - lastFps)) + ' FPS';
+    frames = 0; lastFps = now;
+  }
+  requestAnimationFrame(tick);
+}
+
+setBackend('webgl');
+initState();
+loadWasm();
+requestAnimationFrame(tick);
 </script>
 </body>
 </html>

@@ -7,10 +7,10 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const KW = {
-  en: { button: 'button', card: 'card', label: 'label' },
-  vi: { button: 'nút', card: 'thẻ', label: 'nhãn' },
-  ja: { button: 'ボタン', card: 'カード', label: 'ラベル' },
-  ko: { button: '버튼', card: '카드', label: '라벨' }
+  en: { button: 'button', card: 'card', label: 'label', mesh: 'mesh' },
+  vi: { button: 'nút', card: 'thẻ', label: 'nhãn', mesh: 'khối' },
+  ja: { button: 'ボタン', card: 'カード', label: 'ラベル', mesh: 'メッシュ' },
+  ko: { button: '버튼', card: '카드', label: '라벨', mesh: '메시' }
 };
 
 function kindFromWord(w) {
@@ -72,12 +72,14 @@ export function startServer(port = 4173, host = '0.0.0.0') {
   let lang = 'vi';
   let ast = {
     nodes: [
-      { id: 'hero', kind: 'card', label: 'INFINITE-GENESIS UI', x: 32, y: 28, w: 320, h: 120, color: '#0f172a' },
-      { id: 'btn_run', kind: 'button', label: 'Biên dịch ngay', x: 56, y: 180, w: 180, h: 46, color: '#2563eb' },
-      { id: 'lbl_info', kind: 'label', label: 'Kéo thả để cập nhật AST', x: 56, y: 248, w: 260, h: 28, color: '#0ea5e9' }
+      { id: 'hero', kind: 'card', label: 'ViNext v2.0 Live Studio', x: 24, y: 20, w: 300, h: 96, color: '#0f172a' },
+      { id: 'orb_sat', kind: 'mesh', label: 'Vệ tinh SDF', x: 110, y: 35, w: 60, h: 45, color: '#38bdf8' },
+      { id: 'btn_run', kind: 'button', label: 'Biên dịch ngay', x: 40, y: 136, w: 170, h: 42, color: '#2563eb' },
+      { id: 'lbl_info', kind: 'label', label: 'Kéo thả 2D hoặc xoay 3D SDF 60 FPS', x: 40, y: 196, w: 280, h: 28, color: '#0ea5e9' }
     ]
   };
   const html = fs.readFileSync(path.join(__dirname, 'ui_studio.html'), 'utf8');
+  const wasmFile = path.resolve(__dirname, '../build/sdf_engine.wasm');
 
   const srv = http.createServer((req, res) => {
     const send = (code, type, body) => {
@@ -85,6 +87,10 @@ export function startServer(port = 4173, host = '0.0.0.0') {
       res.end(body);
     };
     if (req.method === 'GET' && req.url === '/') return send(200, 'text/html; charset=utf-8', html);
+    if (req.method === 'GET' && req.url === '/sdf_engine.wasm') {
+      if (fs.existsSync(wasmFile)) return send(200, 'application/wasm', fs.readFileSync(wasmFile));
+      return send(404, 'text/plain', 'sdf_engine.wasm not built');
+    }
     if (req.method === 'GET' && req.url === '/api/state') {
       return send(200, 'application/json', JSON.stringify({ lang, ast, code: putAst(ast, lang) }));
     }

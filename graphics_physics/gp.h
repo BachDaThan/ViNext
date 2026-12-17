@@ -9,6 +9,9 @@ typedef struct { float x, y, z; } vec3_t;
 
 float sdf_scene(vec3_t p);
 int   sdf_render_ppm(const char *path, int width, int height, uint64_t *cache_hits, uint64_t *cache_misses);
+void  sdf_render_rgba(uint8_t *rgba, int width, int height,
+                      float yaw, float pitch, float dist, float morph);
+int   sdf_emit_wasm(const char *path);
 
 #define SIREN_H 16
 typedef struct {

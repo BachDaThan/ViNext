@@ -28,11 +28,19 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Build & run full 9-directory verification suite
+      - name: Build & run full 9-directory + v2.0 verification suite
         run: |
           set -o pipefail
+          chmod +x vinext
           make all
           make test 2>&1 | tee build/ci_report.txt
+
+      - name: Cross-compile Phicomm R1 firmware (ARMv7 armhf)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-arm-linux-gnueabihf
+          make -C targets/firmware/phicomm_r1 ARCH=armhf OUT="$(pwd)/build/vinext-r1-armhf"
+          file build/vinext-r1-armhf
 
       - name: Verify evolve_engine & fuzz JSON outputs
         run: |
@@ -90,6 +98,18 @@ jobs:
             if [ -f build/emitted_kernel.wasm ]; then
               echo "- **Emitted Wasm module**: $(wc -c < build/emitted_kernel.wasm) bytes"
             fi
+            if [ -f build/sdf_engine.wasm ]; then
+              echo "- **3D SDF Wasm 1.0 engine**: $(wc -c < build/sdf_engine.wasm) bytes"
+            fi
+            if [ -f build/vinext_assistant ]; then
+              echo "- **ViNext v2.0 Assistant CLI**: $(wc -c < build/vinext_assistant) bytes"
+            fi
+            if [ -f build/vinext-r1-armhf ]; then
+              echo "- **Phicomm R1 ARMv7 Firmware**: $(wc -c < build/vinext-r1-armhf) bytes (cross-compiled with \`-Wall -Wextra -Werror\`)"
+            fi
+            if grep -q 'ALL 7 ESP32 FIRMWARE' build/ci_report.txt 2>/dev/null; then
+              echo "- **ESP32 (ESP-IDF v5) Syntax Check**: PASS (7/7 translation units, 0 errors, 0 warnings)"
+            fi
             echo ""
             echo "<details><summary>Full test output</summary>"
             echo ""
@@ -136,6 +156,8 @@ jobs:
             build/soar_gems_test.json
             build/sdf_render.ppm
             build/emitted_kernel.wasm
+            build/sdf_engine.wasm
+            build/vinext-r1-armhf
             build/genesis_add64.v
             tests/regressions/fuzz_fail_*.vn
           if-no-files-found: ignore

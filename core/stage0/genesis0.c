@@ -13,7 +13,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#define GENESIS_VERSION "0.1.0-genesis"
+#define GENESIS_VERSION "0.2.0-vinext"
 #define ELF_VADDR       0x400000ULL
 #define HDR_SIZE        176
 #define DEFAULT_BSS     851968  /* 832 KB (< 1 MB total footprint with text) */
@@ -29,14 +29,17 @@
 #define MAX_LOCALS      128
 #define MAX_LOOP        32
 #define MAX_NAMEBUF     32768
+#define MAX_STRUCTS     64
+#define MAX_FIELDS      256
+#define MAX_IMPORTS     32
 
 enum {
     TOK_EOF = 0, TOK_INT, TOK_STR, TOK_IDENT,
     TOK_FN, TOK_LET, TOK_GLOBAL, TOK_CONST,
-    TOK_IF, TOK_ELSE, TOK_WHILE, TOK_RETURN, TOK_BREAK, TOK_CONTINUE,
-    TOK_REQUIRE,
-    TOK_LPAREN, TOK_RPAREN, TOK_LBRACE, TOK_RBRACE,
-    TOK_COMMA, TOK_SEMI, TOK_COLON, TOK_ARROW,
+    TOK_IF, TOK_ELSE, TOK_WHILE, TOK_FOR, TOK_RETURN, TOK_BREAK, TOK_CONTINUE,
+    TOK_REQUIRE, TOK_STRUCT, TOK_IMPORT,
+    TOK_LPAREN, TOK_RPAREN, TOK_LBRACE, TOK_RBRACE, TOK_LBRACKET, TOK_RBRACKET,
+    TOK_COMMA, TOK_SEMI, TOK_COLON, TOK_DOT, TOK_ARROW,
     TOK_PLUS, TOK_MINUS, TOK_STAR, TOK_SLASH, TOK_PERCENT,
     TOK_AMP, TOK_PIPE, TOK_CARET, TOK_TILDE, TOK_BANG,
     TOK_SHL, TOK_SHR,
@@ -74,6 +77,7 @@ enum {
 
 static uint8_t  src[MAX_SRC];
 static int64_t  src_len;
+static int64_t  src_top;
 static int64_t  lex_pos;
 static int64_t  lex_line;
 
@@ -101,17 +105,27 @@ static int64_t  lbl_cnt;
 static uint8_t  namebuf[MAX_NAMEBUF];
 static int64_t  namebuf_len;
 
-static int64_t  fn_noff[MAX_SYMS], fn_nlen[MAX_SYMS], fn_lbl[MAX_SYMS], fn_defined[MAX_SYMS];
+static int64_t  fn_noff[MAX_SYMS], fn_nlen[MAX_SYMS], fn_lbl[MAX_SYMS], fn_defined[MAX_SYMS], fn_rtype[MAX_SYMS];
 static int64_t  fn_cnt;
 
-static int64_t  gl_noff[MAX_SYMS], gl_nlen[MAX_SYMS];
+static int64_t  gl_noff[MAX_SYMS], gl_nlen[MAX_SYMS], gl_stype[MAX_SYMS];
 static int64_t  gl_cnt;
 
 static int64_t  cn_noff[MAX_SYMS], cn_nlen[MAX_SYMS], cn_val[MAX_SYMS];
 static int64_t  cn_cnt;
 
-static int64_t  loc_noff[MAX_LOCALS], loc_nlen[MAX_LOCALS], loc_is_param[MAX_LOCALS], loc_slot[MAX_LOCALS];
+static int64_t  loc_noff[MAX_LOCALS], loc_nlen[MAX_LOCALS], loc_is_param[MAX_LOCALS], loc_slot[MAX_LOCALS], loc_stype[MAX_LOCALS];
 static int64_t  loc_cnt, cur_nparams, cur_nlocals;
+
+static int64_t  st_noff[MAX_STRUCTS], st_nlen[MAX_STRUCTS], st_fstart[MAX_STRUCTS], st_fcnt[MAX_STRUCTS];
+static int64_t  st_cnt;
+static int64_t  fd_noff[MAX_FIELDS], fd_nlen[MAX_FIELDS], fd_off[MAX_FIELDS], fd_stype[MAX_FIELDS];
+static int64_t  fd_cnt;
+static int64_t  last_stype = -1;
+
+static uint64_t inc_hash[MAX_IMPORTS];
+static int64_t  inc_cnt;
+static char     base_dir[512];
 
 static int64_t  loop_brk[MAX_LOOP], loop_cnt_lbl[MAX_LOOP], loop_sp;
 
@@ -175,12 +189,15 @@ static int64_t kw_lookup(int64_t off, int64_t len, int64_t *val_out) {
     if (span_eq_cstr(off, len, "if")) return TOK_IF;
     if (span_eq_cstr(off, len, "else")) return TOK_ELSE;
     if (span_eq_cstr(off, len, "while")) return TOK_WHILE;
+    if (span_eq_cstr(off, len, "for")) return TOK_FOR;
     if (span_eq_cstr(off, len, "return")) return TOK_RETURN;
     if (span_eq_cstr(off, len, "break")) return TOK_BREAK;
     if (span_eq_cstr(off, len, "continue")) return TOK_CONTINUE;
     if (span_eq_cstr(off, len, "require")) return TOK_REQUIRE;
+    if (span_eq_cstr(off, len, "struct")) return TOK_STRUCT;
+    if (span_eq_cstr(off, len, "import")) return TOK_IMPORT;
     if (span_eq_cstr(off, len, "true")) { *val_out = 1; return TOK_INT; }
-    if (span_eq_cstr(off, len, "false")) { *val_out = 0; return TOK_INT; }
+    if (span_eq_cstr(off, len, "false") || span_eq_cstr(off, len, "null")) { *val_out = 0; return TOK_INT; }
     /* Vietnamese (ASCII & UTF-8 diacritics) */
     if (span_eq_cstr(off, len, "ham") || span_eq_cstr(off, len, "h\xc3\xa0m")) return TOK_FN;
     if (span_eq_cstr(off, len, "bien") || span_eq_cstr(off, len, "bi\xe1\xba\xbfn")) return TOK_LET;
@@ -189,16 +206,21 @@ static int64_t kw_lookup(int64_t off, int64_t len, int64_t *val_out) {
     if (span_eq_cstr(off, len, "neu") || span_eq_cstr(off, len, "n\xe1\xba\xbfu")) return TOK_IF;
     if (span_eq_cstr(off, len, "nguoclai") || span_eq_cstr(off, len, "ng\xc6\xb0\xe1\xbb\xa3" "c_l\xe1\xba\xa1i")) return TOK_ELSE;
     if (span_eq_cstr(off, len, "trongkhi") || span_eq_cstr(off, len, "trong_khi")) return TOK_WHILE;
+    if (span_eq_cstr(off, len, "lap") || span_eq_cstr(off, len, "l\xe1\xba\xb7p")) return TOK_FOR;
     if (span_eq_cstr(off, len, "trave") || span_eq_cstr(off, len, "tr\xe1\xba\xa3_v\xe1\xbb\x81")) return TOK_RETURN;
     if (span_eq_cstr(off, len, "dung") || span_eq_cstr(off, len, "d\xe1\xbb\xabng")) return TOK_BREAK;
     if (span_eq_cstr(off, len, "tieptuc") || span_eq_cstr(off, len, "ti\xe1\xba\xbfp_t\xe1\xbb\xa5" "c")) return TOK_CONTINUE;
     if (span_eq_cstr(off, len, "dambao") || span_eq_cstr(off, len, "\xc4\x91\xe1\xba\xa3m_b\xe1\xba\xa3o")) return TOK_REQUIRE;
+    if (span_eq_cstr(off, len, "cautruc") || span_eq_cstr(off, len, "c\xe1\xba\xa5u_tr\xc3\xba" "c")) return TOK_STRUCT;
+    if (span_eq_cstr(off, len, "nhap") || span_eq_cstr(off, len, "nh\xe1\xba\xadp")) return TOK_IMPORT;
     if (span_eq_cstr(off, len, "\xc4\x91\xc3\xbang")) { *val_out = 1; return TOK_INT; }
-    if (span_eq_cstr(off, len, "sai")) { *val_out = 0; return TOK_INT; }
+    if (span_eq_cstr(off, len, "sai") || span_eq_cstr(off, len, "rong") || span_eq_cstr(off, len, "r\xe1\xbb\x97ng")) { *val_out = 0; return TOK_INT; }
     /* Japanese */
     if (span_eq_cstr(off, len, "\xe9\x96\xa2\xe6\x95\xb0")) return TOK_FN;
     if (span_eq_cstr(off, len, "\xe5\xa4\x89\xe6\x95\xb0")) return TOK_LET;
     if (span_eq_cstr(off, len, "\xe5\xae\x9a\xe6\x95\xb0")) return TOK_CONST;
+    if (span_eq_cstr(off, len, "\xe6\xa7\x8b\xe9\x80\xa0\xe4\xbd\x93")) return TOK_STRUCT;
+    if (span_eq_cstr(off, len, "\xe5\xb0\x8e\xe5\x85\xa5")) return TOK_IMPORT;
     if (span_eq_cstr(off, len, "\xe3\x82\x82\xe3\x81\x97")) return TOK_IF;
     if (span_eq_cstr(off, len, "\xe3\x81\x9d\xe3\x82\x8c\xe4\xbb\xa5\xe5\xa4\x96")) return TOK_ELSE;
     if (span_eq_cstr(off, len, "\xe9\x96\x93")) return TOK_WHILE;
@@ -209,6 +231,8 @@ static int64_t kw_lookup(int64_t off, int64_t len, int64_t *val_out) {
     if (span_eq_cstr(off, len, "\xed\x95\xa8\xec\x88\x98")) return TOK_FN;
     if (span_eq_cstr(off, len, "\xeb\xb3\x80\xec\x88\x98")) return TOK_LET;
     if (span_eq_cstr(off, len, "\xec\x83\x81\xec\x88\x98")) return TOK_CONST;
+    if (span_eq_cstr(off, len, "\xea\xb5\xac\xec\xa1\xb0\xec\xb2\xb4")) return TOK_STRUCT;
+    if (span_eq_cstr(off, len, "\xea\xb0\x80\xec\xa0\xb8\xec\x98\xa4\xea\xb8\xb0")) return TOK_IMPORT;
     if (span_eq_cstr(off, len, "\xeb\xa7\x8c\xec\x95\xbd")) return TOK_IF;
     if (span_eq_cstr(off, len, "\xec\x95\x84\xeb\x8b\x88\xeb\xa9\xb4")) return TOK_ELSE;
     if (span_eq_cstr(off, len, "\xeb\x8f\x99\xec\x95\x88")) return TOK_WHILE;
@@ -315,6 +339,9 @@ static void scan_one(int64_t *tk, int64_t *tv, int64_t *to, int64_t *tl) {
     if (c == ')') { *tk = TOK_RPAREN; return; }
     if (c == '{') { *tk = TOK_LBRACE; return; }
     if (c == '}') { *tk = TOK_RBRACE; return; }
+    if (c == '[') { *tk = TOK_LBRACKET; return; }
+    if (c == ']') { *tk = TOK_RBRACKET; return; }
+    if (c == '.') { *tk = TOK_DOT; return; }
     if (c == ',') { *tk = TOK_COMMA; return; }
     if (c == ';') { *tk = TOK_SEMI; return; }
     if (c == ':') { *tk = TOK_COLON; return; }
@@ -358,14 +385,6 @@ static void next_tok(void) {
     }
 }
 
-static int64_t peek_kind(void) {
-    if (!has_peek) {
-        scan_one(&pk_kind, &pk_val, &pk_off, &pk_len);
-        has_peek = 1;
-    }
-    return pk_kind;
-}
-
 static void expect(int64_t k) {
     if (cur_kind != k) die("unexpected token");
     next_tok();
@@ -395,6 +414,7 @@ static int64_t find_or_add_fn(int64_t off, int64_t len) {
     fn_nlen[i] = len;
     fn_lbl[i] = new_lbl();
     fn_defined[i] = 0;
+    fn_rtype[i] = -1;
     return i;
 }
 
@@ -419,6 +439,7 @@ static int64_t add_local(int64_t off, int64_t len, int64_t is_param) {
     loc_noff[i] = intern_span(off, len);
     loc_nlen[i] = len;
     loc_is_param[i] = is_param;
+    loc_stype[i] = -1;
     if (is_param) loc_slot[i] = cur_nparams++;
     else loc_slot[i] = cur_nlocals++;
     return loc_slot[i];
@@ -438,12 +459,50 @@ static int64_t find_const(int64_t off, int64_t len) {
     return -1;
 }
 
-static void skip_type_ann(void) {
+static int64_t find_struct(int64_t off, int64_t len) {
+    for (int64_t i = 0; i < st_cnt; i++) {
+        if (name_eq_span(st_noff[i], st_nlen[i], off, len)) return i;
+    }
+    return -1;
+}
+
+static int64_t find_field(int64_t si, int64_t off, int64_t len) {
+    if (si >= 0) {
+        int64_t fs = st_fstart[si], fc = st_fcnt[si];
+        for (int64_t i = 0; i < fc; i++) {
+            if (name_eq_span(fd_noff[fs + i], fd_nlen[fs + i], off, len)) return fs + i;
+        }
+        die("unknown field on struct");
+    }
+    for (int64_t i = 0; i < fd_cnt; i++) {
+        if (name_eq_span(fd_noff[i], fd_nlen[i], off, len)) return i;
+    }
+    die("unknown struct field");
+    return -1;
+}
+
+static int64_t parse_type_name(void) {
+    if (cur_kind != TOK_IDENT) die("expected type name");
+    int64_t si = find_struct(cur_off, cur_len);
+    next_tok();
+    if (cur_kind == TOK_LT) {
+        int64_t depth = 1;
+        next_tok();
+        while (depth > 0 && cur_kind != TOK_EOF) {
+            if (cur_kind == TOK_LT) depth++;
+            else if (cur_kind == TOK_GT) depth--;
+            next_tok();
+        }
+    }
+    return si;
+}
+
+static int64_t skip_type_ann(void) {
     if (cur_kind == TOK_COLON) {
         next_tok();
-        if (cur_kind == TOK_IDENT) next_tok();
-        else die("expected type name");
+        return parse_type_name();
     }
+    return -1;
 }
 
 static void parse_expr(void);
@@ -463,6 +522,7 @@ static int64_t parse_args(void) {
 }
 
 static void parse_primary(void) {
+    last_stype = -1;
     if (cur_kind == TOK_INT) {
         emit_lir(LIR_CONST, cur_val);
         next_tok();
@@ -482,8 +542,23 @@ static void parse_primary(void) {
     if (cur_kind == TOK_IDENT) {
         int64_t off = cur_off, len = cur_len;
         next_tok();
+        if (span_eq_cstr(off, len, "sizeof") && cur_kind == TOK_LPAREN) {
+            next_tok();
+            if (cur_kind != TOK_IDENT) die("sizeof expects type name");
+            int64_t sz = 8;
+            if (span_eq_cstr(cur_off, cur_len, "u8") || span_eq_cstr(cur_off, cur_len, "i8") || span_eq_cstr(cur_off, cur_len, "bool")) sz = 1;
+            else {
+                int64_t si = find_struct(cur_off, cur_len);
+                if (si >= 0) sz = st_fcnt[si] * 8;
+            }
+            next_tok();
+            expect(TOK_RPAREN);
+            emit_lir(LIR_CONST, sz);
+            return;
+        }
         if (cur_kind == TOK_LPAREN) {
             int64_t nargs = parse_args();
+            last_stype = -1;
             if (span_eq_cstr(off, len, "load8")) { emit_lir(LIR_LOAD8, 0); return; }
             if (span_eq_cstr(off, len, "store8")) { emit_lir(LIR_STORE8, 0); return; }
             if (span_eq_cstr(off, len, "load64")) { emit_lir(LIR_LOAD64, 0); return; }
@@ -506,11 +581,24 @@ static void parse_primary(void) {
             }
             int64_t fi = find_or_add_fn(off, len);
             emit_lir(LIR_CALL, fi | (nargs << 20));
+            last_stype = fn_rtype[fi];
             return;
+        }
+        if (cur_kind == TOK_DOT) {
+            int64_t si = find_struct(off, len);
+            if (si >= 0) {
+                next_tok();
+                if (cur_kind != TOK_IDENT) die("expected field name");
+                int64_t fi = find_field(si, cur_off, cur_len);
+                next_tok();
+                emit_lir(LIR_CONST, fd_off[fi]);
+                return;
+            }
         }
         int64_t li = find_local(off, len);
         if (li >= 0) {
             emit_lir(loc_is_param[li] ? LIR_LOAD_PARAM : LIR_LOAD_LOCAL, loc_slot[li]);
+            last_stype = loc_stype[li];
             return;
         }
         int64_t ci = find_const(off, len);
@@ -521,6 +609,7 @@ static void parse_primary(void) {
         int64_t gi = find_global(off, len);
         if (gi >= 0) {
             emit_lir(LIR_LOAD_GLOBAL, gi);
+            last_stype = gl_stype[gi];
             return;
         }
         die("undefined identifier");
@@ -528,11 +617,37 @@ static void parse_primary(void) {
     die("expected expression");
 }
 
-static void parse_unary(void) {
-    if (cur_kind == TOK_MINUS) { next_tok(); parse_unary(); emit_lir(LIR_NEG, 0); return; }
-    if (cur_kind == TOK_BANG)  { next_tok(); parse_unary(); emit_lir(LIR_NOT, 0); return; }
-    if (cur_kind == TOK_TILDE) { next_tok(); parse_unary(); emit_lir(LIR_BNOT, 0); return; }
+static void parse_postfix(void) {
     parse_primary();
+    while (cur_kind == TOK_LBRACKET || cur_kind == TOK_DOT) {
+        if (cur_kind == TOK_LBRACKET) {
+            next_tok();
+            parse_expr();
+            expect(TOK_RBRACKET);
+            emit_lir(LIR_CONST, 8);
+            emit_lir(LIR_MUL, 0);
+            emit_lir(LIR_ADD, 0);
+            emit_lir(LIR_LOAD64, 0);
+            last_stype = -1;
+        } else {
+            int64_t st = last_stype;
+            next_tok();
+            if (cur_kind != TOK_IDENT) die("expected field name");
+            int64_t fi = find_field(st, cur_off, cur_len);
+            next_tok();
+            emit_lir(LIR_CONST, fd_off[fi]);
+            emit_lir(LIR_ADD, 0);
+            emit_lir(LIR_LOAD64, 0);
+            last_stype = fd_stype[fi];
+        }
+    }
+}
+
+static void parse_unary(void) {
+    if (cur_kind == TOK_MINUS) { next_tok(); parse_unary(); emit_lir(LIR_NEG, 0); last_stype = -1; return; }
+    if (cur_kind == TOK_BANG)  { next_tok(); parse_unary(); emit_lir(LIR_NOT, 0); last_stype = -1; return; }
+    if (cur_kind == TOK_TILDE) { next_tok(); parse_unary(); emit_lir(LIR_BNOT, 0); last_stype = -1; return; }
+    parse_postfix();
 }
 
 static void parse_mul(void) {
@@ -635,24 +750,71 @@ static void parse_block(void) {
     expect(TOK_RBRACE);
 }
 
+static void parse_assign_or_expr(void) {
+    int64_t start = lir_len;
+    parse_expr();
+    if (cur_kind == TOK_EQ || cur_kind == TOK_PLUSEQ || cur_kind == TOK_MINUSEQ) {
+        int64_t op = cur_kind;
+        next_tok();
+        if (lir_len <= start) die("invalid assignment target");
+        uint8_t lop = lir_op[lir_len - 1];
+        int64_t larg = lir_arg[lir_len - 1];
+        if ((lop == LIR_LOAD_LOCAL || lop == LIR_LOAD_PARAM || lop == LIR_LOAD_GLOBAL) && lir_len == start + 1) {
+            if (op == TOK_EQ) lir_len--;
+            parse_expr();
+            if (op == TOK_PLUSEQ) emit_lir(LIR_ADD, 0);
+            else if (op == TOK_MINUSEQ) emit_lir(LIR_SUB, 0);
+            if (lop == LIR_LOAD_LOCAL) emit_lir(LIR_STORE_LOCAL, larg);
+            else if (lop == LIR_LOAD_PARAM) emit_lir(LIR_STORE_PARAM, larg);
+            else emit_lir(LIR_STORE_GLOBAL, larg);
+        } else if (lop == LIR_LOAD64) {
+            lir_len--;
+            if (op != TOK_EQ) {
+                emit_lir(LIR_DUP, 0);
+                emit_lir(LIR_LOAD64, 0);
+            }
+            parse_expr();
+            if (op == TOK_PLUSEQ) emit_lir(LIR_ADD, 0);
+            else if (op == TOK_MINUSEQ) emit_lir(LIR_SUB, 0);
+            emit_lir(LIR_STORE64, 0);
+            emit_lir(LIR_DROP, 0);
+        } else {
+            die("invalid assignment target");
+        }
+    } else {
+        emit_lir(LIR_DROP, 0);
+    }
+}
+
+static void parse_let_no_semi(void) {
+    next_tok();
+    if (cur_kind != TOK_IDENT) die("expected variable name");
+    int64_t off = cur_off, len = cur_len;
+    next_tok();
+    int64_t st = skip_type_ann();
+    int64_t idx = loc_cnt;
+    int64_t slot = add_local(off, len, 0);
+    if (cur_kind == TOK_EQ) {
+        next_tok();
+        parse_expr();
+        if (st < 0) st = last_stype;
+        if (lir_len > 0) {
+            uint8_t eo = lir_op[lir_len - 1];
+            if (eo != LIR_CALL && eo != LIR_LOAD_LOCAL && eo != LIR_LOAD_PARAM && eo != LIR_LOAD_GLOBAL && eo != LIR_LOAD64) st = -1;
+        }
+        emit_lir(LIR_STORE_LOCAL, slot);
+    } else {
+        emit_lir(LIR_CONST, 0);
+        emit_lir(LIR_STORE_LOCAL, slot);
+    }
+    loc_stype[idx] = st;
+}
+
 static void parse_stmt(void) {
     if (cur_kind == TOK_LBRACE) { parse_block(); return; }
     if (cur_kind == TOK_SEMI) { next_tok(); return; }
     if (cur_kind == TOK_LET) {
-        next_tok();
-        if (cur_kind != TOK_IDENT) die("expected variable name");
-        int64_t off = cur_off, len = cur_len;
-        next_tok();
-        skip_type_ann();
-        int64_t slot = add_local(off, len, 0);
-        if (cur_kind == TOK_EQ) {
-            next_tok();
-            parse_expr();
-            emit_lir(LIR_STORE_LOCAL, slot);
-        } else {
-            emit_lir(LIR_CONST, 0);
-            emit_lir(LIR_STORE_LOCAL, slot);
-        }
+        parse_let_no_semi();
         expect(TOK_SEMI);
         return;
     }
@@ -680,6 +842,34 @@ static void parse_stmt(void) {
         emit_lir(LIR_LABEL, ls);
         expect(TOK_LPAREN); parse_expr(); expect(TOK_RPAREN);
         emit_lir(LIR_JZ, le);
+        if (loop_sp >= MAX_LOOP) die("loop nesting too deep");
+        loop_cnt_lbl[loop_sp] = ls;
+        loop_brk[loop_sp] = le;
+        loop_sp++;
+        parse_stmt();
+        loop_sp--;
+        emit_lir(LIR_JMP, ls);
+        emit_lir(LIR_LABEL, le);
+        return;
+    }
+    if (cur_kind == TOK_FOR) {
+        next_tok();
+        expect(TOK_LPAREN);
+        if (cur_kind == TOK_LET) { parse_let_no_semi(); expect(TOK_SEMI); }
+        else if (cur_kind != TOK_SEMI) { parse_assign_or_expr(); expect(TOK_SEMI); }
+        else next_tok();
+        int64_t lc = new_lbl(), lb = new_lbl(), ls = new_lbl(), le = new_lbl();
+        emit_lir(LIR_LABEL, lc);
+        if (cur_kind != TOK_SEMI) parse_expr();
+        else emit_lir(LIR_CONST, 1);
+        expect(TOK_SEMI);
+        emit_lir(LIR_JZ, le);
+        emit_lir(LIR_JMP, lb);
+        emit_lir(LIR_LABEL, ls);
+        if (cur_kind != TOK_RPAREN) parse_assign_or_expr();
+        expect(TOK_RPAREN);
+        emit_lir(LIR_JMP, lc);
+        emit_lir(LIR_LABEL, lb);
         if (loop_sp >= MAX_LOOP) die("loop nesting too deep");
         loop_cnt_lbl[loop_sp] = ls;
         loop_brk[loop_sp] = le;
@@ -722,38 +912,104 @@ static void parse_stmt(void) {
         expect(TOK_SEMI);
         return;
     }
-    if (cur_kind == TOK_IDENT) {
-        int64_t pk = peek_kind();
-        if (pk == TOK_EQ || pk == TOK_PLUSEQ || pk == TOK_MINUSEQ) {
-            int64_t off = cur_off, len = cur_len;
-            next_tok();
-            int64_t op = cur_kind;
-            next_tok();
-            int64_t li = find_local(off, len);
-            int64_t gi = (li < 0) ? find_global(off, len) : -1;
-            if (li < 0 && gi < 0) die("assignment to undefined variable");
-            if (op != TOK_EQ) {
-                if (li >= 0) emit_lir(loc_is_param[li] ? LIR_LOAD_PARAM : LIR_LOAD_LOCAL, loc_slot[li]);
-                else emit_lir(LIR_LOAD_GLOBAL, gi);
-            }
-            parse_expr();
-            if (op == TOK_PLUSEQ) emit_lir(LIR_ADD, 0);
-            else if (op == TOK_MINUSEQ) emit_lir(LIR_SUB, 0);
-            if (li >= 0) emit_lir(loc_is_param[li] ? LIR_STORE_PARAM : LIR_STORE_LOCAL, loc_slot[li]);
-            else emit_lir(LIR_STORE_GLOBAL, gi);
-            expect(TOK_SEMI);
-            return;
-        }
-    }
-    parse_expr();
-    emit_lir(LIR_DROP, 0);
+    parse_assign_or_expr();
     expect(TOK_SEMI);
 }
 
-static void parse_program(void) {
+static uint64_t fnv1a_cstr(const char *s) {
+    uint64_t h = 1469598103934665603ULL;
+    while (*s) { h ^= (uint8_t)*s++; h *= 1099511628211ULL; }
+    return h;
+}
+
+static void parse_top_loop(void);
+
+static void handle_import(const char *rel) {
+    char cand[1024];
+    FILE *f = NULL;
+    if (base_dir[0]) {
+        snprintf(cand, sizeof(cand), "%s/%s", base_dir, rel);
+        f = fopen(cand, "rb");
+    }
+    if (!f) {
+        snprintf(cand, sizeof(cand), "%s", rel);
+        f = fopen(cand, "rb");
+    }
+    if (!f) {
+        snprintf(cand, sizeof(cand), "core/%s", rel);
+        f = fopen(cand, "rb");
+    }
+    if (!f) {
+        fprintf(stderr, "genesis0: cannot import '%s'\n", rel);
+        exit(1);
+    }
+    uint64_t h = fnv1a_cstr(cand);
+    for (int64_t i = 0; i < inc_cnt; i++) {
+        if (inc_hash[i] == h) { fclose(f); return; }
+    }
+    if (inc_cnt >= MAX_IMPORTS) die("too many imports");
+    inc_hash[inc_cnt++] = h;
+
+    int64_t start = src_top;
+    int64_t avail = MAX_SRC - 2 - start;
+    if (avail <= 0) die("source buffer overflow on import");
+    int64_t n = (int64_t)fread(src + start, 1, (size_t)avail, f);
+    fclose(f);
+    src[start + n] = 0;
+    src_top = start + n + 1;
+
+    int64_t s_pos = lex_pos, s_end = src_len, s_line = lex_line;
+    int64_t s_ck = cur_kind, s_cv = cur_val, s_co = cur_off, s_cl = cur_len;
+    int64_t s_hp = has_peek, s_pk = pk_kind, s_pv = pk_val, s_po = pk_off, s_pl = pk_len;
+
+    lex_pos = start; src_len = start + n; lex_line = 1; has_peek = 0;
     next_tok();
+    parse_top_loop();
+
+    lex_pos = s_pos; src_len = s_end; lex_line = s_line;
+    cur_kind = s_ck; cur_val = s_cv; cur_off = s_co; cur_len = s_cl;
+    has_peek = s_hp; pk_kind = s_pk; pk_val = s_pv; pk_off = s_po; pk_len = s_pl;
+}
+
+static void parse_top_loop(void) {
     while (cur_kind != TOK_EOF) {
-        if (cur_kind == TOK_CONST) {
+        if (cur_kind == TOK_IMPORT) {
+            int64_t saved_ro = rodata_len;
+            next_tok();
+            if (cur_kind != TOK_STR) die("import expects string path");
+            char rel[512];
+            int64_t rl = cur_len < 511 ? cur_len : 511;
+            memcpy(rel, rodata + cur_val, (size_t)rl);
+            rel[rl] = 0;
+            rodata_len = saved_ro;
+            next_tok();
+            expect(TOK_SEMI);
+            handle_import(rel);
+        } else if (cur_kind == TOK_STRUCT) {
+            next_tok();
+            if (cur_kind != TOK_IDENT) die("expected struct name");
+            if (st_cnt >= MAX_STRUCTS) die("too many structs");
+            int64_t si = st_cnt++;
+            st_noff[si] = intern_span(cur_off, cur_len);
+            st_nlen[si] = cur_len;
+            st_fstart[si] = fd_cnt;
+            st_fcnt[si] = 0;
+            next_tok();
+            expect(TOK_LBRACE);
+            while (cur_kind != TOK_RBRACE && cur_kind != TOK_EOF) {
+                if (cur_kind != TOK_IDENT) die("expected field name");
+                if (fd_cnt >= MAX_FIELDS) die("too many struct fields");
+                int64_t fi = fd_cnt++;
+                fd_noff[fi] = intern_span(cur_off, cur_len);
+                fd_nlen[fi] = cur_len;
+                fd_off[fi] = st_fcnt[si] * 8;
+                next_tok();
+                fd_stype[fi] = skip_type_ann();
+                st_fcnt[si]++;
+                if (cur_kind == TOK_COMMA || cur_kind == TOK_SEMI) next_tok();
+            }
+            expect(TOK_RBRACE);
+        } else if (cur_kind == TOK_CONST) {
             next_tok();
             if (cur_kind != TOK_IDENT) die("expected const name");
             int64_t off = cur_off, len = cur_len;
@@ -776,10 +1032,11 @@ static void parse_program(void) {
             if (cur_kind != TOK_IDENT) die("expected global name");
             int64_t off = cur_off, len = cur_len;
             next_tok();
-            skip_type_ann();
+            int64_t gst = skip_type_ann();
             if (gl_cnt >= MAX_SYMS) die("too many globals");
             gl_noff[gl_cnt] = intern_span(off, len);
             gl_nlen[gl_cnt] = len;
+            gl_stype[gl_cnt] = gst;
             gl_cnt++;
             expect(TOK_SEMI);
         } else if (cur_kind == TOK_FN) {
@@ -792,17 +1049,17 @@ static void parse_program(void) {
             expect(TOK_LPAREN);
             while (cur_kind != TOK_RPAREN && cur_kind != TOK_EOF) {
                 if (cur_kind != TOK_IDENT) die("expected param name");
+                int64_t lidx = loc_cnt;
                 add_local(cur_off, cur_len, 1);
                 next_tok();
-                skip_type_ann();
+                loc_stype[lidx] = skip_type_ann();
                 if (cur_kind == TOK_COMMA) next_tok();
                 else break;
             }
             expect(TOK_RPAREN);
             if (cur_kind == TOK_ARROW) {
                 next_tok();
-                if (cur_kind == TOK_IDENT) next_tok();
-                else die("expected return type");
+                fn_rtype[fi] = parse_type_name();
             }
             emit_lir(LIR_LABEL, fn_lbl[fi]);
             int64_t bidx = emit_lir(LIR_FUNC_BEGIN, 0);
@@ -810,9 +1067,14 @@ static void parse_program(void) {
             lir_arg[bidx] = (cur_nparams << 16) | cur_nlocals;
             emit_lir(LIR_FUNC_END, 0);
         } else {
-            die("expected fn, global, or const at top level");
+            die("expected fn, struct, import, global, or const at top level");
         }
     }
+}
+
+static void parse_program(void) {
+    next_tok();
+    parse_top_loop();
 }
 
 /* Omni-LIR Peephole & Constant-Folding Pass */
@@ -1264,11 +1526,21 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Usage: %s <input.vn> [-o output] [--tiny] [--emit-lir] [--self-test]\n", argv[0]);
         return 2;
     }
+    const char *sl = strrchr(in_path, '/');
+    if (sl) {
+        size_t dl = (size_t)(sl - in_path);
+        if (dl >= sizeof(base_dir)) dl = sizeof(base_dir) - 1;
+        memcpy(base_dir, in_path, dl);
+        base_dir[dl] = 0;
+    } else {
+        base_dir[0] = 0;
+    }
     FILE *f = fopen(in_path, "rb");
     if (!f) { perror("open input"); return 1; }
-    src_len = (int64_t)fread(src, 1, MAX_SRC - 1, f);
+    src_len = (int64_t)fread(src, 1, MAX_SRC - 2, f);
     fclose(f);
     src[src_len] = 0;
+    src_top = src_len + 1;
     lex_line = 1;
 
     parse_program();
