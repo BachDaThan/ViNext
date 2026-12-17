@@ -47,6 +47,34 @@ int  xmss_sign(xmss_key_t *key, const uint8_t *msg, size_t len, xmss_sig_t *sig)
 int  xmss_verify(const uint8_t root[32], const uint8_t pub_seed[32],
                  const uint8_t *msg, size_t len, const xmss_sig_t *sig);
 
+/* Stateless Unlimited PQ Signature: FIPS 205 SLH-DSA-SHAKE-128f
+ * Parameters: n=16, h=66, d=22, h'=3, a=6, k=33, w=16, m=34.
+ * Pure C11 reference using SHAKE256 (const SK — zero mutable leaf state).
+ * Note: Not constant-time side-channel audited for hostile physical access.
+ */
+#define SLH_N         16
+#define SLH_PK_BYTES  32
+#define SLH_SK_BYTES  64
+#define SLH_SIG_BYTES 17088
+
+typedef struct {
+    uint8_t raw[SLH_PK_BYTES]; /* pk_seed[16] || pk_root[16] */
+} slh_pk_t;
+
+typedef struct {
+    uint8_t raw[SLH_SK_BYTES]; /* sk_seed[16] || sk_prf[16] || pk_seed[16] || pk_root[16] */
+} slh_sk_t;
+
+typedef struct {
+    uint8_t raw[SLH_SIG_BYTES]; /* R[16] || SIG_FORS[3696] || SIG_HT[13376] */
+} slh_sig_t;
+
+void slh_keygen(const uint8_t seed[48], slh_pk_t *pk, slh_sk_t *sk);
+int  slh_sign(const slh_sk_t *sk, const uint8_t *opt_rand,
+              const uint8_t *msg, size_t msg_len, slh_sig_t *sig);
+int  slh_verify(const slh_pk_t *pk, const uint8_t *msg, size_t msg_len,
+                const slh_sig_t *sig);
+
 /* Zero-Trust Capabilities + Honey-Tokens */
 enum {
     CAP_READ  = 1u << 0,

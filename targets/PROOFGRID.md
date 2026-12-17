@@ -7,17 +7,18 @@
 - **Không quét mạng / không tự dò IP:** Mặc định `coordinator` chỉ lắng nghe trên `127.0.0.1`; `worker` chỉ kết nối tới địa chỉ `--connect <ip> --port <p>` do người dùng tự nhập.
 - **Không lạm dụng GitHub Actions:** GitHub Actions chỉ chạy `selftest --opt-in` cục bộ (vài mili-giây), **không** chạy daemon P2P nền hay khai thác tài nguyên CI của GitHub. Nút cộng đồng chạy trên máy riêng của chính họ và có thể trao đổi file `.shard` / `.receipt` qua kênh ngoại tuyến (HTTP, artifact, hoặc PR tự nguyện).
 
-## 4 loại Micro-Shard & cơ chế xác thực
-Mọi `pg_receipt_t` (~4,3 KB, `< 100 KB`) đều mang cam kết `SHA3-256` (`commit = SHA3(kind || job_id || shard_id || output_len || input_hash || output)`) và chữ ký hậu lượng tử **XMSS/WOTS+** đối chiếu với danh sách `trustlist` (từ chối nút lạ). Ngoài ra, từng loại tác vụ có lớp kiểm chứng toán học riêng:
+## 5 loại Micro-Shard & cơ chế xác thực (Protocol v2 — FIPS 205 SLH-DSA)
+Mọi `pg_receipt_t` (**19,256 byte**, `< 100 KB`) đều mang cam kết `SHA3-256` (`commit = SHA3(kind || job_id || shard_id || output_len || input_hash || output)`) và chữ ký hậu lượng tử **phi trạng thái, ký không giới hạn `SLH-DSA-SHAKE-128f` (NIST FIPS 205)** đối chiếu với danh sách `trustlist` (khóa công khai 32 byte = 64 ký tự hex). Ngoài ra, từng loại tác vụ có lớp kiểm chứng toán học riêng:
 
 | Loại shard | Nội dung | Kiểm chứng phía coordinator |
 |---|---|---|
-| `matmul_mod` | $A_{4\times 4} \times B_{4\times 4} \bmod (10^9+7)$ | **Freivalds** 64 vòng (sai số lọt $ \le 2^{-64}$), seed sinh bằng Fiat-Shamir từ `commit`. |
+| `matmul_mod` | $A_{4\times 4} \times B_{4\times 4} \bmod (10^9+7)$ | **Freivalds** 64 vòng (sai số lọt $\le 2^{-64}$), seed sinh bằng Fiat-Shamir từ `commit`. |
 | `ai_mezo_slice` | Micro-batch MeZO: $Y_+, Y_- = X W_\pm \bmod p$ + loss 2 điểm | **Freivalds** 64 vòng cho cả $Y_+$ và $Y_-$ + tính lại 2 giá trị loss. |
 | `compress_chunk` | Khối byte thô (≤ 1024 B) nén bằng `LZ77 + rANS` | Giải nén lại và kiểm tra khớp **lossless từng bit** với dữ liệu gốc. |
 | `sdf_tile` | Ô ảnh 3D SDF (`tw × th ≤ 256` px, 0 đa giác) | **Spot-check Fiat-Shamir** $k = 32$ pixel ngẫu nhiên (nếu nút gian lận tỉ lệ pixel $f$, xác suất bị bắt là $1 - (1-f)^k$). |
+| `evolve_discovery` | Tối đa 16 thuật toán SOAR / Novelty Search (bytecode 4 thanh ghi) | Thực thi lại tất định từng bytecode, đối chiếu vân tay ngữ nghĩa 64-bit, bất biến đại số và tập test spec đầy đủ. |
 
-> **Giới hạn trung thực:** Khóa XMSS hiện dùng chiều cao `XMSS_H = 3` (8 chữ ký/khóa cho bản tham khảo; triển khai rộng cần tăng chiều cao hoặc chuyển sang chữ ký phi trạng thái SLH-DSA/ML-DSA). `sdf_tile` dùng spot-check xác suất, chưa phải ZK-SNARK tổng quát.
+> **Giới hạn trung thực:** `SLH-DSA-SHAKE-128f` cài đặt bằng C11 thuần (chưa kiểm toán chống tấn công kênh kề constant-time và chưa đối chiếu bộ vector ACVP ngoài). `sdf_tile` dùng spot-check xác suất, chưa phải ZK-SNARK tổng quát.
 
 ## Chạy nhanh (Luồng ngoại tuyến / cộng đồng)
 ```bash

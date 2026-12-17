@@ -1,0 +1,14 @@
+# ViNext v3.0 — ProofGrid Trusted Peer Public Keys (FIPS 205 SLH-DSA-SHAKE-128f)
+#
+# Each non-comment line holds ONE 64-hex-character SLH-DSA-SHAKE-128f public key
+# (32 bytes = pk_seed || pk_root), with an optional label after a space.
+#
+# Example:
+#   44e28d1bd4c0d994b896f92ab30b94d078fc0682306734446b6eb8c77898aeba hf-space-brain
+#
+# Copy your Space's public key from its status page (port 7860) or container log.
+# - When this file has >= 1 key: GitHub Actions ONLY accepts receipts signed by
+#   a listed key AND passing deterministic mathematical verification.
+# - When this file has 0 keys: GitHub Actions accepts self-signed
+#   PG_EVOLVE_DISCOVERY receipts ONLY after verifying both the SLH-DSA signature
+#   and full deterministic bytecode re-execution (forged/buggy code is always rejected).

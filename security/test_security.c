@@ -86,5 +86,34 @@ int main(void) {
     assert(tt_seek(&dbg, 2) == 0 && dbg.vars[1] == 5);
     assert(tt_seek(&dbg, 0) == 0 && dbg.vars[0] == 0);
     printf("[security] Caps+Honey+MTD+MFOTL+TimeTravel PASS (%s)\n", why);
+
+    /* 8. Stateless FIPS 205 SLH-DSA-SHAKE-128f (sign 12 msgs with const SK > old XMSS 8-leaf cap) */
+    uint8_t slh_seed[48];
+    for (int i = 0; i < 48; i++) slh_seed[i] = (uint8_t)(0x30 + i * 7);
+    slh_pk_t spk;
+    slh_sk_t ssk;
+    slh_keygen(slh_seed, &spk, &ssk);
+    const slh_sk_t ssk_snap = ssk;
+    slh_sig_t ssig, ssig_hedged;
+    for (int m = 0; m < 12; m++) {
+        char mbuf[64];
+        int mn = snprintf(mbuf, sizeof(mbuf), "vinext-v3-slh-dsa-msg-%d", m);
+        assert(slh_sign(&ssk, NULL, (const uint8_t *)mbuf, (size_t)mn, &ssig) == 0);
+        assert(memcmp(&ssk, &ssk_snap, sizeof(ssk)) == 0); /* strictly stateless */
+        assert(slh_verify(&spk, (const uint8_t *)mbuf, (size_t)mn, &ssig) == 1);
+    }
+    /* Hedged signing produces a distinct valid signature for the same message */
+    uint8_t rnd[16] = {1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};
+    const uint8_t *tmsg = (const uint8_t *)"vinext-v3-slh-dsa-msg-11";
+    assert(slh_sign(&ssk, rnd, tmsg, strlen((const char *)tmsg), &ssig_hedged) == 0);
+    assert(memcmp(&ssig, &ssig_hedged, sizeof(ssig)) != 0);
+    assert(slh_verify(&spk, tmsg, strlen((const char *)tmsg), &ssig_hedged) == 1);
+    /* Tamper checks: R, FORS, HT, message */
+    ssig.raw[0] ^= 0x80;    assert(slh_verify(&spk, tmsg, strlen((const char *)tmsg), &ssig) == 0); ssig.raw[0] ^= 0x80;
+    ssig.raw[1000] ^= 0x01; assert(slh_verify(&spk, tmsg, strlen((const char *)tmsg), &ssig) == 0); ssig.raw[1000] ^= 0x01;
+    ssig.raw[16000] ^= 0x40;assert(slh_verify(&spk, tmsg, strlen((const char *)tmsg), &ssig) == 0); ssig.raw[16000] ^= 0x40;
+    assert(slh_verify(&spk, (const uint8_t *)"vinext-v3-slh-dsa-msg-10", 24, &ssig) == 0);
+    printf("[security] SLH-DSA-SHAKE-128f (FIPS 205, stateless) PASS (12/12 msgs, sig=%zu B, pk=%zu B)\n",
+           sizeof(ssig), sizeof(spk));
     return 0;
 }

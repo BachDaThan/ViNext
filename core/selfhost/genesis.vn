@@ -79,7 +79,8 @@ global fix_arr; global fix_len;
 global lbl_off; global lbl_cnt;
 global namebuf; global namebuf_len;
 
-global fn_noff; global fn_nlen; global fn_lbl; global fn_def; global fn_rtype; global fn_cnt;
+global fn_noff; global fn_nlen; global fn_lbl; global fn_def; global fn_rtype;
+global fn_ls; global fn_le; global fn_used; global fn_cnt;
 global gl_noff; global gl_nlen; global gl_stype; global gl_cnt;
 global cn_noff; global cn_nlen; global cn_val; global cn_cnt;
 global loc_noff; global loc_nlen; global loc_par; global loc_slot; global loc_stype;
@@ -90,7 +91,7 @@ global last_stype;
 global inc_hash; global inc_cnt; global base_dir; global path_buf; global rel_buf;
 global loop_brk; global loop_clbl; global loop_sp;
 global hdr_buf;
-global opt_folded; global opt_elim; global kw_val;
+global opt_folded; global opt_elim; global opt_dead_fns; global kw_val;
 
 fn alloc_bump(cur, sz) { return cur + sz; }
 
@@ -109,6 +110,9 @@ fn init_arena() {
     fn_lbl = p; p += MAX_SYMS * 8;
     fn_def = p; p += MAX_SYMS * 8;
     fn_rtype = p; p += MAX_SYMS * 8;
+    fn_ls = p; p += MAX_SYMS * 8;
+    fn_le = p; p += MAX_SYMS * 8;
+    fn_used = p; p += MAX_SYMS;
     gl_noff = p; p += MAX_SYMS * 8;
     gl_nlen = p; p += MAX_SYMS * 8;
     gl_stype = p; p += MAX_SYMS * 8;
@@ -1251,12 +1255,108 @@ fn emit_cmp(cc) {
 
 fn emit_bin(b1) { e2(0x59, 0x58); e4(0x48, b1, 0xc8, 0x50); }
 
+fn find_fn_by_lbl(lbl) {
+    let i = 0;
+    while (i < fn_cnt) {
+        if (load64(fn_lbl + i * 8) == lbl) { return i; }
+        i += 1;
+    }
+    return -1;
+}
+
+// Linker-level Dead-Function Elimination (reachability from main)
+fn dce_lir(mi) {
+    let i = 0;
+    while (i < fn_cnt) {
+        store8(fn_used + i, 0);
+        store64(fn_ls + i * 8, -1);
+        store64(fn_le + i * 8, -1);
+        i += 1;
+    }
+    i = 0;
+    while (i < lir_len) {
+        if (load8(lir_op + i) == LIR_LABEL && i + 1 < lir_len && load8(lir_op + i + 1) == LIR_FUNC_BEGIN) {
+            let fi = find_fn_by_lbl(load64(lir_arg + i * 8));
+            let j = i + 2;
+            while (j < lir_len && load8(lir_op + j) != LIR_FUNC_END) { j += 1; }
+            if (j < lir_len) { j += 1; }
+            if (fi >= 0) {
+                store64(fn_ls + fi * 8, i);
+                store64(fn_le + fi * 8, j);
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    store8(fn_used + mi, 1);
+    let changed = 1;
+    while (changed) {
+        changed = 0;
+        let fi = 0;
+        while (fi < fn_cnt) {
+            if (load8(fn_used + fi) == 1) {
+                store8(fn_used + fi, 2);
+                let s = load64(fn_ls + fi * 8);
+                let e = load64(fn_le + fi * 8);
+                let k = s;
+                while (k < e) {
+                    if (load8(lir_op + k) == LIR_CALL) {
+                        let ci = load64(lir_arg + k * 8) & 0xfffff;
+                        if (ci >= 0 && ci < fn_cnt && load8(fn_used + ci) == 0) {
+                            store8(fn_used + ci, 1);
+                            changed = 1;
+                        }
+                    }
+                    k += 1;
+                }
+            }
+            fi += 1;
+        }
+    }
+    let w = 0;
+    i = 0;
+    while (i < lir_len) {
+        if (load8(lir_op + i) == LIR_LABEL && i + 1 < lir_len && load8(lir_op + i + 1) == LIR_FUNC_BEGIN) {
+            let fi = find_fn_by_lbl(load64(lir_arg + i * 8));
+            let e = i + 1;
+            if (fi >= 0 && load64(fn_le + fi * 8) > i) { e = load64(fn_le + fi * 8); }
+            if (fi >= 0 && load8(fn_used + fi) != 0) {
+                let k = i;
+                while (k < e) {
+                    store8(lir_op + w, load8(lir_op + k));
+                    store64(lir_arg + w * 8, load64(lir_arg + k * 8));
+                    w += 1; k += 1;
+                }
+            } else {
+                opt_dead_fns += 1;
+            }
+            i = e;
+        } else {
+            store8(lir_op + w, load8(lir_op + i));
+            store64(lir_arg + w * 8, load64(lir_arg + i * 8));
+            w += 1; i += 1;
+        }
+    }
+    lir_len = w;
+}
+
 fn compile_to_elf(out_path, bss_size) {
     let mi = find_fn_main();
     if (mi < 0 || !load64(fn_def + mi * 8)) { die("missing main"); }
     let i = 0;
     while (i < fn_cnt) {
         if (!load64(fn_def + i * 8)) { die("undefined fn"); }
+        i += 1;
+    }
+    dce_lir(mi);
+    let need_pstr = 0;
+    let need_pint = 0;
+    i = 0;
+    while (i < lir_len) {
+        let op = load8(lir_op + i);
+        if (op == LIR_PRINT_STR) { need_pstr = 1; }
+        else if (op == LIR_PRINT_INT) { need_pint = 1; }
         i += 1;
     }
     // _start
@@ -1268,8 +1368,10 @@ fn compile_to_elf(out_path, bss_size) {
     eb(0xe8); add_fix(code_len, load64(fn_lbl + mi * 8), FIX_REL32_LBL); e32(0);
     e3(0x48, 0x89, 0xc7); eb(0xb8); e32(60); e2(0x0f, 0x05);
 
-    let rt_pstr = code_len; emit_rt_print_str();
-    let rt_pint = code_len; emit_rt_print_int();
+    let rt_pstr = 0;
+    if (need_pstr) { rt_pstr = code_len; emit_rt_print_str(); }
+    let rt_pint = 0;
+    if (need_pint) { rt_pint = code_len; emit_rt_print_int(); }
 
     let anp = 0;
     i = 0;
@@ -1465,7 +1567,7 @@ fn main() {
     while (i < ac) {
         let a = load64(av + i * 8);
         if (cstreq(a, "--version")) {
-            print_str("INFINITE-GENESIS 0.2.0-vinext (self-hosted, omni-lir, x86-64)\n");
+            print_str("INFINITE-GENESIS 0.3.0-vinext (self-hosted, omni-lir, dce, x86-64)\n");
             return 0;
         } else if (cstreq(a, "--self-test")) {
             do_test = 1;

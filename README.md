@@ -1,4 +1,4 @@
-# INFINITE-GENESIS — ViNext v2.0
+# INFINITE-GENESIS — ViNext v3.0 (Autonomous Cloud Evolution)
 
 Ngôn ngữ lập trình **tự biên dịch chính mình (self-hosted, 0 LLVM/libc)** kèm thư viện chuẩn `std.vn`, ngăn xếp mạng TCP/TLS/HTTPS + Gemini SSE streaming, giải mã âm thanh & TTS offline (tiếng Việt 6 thanh + tiếng Anh), ký ức HDC FlashDB v2, firmware hoàn chỉnh cho **ESP32 (ESP-IDF v5.x)** & **Phicomm R1 (Linux ARM)**, và **Bidirectional Live UI + 3D SDF Studio 60 FPS** (WebGL + WebAssembly 1.0).
 
@@ -35,7 +35,22 @@ Chi tiết đối chiếu trung thực từng trụ cột và giới hạn thự
 4. **Đồ họa & UI thời gian thực (`/graphics_physics`, `/grammar`):** `graphics_physics/sdf_wasm.c` sinh `build/sdf_engine.wasm` (**1,020 byte**, Wasm 1.0 thuần 0 import) kết nối trực tiếp với `grammar/ui_studio.html` (WebGL2/1 60 FPS + nút chuyển Wasm 1.0, xoay/zoom chuột & cảm ứng đa điểm, đồng bộ hai chiều AST ↔ node 3D `mesh`/`khối`).
 5. **Tự động hóa CI/CD (`/.github/workflows/`):**
    - `ci.yml` — **Genesis Guardian Bot**: build `-Wall -Wextra -Werror`, bootstrap SHA-256, test 9 thư mục + v2.0 + TLS Gemini + R1 portal + ESP32 syntax + Wasm 1.0, **biên dịch chéo Phicomm R1 ARMv7 (`gcc-arm-linux-gnueabihf`)**, chạy ASan/UBSan và bình luận báo cáo sticky lên PR.
-   - `pure-evolution.yml` — **Pure Evolution Bot**: tự chạy Differential Fuzzing 3 chiều (EN/VI/JA/KO), E-Graph + STOKE + ProofGrid mỗi 6 tiếng.
+   - `pure-evolution.yml` — **Pure Evolution Bot v3.0**: tự chạy **mỗi 1 giờ (`0 * * * *`)** — gom & kiểm chứng biên lai `SLH-DSA-SHAKE-128f` từ `/receipts_inbox`, chạy Differential Fuzzing + E-Graph + STOKE + Novelty Search, cổng kiểm tra đầy đủ `make test && make asan` rồi merge vào `main`, và đồng bộ mã nguồn lên Hugging Face Space (kèm wake nếu `SLEEPING`).
+
+## Mới trong ViNext v3.0 — Tiến hóa Đám mây Tự động 100% (GitHub ↔ Hugging Face Space)
+1. **DCE ở cấp linker (`0.3.0-vinext`):** Loại bỏ hàm không gọi tới từ `main` và helper `print_str`/`print_int` thừa trong cả Stage 0 & Stage 2 (giữ `Stage 1 == Stage 2 == Stage 3` khớp SHA-256). Ví dụ: `import "std.vn"` + `abs_i64(-42)` chỉ còn **472 byte** (giảm ~98% so với ~23 KB); `v2_showcase_vi.vn` giảm `23,920 B` → **12,472 byte**.
+2. **Sáng tạo mở & Chưng cất chống phình (`core/evolve_engine.c`, `core/evolve_isa.h`):** Tích hợp **Open-Ended Novelty Search (Multi-Scale Path Divergence 3 tầng, k-NN)** tự động khám phá micro-kernel đại số/băm/bitset (tự tìm bộ trộn băm song ánh `x ^ ((x ^ y) << 3)` đạt 0% va chạm trên 64 khóa thử 2D, lọc bit `x & ~1`, và phép đối hợp `x ^ (1 & ~y)`), mở rộng SOAR lên **14 tác vụ** (13/14 kiểm chứng), và **Recursive Anti-Bloat Distillation** kiểm chứng giải nén ngược lossless (`roundtrip_verified: true`).
+3. **Chữ ký hậu lượng tử phi trạng thái (`SLH-DSA-SHAKE-128f`, NIST FIPS 205):** Nâng cấp `ProofGrid` v2 (`19,256 B` / biên lai `< 100 KB`, khóa bí mật `const` ký không giới hạn) và thêm loại shard `evolve_discovery` kiểm chứng lại bytecode tất định.
+4. **Bộ não chạy nền 24/7 (`/hf_space/`):** `Dockerfile` multi-stage nhẹ tối ưu cho 2 vCPU / 16 GB RAM (non-root UID 1000), `daemon.mjs` chạy fuzz + E-Graph + novelty search kèm khoảng nghỉ `25s`, đẩy biên lai về `/receipts_inbox` qua `GH_TOKEN`, và trang trạng thái tối giản chỉ đọc trên cổng `7860`.
+
+### Kích hoạt tự động 2 chiều (chỉ cần dán 3 biến bí mật)
+1. Tạo 1 **Hugging Face Space** mới chọn SDK **Docker (Blank)** (ví dụ `ten-cua-ban/vinext-brain`).
+2. Vào **GitHub Repo → Settings → Secrets and variables → Actions → New repository secret**:
+   - `HF_TOKEN`: Hugging Face Access Token có quyền **Write**.
+   - `HF_SPACE_REPO`: tên Space dạng `ten-cua-ban/vinext-brain`.
+3. Vào **HF Space → Settings → Variables and secrets → New secret**:
+   - `GH_TOKEN`: GitHub Fine-grained PAT có quyền **Contents: Read and write** trên repo này.
+   - *(Tùy chọn)* `PROOFGRID_SEED`: chuỗi bí mật bất kỳ để cố định khóa công khai `SLH-DSA-SHAKE-128f` của Space; sau khi Space khởi động, bạn có thể dán khóa công khai hiện trên trang `:7860` vào `receipts_inbox/TRUSTED_PEERS.txt`.
 
 ## Ghi chú trung thực về giới hạn
 - **ESP32:** Mã nguồn ESP-IDF v5.x đã qua kiểm tra cú pháp/kiểu nghiêm ngặt (7/7 file, 0 lỗi, 0 cảnh báo), nhưng môi trường CI/sandbox không cài sẵn bộ `idf.py` / Xtensa GCC nên chưa nạp thử lên bo mạch ESP32 hay Phicomm R1 vật lý.
