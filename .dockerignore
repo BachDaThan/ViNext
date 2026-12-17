@@ -1,0 +1,11 @@
+.git
+.github
+build
+node_modules
+*.o
+*.a
+*.so
+*.tmp
+*.log
+*.ppm
+*.wav

@@ -248,12 +248,17 @@ jobs:
         if: github.ref == 'refs/heads/main'
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_SPACE_REPO: ${{ secrets.HF_SPACE_REPO }}
+          HF_SPACE_REPO: ${{ secrets.HF_SPACE_REPO || vars.HF_SPACE_REPO }}
         run: |
-          if [ -z "${HF_TOKEN:-}" ] || [ -z "${HF_SPACE_REPO:-}" ]; then
-            echo "HF_TOKEN or HF_SPACE_REPO secret not configured — skipping Hugging Face Space sync."
+          MISSING=""
+          [ -z "${HF_TOKEN:-}" ] && MISSING="${MISSING} HF_TOKEN(secret)"
+          [ -z "${HF_SPACE_REPO:-}" ] && MISSING="${MISSING} HF_SPACE_REPO(secret/variable)"
+          if [ -n "$MISSING" ]; then
+            echo "Skipping Hugging Face Space sync — missing:${MISSING}."
+            echo "### HF Space Sync: skipped (missing:${MISSING})" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          HF_SPACE_REPO=$(printf '%s' "$HF_SPACE_REPO" | tr -d '[:space:]' | sed -E 's#^https?://(huggingface\.co|hf\.co)/spaces/##; s#/+$##')
           if ! echo "$HF_SPACE_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
             echo "Invalid HF_SPACE_REPO format (expected owner/space-name)." >&2
             exit 1
@@ -266,12 +271,13 @@ jobs:
           trap 'rm -rf "$STAGE"' EXIT
           if GIT_TERMINAL_PROMPT=0 git -c "http.extraHeader=AUTHORIZATION: basic ${AUTH_B64}" \
               clone --depth 1 --quiet "$SPACE_URL" "$STAGE" 2>/dev/null; then
-            find "$STAGE" -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+            find "$STAGE" -mindepth 1 -maxdepth 1 ! -name '.git' ! -name '.gitattributes' -exec rm -rf {} +
           else
             git init -q -b main "$STAGE"
             git -C "$STAGE" remote add origin "$SPACE_URL"
           fi
           cp Makefile LICENSE "$STAGE/"
+          [ -f .dockerignore ] && cp .dockerignore "$STAGE/"
           cp -r core compression graphics_physics ai_train security targets grammar scripts hf_space "$STAGE/"
           cp hf_space/Dockerfile "$STAGE/Dockerfile"
           cp hf_space/README.md "$STAGE/README.md"
@@ -284,8 +290,10 @@ jobs:
             GIT_TERMINAL_PROMPT=0 git -c "http.extraHeader=AUTHORIZATION: basic ${AUTH_B64}" \
               push --quiet origin HEAD:main
             echo "Synced updated source to Hugging Face Space: ${HF_SPACE_REPO}"
+            echo "### HF Space Sync: pushed to \`${HF_SPACE_REPO}\`" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Hugging Face Space already up to date — skipping unnecessary Docker rebuild."
+            echo "### HF Space Sync: already up to date (\`${HF_SPACE_REPO}\`)" >> "$GITHUB_STEP_SUMMARY"
           fi
           STAGE_JSON=$(curl -sf -H "Authorization: Bearer ${HF_TOKEN}" \
             "https://huggingface.co/api/spaces/${HF_SPACE_REPO}/runtime" || echo '{}')

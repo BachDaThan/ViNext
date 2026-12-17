@@ -2,17 +2,26 @@
 # Tuned for free-tier CPU hardware (2 vCPU, 16 GB RAM), port 7860, non-root UID 1000.
 
 FROM debian:bookworm-slim AS builder
-RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev make ca-certificates \
+ARG VINEXT_REPO=https://github.com/BachDaThan/ViNext.git
+ARG VINEXT_REF=main
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev make ca-certificates git \
     && rm -rf /var/lib/apt/lists/*
+# Supports both full-repo context (CI / auto-sync) and standalone hf_space/ upload
+# (where only Dockerfile, README.md, daemon.mjs, index.html are present in the Space).
+COPY . /ctx/
+RUN if [ -f /ctx/Makefile ] && [ -d /ctx/core ]; then \
+      mkdir -p /src && \
+      cp -r /ctx/Makefile /ctx/core /ctx/compression /ctx/graphics_physics \
+            /ctx/ai_train /ctx/security /ctx/targets /ctx/grammar /ctx/hf_space /src/; \
+    else \
+      echo "[docker] Standalone HF Space context detected — cloning ${VINEXT_REPO} (${VINEXT_REF})..."; \
+      rm -rf /src && \
+      git clone --depth 1 --branch "${VINEXT_REF}" "${VINEXT_REPO}" /src && \
+      ([ ! -f /ctx/daemon.mjs ] || cp /ctx/daemon.mjs /src/hf_space/daemon.mjs) && \
+      ([ ! -f /ctx/index.html ] || cp /ctx/index.html /src/hf_space/index.html); \
+    fi && \
+    rm -rf /ctx /src/build /src/.git
 WORKDIR /src
-COPY Makefile ./
-COPY core ./core
-COPY compression ./compression
-COPY graphics_physics ./graphics_physics
-COPY ai_train ./ai_train
-COPY security ./security
-COPY targets ./targets
-COPY grammar ./grammar
 RUN make -j2 build/genesis_stage0 build/genesis_compiler build/evolve_engine build/proofgrid_node build/genesis_cli build/world_sim
 
 FROM node:22-bookworm-slim AS runtime
@@ -30,9 +39,8 @@ COPY --from=builder --chown=1000:1000 /src/build/evolve_engine /app/build/
 COPY --from=builder --chown=1000:1000 /src/build/proofgrid_node /app/build/
 COPY --from=builder --chown=1000:1000 /src/build/genesis_cli /app/build/
 COPY --from=builder --chown=1000:1000 /src/build/world_sim /app/build/
-COPY --chown=1000:1000 core/soar_gems.json /app/core/
-COPY --chown=1000:1000 core/std.vn /app/core/
-COPY --chown=1000:1000 hf_space/daemon.mjs hf_space/index.html /app/hf_space/
+COPY --from=builder --chown=1000:1000 /src/core/soar_gems.json /src/core/std.vn /app/core/
+COPY --from=builder --chown=1000:1000 /src/hf_space/daemon.mjs /src/hf_space/index.html /app/hf_space/
 
 USER 1000
 ENV HOST=0.0.0.0 \
