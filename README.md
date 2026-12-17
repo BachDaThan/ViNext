@@ -1,4 +1,4 @@
-# INFINITE-GENESIS — ViNext v3.0 (Autonomous Cloud Evolution)
+# INFINITE-GENESIS — ViNext v3.1 (Adversarial World Simulation & Conformal Self-Validation)
 
 Ngôn ngữ lập trình **tự biên dịch chính mình (self-hosted, 0 LLVM/libc)** kèm thư viện chuẩn `std.vn`, ngăn xếp mạng TCP/TLS/HTTPS + Gemini SSE streaming, giải mã âm thanh & TTS offline (tiếng Việt 6 thanh + tiếng Anh), ký ức HDC FlashDB v2, firmware hoàn chỉnh cho **ESP32 (ESP-IDF v5.x)** & **Phicomm R1 (Linux ARM)**, và **Bidirectional Live UI + 3D SDF Studio 60 FPS** (WebGL + WebAssembly 1.0).
 
@@ -23,7 +23,11 @@ Chi tiết đối chiếu trung thực từng trụ cột và giới hạn thự
 | Thêm / tìm kiếm ký ức dài hạn **HDC FlashDB v2** | `./vinext memory --db mem.fdb add "Tôi thích cà phê sữa đá"` |
 | Biên dịch firmware **Phicomm R1 (Linux ARMv7)** | `./vinext firmware-r1 ARCH=armhf` |
 | Biên dịch firmware **ESP32 (ESP-IDF v5.x)** | `./vinext firmware-esp32` |
-| Chạy lại toàn bộ kiểm thử (9 thư mục + v2.0 + TLS + R1 + ESP32 + Wasm) | `./vinext test` |
+| Đóng gói đa nền tảng (PC APE `.com`, Mobile, Smart TV/Web, Embedded) | `./vinext pack --all --out build/dist` |
+| Gửi báo cáo lỗi ẩn danh (Time-Travel trace, **mặc định tắt**) | `./vinext telemetry --opt-in --detail "..."` |
+| Chạy **Adversarial World Architect + Metamorphic Testing** | `./vinext world-sim --episodes 240` |
+| Chạy **Hardware Digital Twins** (QEMU/Renode) | `./vinext digital-twin` |
+| Chạy lại toàn bộ kiểm thử (9 thư mục + v3.1 + TLS + R1 + ESP32 + Wasm) | `./vinext test` |
 
 ## 5 Trụ cột nâng cấp trong ViNext v2.0
 1. **Ngôn ngữ & Thư viện chuẩn (`/core`, `/grammar`):** `genesis.vn` (`0.2.0-vinext`, 76,944 byte, `Stage 1 == Stage 2 == Stage 3` khớp SHA-256, `MemSiz = 928,912 B < 1 MB`) hỗ trợ `struct`/`cấu_trúc`, `import`/`nhập`, `for`/`lặp`, `null`, `.`/`[]`, `sizeof`, cùng **`core/std.vn`** (UTF-8 `Str`, `Vec`, `Map`, `File I/O`, alias song ngữ VI/EN).
@@ -36,6 +40,12 @@ Chi tiết đối chiếu trung thực từng trụ cột và giới hạn thự
 5. **Tự động hóa CI/CD (`/.github/workflows/`):**
    - `ci.yml` — **Genesis Guardian Bot**: build `-Wall -Wextra -Werror`, bootstrap SHA-256, test 9 thư mục + v2.0 + TLS Gemini + R1 portal + ESP32 syntax + Wasm 1.0, **biên dịch chéo Phicomm R1 ARMv7 (`gcc-arm-linux-gnueabihf`)**, chạy ASan/UBSan và bình luận báo cáo sticky lên PR.
    - `pure-evolution.yml` — **Pure Evolution Bot v3.0**: tự chạy **mỗi 1 giờ (`0 * * * *`)** — gom & kiểm chứng biên lai `SLH-DSA-SHAKE-128f` từ `/receipts_inbox`, chạy Differential Fuzzing + E-Graph + STOKE + Novelty Search, cổng kiểm tra đầy đủ `make test && make asan` rồi merge vào `main`, và đồng bộ mã nguồn lên Hugging Face Space (kèm wake nếu `SLEEPING`).
+
+## Mới trong ViNext v3.1 — Mô phỏng Thế giới Đối kháng & Tự kiểm chứng Conformal
+1. **Đóng gói Đa nền tảng (`./vinext pack`, `targets/ape_packer.{h,c}`, `targets/vinext_pack.c`):** Xuất đồng bộ **PC APE Polyglot** (`vinext.com`: `MZ` + `PE32+` di dời tại `0x400` + PKZIP CRC32 + chạy trực tiếp trên POSIX `sh`/`bash`/`./vinext.com`), **Mobile** (Android JNI/Kotlin/CMake + iOS SwiftPM/C-ABI + Wasm 1.0), **Smart TV / Web** (PWA 60 FPS WebAssembly 1.0 kèm điều khiển D-pad/remote webOS/Tizen/Android TV), và **Embedded/Robotics** (RV64I/AArch64 ELF64, Verilog-2001 ALU, `renode_esp32.resc`, Phicomm R1 ARMv7) cùng `build-manifest.json` SHA3-256.
+2. **Crash Telemetry Ẩn danh (Opt-in, `security/crash_telemetry.{h,c}`, `.github/workflows/crash-triage.yml`):** Mặc định **tắt**; khi bật `--opt-in`, bắt lỗi tín hiệu bằng handler async-signal-safe, đóng gói trace Time-Travel Debugger, tự động tẩy PII/token/đường dẫn/IP/email, gửi lên GitHub Issues qua `net_tls.c` (bỏ qua êm nếu thiếu `GH_TOKEN`), và được `crash-triage.yml` tự động lọc trùng & replay an toàn.
+3. **Adversarial World Architect & Autonomous Metamorphic Testing (`core/world_sim.{h,c}`, `hf_space/`):** Đột biến tiến hóa kịch bản thảm họa (Robotics PID/SPSC, FlashDB mất điện/lật bit, Network SSE/JSON chia mảnh + fuzz, Audio header hỏng) kết hợp kiểm thử biến chất tự động (3D SDF, TTS Formant, LZ77/rANS/BitNet). Tích hợp thẳng vào vòng lặp 24/7 của Hugging Face Space.
+4. **Hardware Digital Twins & Conformal Risk Control Gate (`scripts/digital_twin.sh`, `scripts/conformal_gate.mjs`):** Mô phỏng ARMv7 & x86-64 thật bằng QEMU trên GitHub Actions `ubuntu-latest` (kèm script Renode ESP32), và chặn merge vào `main` trong `pure-evolution.yml` nếu không đạt cận rủi ro **Conformal Risk Control** hữu hạn mẫu ($\hat{R}^+_{\text{CRC}} \le 0.01$, $\text{CP}_{99} \le 0.01$, `hard_failures = 0`). *(Lưu ý: CRC là bảo chứng xác suất hữu hạn mẫu dưới giả định khả hoán, không phải 0% lỗi tuyệt đối dưới dịch chuyển phân phối bất kỳ.)*
 
 ## Mới trong ViNext v3.0 — Tiến hóa Đám mây Tự động 100% (GitHub ↔ Hugging Face Space)
 1. **DCE ở cấp linker (`0.3.0-vinext`):** Loại bỏ hàm không gọi tới từ `main` và helper `print_str`/`print_int` thừa trong cả Stage 0 & Stage 2 (giữ `Stage 1 == Stage 2 == Stage 3` khớp SHA-256). Ví dụ: `import "std.vn"` + `abs_i64(-42)` chỉ còn **472 byte** (giảm ~98% so với ~23 KB); `v2_showcase_vi.vn` giảm `23,920 B` → **12,472 byte**.

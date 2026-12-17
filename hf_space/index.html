@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ViNext v3.0 — Autonomous Evolution Status</title>
+<title>ViNext v3.1 — Autonomous Evolution &amp; World Sim Status</title>
 <style>
   :root { color-scheme: dark; --bg:#0b0f17; --card:#131a26; --bd:#223047; --fg:#e6edf7; --mut:#8fa3bf; --ok:#38d39f; --warn:#f6c177; --acc:#6ea8fe; }
   * { box-sizing:border-box; }
@@ -30,7 +30,7 @@
 </head>
 <body>
 <div class="wrap">
-  <h1><span id="dot" class="dot"></span> ViNext v3.0 — Autonomous Evolution Brain</h1>
+  <h1><span id="dot" class="dot"></span> ViNext v3.1 — Autonomous Evolution &amp; World Sim Brain</h1>
   <p class="sub">Read-only headless telemetry · Zero-API · Auto-refreshes every 5s · No user interaction required</p>
 
   <div class="grid">
@@ -40,6 +40,7 @@
     <div class="card"><div class="k">Novelty Archive</div><div class="v" id="novel">0</div><div class="s" id="unique">0 unique</div></div>
     <div class="card"><div class="k">Anti-Bloat Distill</div><div class="v" id="distill">-</div><div class="s" id="distill_sub">lossless</div></div>
     <div class="card"><div class="k">SLH-DSA Receipts</div><div class="v" id="pushed">0</div><div class="s" id="gh_mode">-</div></div>
+    <div class="card"><div class="k">World Sim / CRC</div><div class="v" id="world">0</div><div class="s" id="world_sub">crc_ub -</div></div>
     <div class="card"><div class="k">Uptime</div><div class="v" id="uptime">0s</div><div class="s" id="sys">load - · rss -</div></div>
   </div>
 
@@ -88,6 +89,8 @@ async function poll() {
     document.getElementById('distill_sub').textContent = `lib ${d.distill_lib_before}→${d.distill_lib_after} (${d.distill_rules} rules)`;
     document.getElementById('pushed').textContent = `${d.receipts_pushed}/${d.receipts_emitted}`;
     document.getElementById('gh_mode').textContent = d.gh_status;
+    document.getElementById('world').textContent = (d.world_episodes_total || 0).toLocaleString();
+    document.getElementById('world_sub').textContent = `hf=${d.world_hard_failures || 0} · CRC≤${Number(d.world_crc_ub ?? 1).toFixed(4)}`;
     document.getElementById('uptime').textContent = fmtUp(d.uptime_sec);
     document.getElementById('sys').textContent = `load ${d.loadavg_1m} · rss ${d.rss_mb} MB`;
     document.getElementById('pk').textContent = d.slh_pk || 'initializing...';

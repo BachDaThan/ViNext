@@ -1,14 +1,16 @@
 /*
- * build/vinext_assistant — Unified Voice, Memory & Gemini Streaming CLI (v2.0)
+ * build/vinext_assistant — Unified Voice, Memory, Gemini & Telemetry CLI (v3.1)
  * Connects: net_tls (TCP/TLS 1.2-1.3/HTTPS), json_gemini (SSE streaming),
  * audio_codec (WAV/ADPCM/u-law/A-law/AU/HLS/ICY), tts_formant (offline VI/EN),
- * and hdc_memory (2048-bit semantic FlashDB v2).
+ * hdc_memory (2048-bit semantic FlashDB v2), and crash_telemetry (opt-in only).
  */
 #include "net_tls.h"
 #include "json_gemini.h"
 #include "audio_codec.h"
 #include "tts_formant.h"
 #include "../ai_train/hdc_memory.h"
+#include "../security/crash_telemetry.h"
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,6 +45,10 @@ static void usage(void) {
         "  chat   --prompt <utf8> [--api-key <k>] [--model gemini-2.5-flash]\n"
         "         [--base-url <url>] [--ca <pem>] [--db <file.fdb>] [--wav <out.wav>]\n"
         "         [--insecure]\n"
+        "  telemetry-report --opt-in [--in-snap <file>] [--component <c>] [--detail <m>]\n"
+        "         [--out <issue.json>] [--send --repo <owner/repo>] [--api-base <url>]\n"
+        "         [--token <gh_token>] [--ca <pem>] [--insecure]\n"
+        "  telemetry-demo-crash --opt-in --snap <file>  (test async-signal-safe dump)\n"
         "  status\n");
 }
 
@@ -51,7 +57,7 @@ int main(int argc, char **argv) {
     const char *cmd = argv[1];
 
     if (strcmp(cmd, "status") == 0) {
-        printf("{\"version\":\"2.0\",\"tls_available\":%s,\"native_codecs\":[\"wav\",\"adpcm\",\"ulaw\",\"alaw\",\"au\"],\"tts\":\"klatt-formant-vi-en\"}\n",
+        printf("{\"version\":\"3.1.0\",\"tls_available\":%s,\"telemetry_default\":\"off\",\"native_codecs\":[\"wav\",\"adpcm\",\"ulaw\",\"alaw\",\"au\"],\"tts\":\"klatt-formant-vi-en\"}\n",
                net_tls_available() ? "true" : "false");
         return 0;
     }
@@ -193,6 +199,119 @@ int main(int argc, char **argv) {
                 gresp.http_status, gresp.tls_version[0] ? gresp.tls_version : "plain",
                 gresp.chunks_seen, gresp.total_chars);
         free(rb.buf);
+        return 0;
+    }
+
+    if (strcmp(cmd, "telemetry-demo-crash") == 0) {
+        int opt_in = 0;
+        const char *snap_path = NULL;
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--opt-in") == 0) opt_in = 1;
+            else if (strcmp(argv[i], "--snap") == 0 && i + 1 < argc) snap_path = argv[++i];
+        }
+        if (!opt_in) { fprintf(stderr, "[telemetry] refused: --opt-in is required\n"); return 2; }
+        if (!snap_path) { usage(); return 2; }
+        static tt_dbg_t dbg;
+        tt_init(&dbg);
+        tt_exec_set(&dbg, 0, 1024, "ring_cap");
+        tt_exec_set(&dbg, 1, 0, "state_init");
+        tt_exec_set(&dbg, 2, 42, "load /home/alice/secret.txt");
+        tt_exec_set(&dbg, 1, -1, "err token=ghp_SecretToken999");
+        if (ct_install_handlers(opt_in, snap_path, "vinext_assistant", &dbg) != CT_OK) return 1;
+        raise(SIGABRT);
+        return 1;
+    }
+
+    if (strcmp(cmd, "telemetry-report") == 0) {
+        int opt_in = 0, do_send = 0, insecure = 0;
+        const char *in_snap = NULL, *comp = "vinext_assistant", *detail = "manual report";
+        const char *out_json = NULL, *repo = NULL, *api_base = "https://api.github.com";
+        const char *token = NULL, *ca_file = NULL;
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--opt-in") == 0) opt_in = 1;
+            else if (strcmp(argv[i], "--send") == 0) do_send = 1;
+            else if (strcmp(argv[i], "--insecure") == 0) insecure = 1;
+            else if (strcmp(argv[i], "--in-snap") == 0 && i + 1 < argc) in_snap = argv[++i];
+            else if (strcmp(argv[i], "--component") == 0 && i + 1 < argc) comp = argv[++i];
+            else if (strcmp(argv[i], "--detail") == 0 && i + 1 < argc) detail = argv[++i];
+            else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_json = argv[++i];
+            else if (strcmp(argv[i], "--repo") == 0 && i + 1 < argc) repo = argv[++i];
+            else if (strcmp(argv[i], "--api-base") == 0 && i + 1 < argc) api_base = argv[++i];
+            else if (strcmp(argv[i], "--token") == 0 && i + 1 < argc) token = argv[++i];
+            else if (strcmp(argv[i], "--ca") == 0 && i + 1 < argc) ca_file = argv[++i];
+        }
+        if (!opt_in) {
+            fprintf(stderr, "[telemetry] disabled: pass --opt-in to package or send crash telemetry\n");
+            return 2;
+        }
+        ct_snapshot_t snap;
+        memset(&snap, 0, sizeof(snap));
+        if (in_snap) {
+            if (ct_load_snapshot(in_snap, &snap) != CT_OK) {
+                fprintf(stderr, "[telemetry] failed to load snapshot: %s\n", in_snap);
+                return 1;
+            }
+        } else {
+            snap.magic = CT_SNAP_MAGIC; snap.version = CT_SNAP_VERSION;
+            snap.signum = 0; snap.exit_code = 1; snap.fault_var = 0;
+            snprintf(snap.component, sizeof(snap.component), "%s", comp);
+            snprintf(snap.detail, sizeof(snap.detail), "%s", detail);
+            tt_init(&snap.trace);
+            tt_exec_set(&snap.trace, 0, 1, "report_event");
+        }
+        char payload[16384];
+        size_t plen = 0;
+        if (ct_format_issue_json(opt_in, &snap, payload, sizeof(payload), &plen) != CT_OK) {
+            fprintf(stderr, "[telemetry] format failed\n");
+            return 1;
+        }
+        if (out_json) {
+            FILE *f = fopen(out_json, "wb");
+            if (!f || fwrite(payload, 1, plen, f) != plen) {
+                if (f) fclose(f);
+                fprintf(stderr, "[telemetry] failed writing %s\n", out_json);
+                return 1;
+            }
+            fclose(f);
+            fprintf(stderr, "[telemetry] wrote anonymized issue payload (%zu B) -> %s\n", plen, out_json);
+        } else {
+            fwrite(payload, 1, plen, stdout);
+            fputc('\n', stdout);
+        }
+        if (do_send) {
+            if (!token) token = getenv("GH_TOKEN");
+            if (!token) token = getenv("GITHUB_TOKEN");
+            if (!repo) repo = getenv("VINEXT_CRASH_REPO");
+            if (!repo || !repo[0]) repo = "BachDaThan/ViNext";
+            if (!token || !token[0]) {
+                fprintf(stderr, "[telemetry] --send skipped gracefully: GH_TOKEN / GITHUB_TOKEN not set\n");
+                return 0;
+            }
+            char url[512], auth[320];
+            snprintf(url, sizeof(url), "%s/repos/%s/issues", api_base, repo);
+            snprintf(auth, sizeof(auth), "Bearer %.280s", token);
+            net_header_t hdrs[3] = {
+                { "Authorization", auth },
+                { "Accept", "application/vnd.github+json" },
+                { "User-Agent", "ViNext-Telemetry-3.1" }
+            };
+            net_http_req_t req;
+            memset(&req, 0, sizeof(req));
+            req.method = "POST"; req.url = url;
+            req.headers = hdrs; req.header_count = 3;
+            req.body = (const uint8_t *)payload; req.body_len = plen;
+            req.content_type = "application/json";
+            req.ca_file = ca_file; req.insecure_skip_verify = insecure;
+            req.timeout_ms = 10000;
+            net_http_resp_t resp;
+            uint8_t rbuf[4096]; size_t rlen = 0;
+            int rc = net_http_fetch(&req, &resp, rbuf, sizeof(rbuf) - 1, &rlen);
+            if (rc != NET_OK || resp.status_code < 200 || resp.status_code >= 300) {
+                fprintf(stderr, "[telemetry] upload failed rc=%d http=%d\n", rc, resp.status_code);
+                return 1;
+            }
+            fprintf(stderr, "[telemetry] uploaded ok http=%d repo=%s\n", resp.status_code, repo);
+        }
         return 0;
     }
 

@@ -1,0 +1,68 @@
+name: Crash Telemetry Auto-Triage Bot
+
+on:
+  issues:
+    types: [opened, labeled]
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  triage:
+    if: contains(github.event.issue.labels.*.name, 'auto-crash-telemetry')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Deduplicate & replay Time-Travel trace safely (no shell eval)
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { execFileSync } = require('child_process');
+            const issue = context.payload.issue;
+            const body = issue.body || '';
+            let out = '';
+            try {
+              out = execFileSync(process.execPath, ['scripts/telemetry_triage.mjs'], {
+                input: body, encoding: 'utf8', maxBuffer: 1024 * 1024
+              });
+            } catch (e) {
+              out = (e.stdout || '').toString() || JSON.stringify({ valid: false, reason: 'triage rejected' });
+            }
+            const res = JSON.parse(out);
+            const marker = '<!-- vinext-triage-reply -->';
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner, repo: context.repo.repo, issue_number: issue.number
+            });
+            if (comments.some(c => c.body && c.body.includes(marker))) return;
+
+            let dupNote = 'No earlier open issue matches this fingerprint.';
+            if (res.valid && res.fingerprint) {
+              const { data: openIssues } = await github.rest.issues.listForRepo({
+                owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: 'auto-crash-telemetry', per_page: 50
+              });
+              const earlier = openIssues.find(i => i.number !== issue.number && i.body && i.body.includes(`vinext-crash-fp:${res.fingerprint}`));
+              if (earlier) {
+                dupNote = `Potential duplicate of #${earlier.number} (same fingerprint \`${res.fingerprint}\`).`;
+              }
+            }
+            const reply = [
+              marker,
+              '### Genesis Crash Triage Bot (`v3.1`)',
+              `- **Valid telemetry schema:** \`${res.valid}\``,
+              `- **Fingerprint:** \`${res.fingerprint || 'none'}\``,
+              `- **Time-Travel replay consistent:** \`${res.replay_consistent}\` (${res.tick_count || 0} ticks)`,
+              `- **PII/secret leak scan:** \`${res.pii_leak_detected ? 'FLAGGED — redact immediately' : 'clean'}\``,
+              `- **Deduplication:** ${dupNote}`,
+              res.last_mutation ? `- **Last mutation:** tick \`${res.last_mutation.tick}\` \`v${res.last_mutation.var}\`: \`${res.last_mutation.old} -> ${res.last_mutation.new}\` (\`${res.last_mutation.label}\`)` : ''
+            ].filter(Boolean).join('\n');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner, repo: context.repo.repo, issue_number: issue.number, body: reply
+            });
