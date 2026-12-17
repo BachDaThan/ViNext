@@ -1,0 +1,29 @@
+idf_component_register(
+    SRCS
+        "app_main.c"
+        "config_nvs.c"
+        "wifi_portal.c"
+        "../../../json_gemini.c"
+        "../../../audio_codec.c"
+        "../../../tts_formant.c"
+        "../../../emit_backends.c"
+        "../../../../ai_train/hdc.c"
+        "../../../../ai_train/hdc_memory.c"
+    INCLUDE_DIRS
+        "."
+        ".."
+        "../../.."
+        "../../../../ai_train"
+    REQUIRES
+        nvs_flash
+        esp_wifi
+        esp_event
+        esp_netif
+        esp_http_server
+        esp_http_client
+        esp-tls
+        mbedtls
+        spiffs
+        driver
+)
+target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-format-truncation)

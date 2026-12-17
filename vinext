@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+
+ensure_build() {
+    if [ ! -x "$ROOT/build/genesis_compiler" ] || [ ! -x "$ROOT/build/vinext_assistant" ] || \
+       [ ! -x "$ROOT/build/vinext-r1" ] || [ ! -f "$ROOT/build/sdf_engine.wasm" ]; then
+        make -C "$ROOT" all >/dev/null
+    fi
+}
+
+cmd="${1:-help}"
+shift || true
+
+case "$cmd" in
+    setup|install)
+        make -C "$ROOT" all test
+        ;;
+    build)
+        ensure_build
+        src="${1:?Usage: ./vinext build <file.vn> [output]}"
+        out="${2:-${src%.vn}}"
+        "$ROOT/build/genesis_compiler" "$src" -o "$out"
+        echo "[vinext] compiled $src -> $out ($(wc -c < "$out") bytes)"
+        ;;
+    run)
+        ensure_build
+        src="${1:?Usage: ./vinext run <file.vn>}"
+        shift || true
+        tmp="$(mktemp "$ROOT/build/.run_XXXXXX")"
+        trap 'rm -f "$tmp"' EXIT
+        "$ROOT/build/genesis_compiler" "$src" -o "$tmp"
+        "$tmp" "$@"
+        ;;
+    studio|ui)
+        ensure_build
+        PORT="${PORT:-4173}" exec node "$ROOT/grammar/bidi_ui_server.mjs"
+        ;;
+    portal|r1)
+        ensure_build
+        mkdir -p "$ROOT/build/r1_data"
+        exec "$ROOT/build/vinext-r1" \
+            --bind 0.0.0.0 --port "${PORT:-8080}" \
+            --config "$ROOT/build/r1_data/config.env" \
+            --db "$ROOT/build/r1_data/memory.fdb" "$@"
+        ;;
+    speak|tts)
+        ensure_build
+        txt="${1:?Usage: ./vinext speak \"text\" [out.wav]}"
+        out="${2:-build/speech.wav}"
+        shift 2 || shift 1
+        exec "$ROOT/build/vinext_assistant" tts --text "$txt" --out "$out" "$@"
+        ;;
+    ask|chat)
+        ensure_build
+        prm="${1:?Usage: ./vinext ask \"prompt\" [--wav out.wav] [--db mem.fdb]}"
+        shift
+        exec "$ROOT/build/vinext_assistant" chat --prompt "$prm" "$@"
+        ;;
+    memory|decode|status)
+        ensure_build
+        exec "$ROOT/build/vinext_assistant" "$cmd" "$@"
+        ;;
+    firmware-r1)
+        exec make -C "$ROOT/targets/firmware/phicomm_r1" "$@"
+        ;;
+    firmware-esp32)
+        exec bash -c 'cd "$1" && idf.py build' _ "$ROOT/targets/firmware/esp32"
+        ;;
+    test)
+        exec make -C "$ROOT" test
+        ;;
+    version|--version|-v)
+        echo "ViNext 2.0.0 (genesis 0.2.0-vinext)"
+        ;;
+    *)
+        cat <<'EOF'
+ViNext v2.0 — Single-Command CLI
+  ./vinext setup                        Build & verify the entire v2.0 stack (1 command)
+  ./vinext run <file.vn>                Compile & execute a ViNext source file (zero libc)
+  ./vinext build <file.vn> [out]        Compile to standalone ELF64 binary
+  ./vinext studio                       Launch 60 FPS 3D SDF + Bidirectional Live UI (:4173)
+  ./vinext portal                       Launch Wi-Fi/Gemini/TTS device portal (:8080)
+  ./vinext speak "Xin chào" out.wav     Offline Vietnamese/English Formant TTS -> WAV
+  ./vinext ask "Xin chào" [--wav a.wav] Stream reply from Gemini API (uses GEMINI_API_KEY)
+  ./vinext memory --db m.fdb add "..."  Persist/search semantic HDC FlashDB v2 memory
+  ./vinext decode --in a.wav --out b.wav Decode & resample audio to 16 kHz mono WAV
+  ./vinext firmware-r1 [ARCH=armhf]     Build Phicomm R1 Linux daemon (native or ARM)
+  ./vinext firmware-esp32               Build ESP32 firmware (requires ESP-IDF v5.x)
+  ./vinext test                         Run full automated verification suite
+EOF
+        ;;
+esac

@@ -1,0 +1,31 @@
+// Ví dụ ViNext v2.0 hoàn chỉnh viết bằng tiếng Việt (tự biên dịch ra ELF64, 0 libc)
+nhập "std.vn";
+
+cấu_trúc ThietBi {
+    ten: i64,
+    ram_kb: i64
+}
+
+hàm main() -> i64 {
+    biến chao = chuoi_tu("Xin chào từ ViNext v2.0! ");
+    biến ten_tv = chuoi_tu("Tiếng Việt UTF-8 🇻🇳");
+    biến dong = chuoi_noi(chao, ten_tv);
+    in_dong(dong);
+
+    biến bang = bang_moi();
+    bang_dat(bang, "ESP32", 520);
+    bang_dat(bang, "PhicommR1", 1048576);
+
+    biến tb: ThietBi = mem_alloc(sizeof(ThietBi));
+    tb.ten = "ESP32";
+    tb.ram_kb = bang_lay(bang, "ESP32", 0);
+    đảm_bảo(tb.ram_kb == 520);
+
+    biến ds = mang_moi();
+    lặp (biến i = 5; i >= 1; i -= 1) {
+        mang_them(ds, i * 10);
+    }
+    mang_sap_xep(ds);
+    in_so(mang_lay(ds, 0) + mang_lay(ds, 4)); // 10 + 50 = 60
+    trả_về 0;
+}

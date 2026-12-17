@@ -7,23 +7,28 @@ const HDR_SIZE = 176;
 const DEFAULT_BSS = 851968;
 const TINY_BSS = 65536;
 
-const MAX_SRC = 98304;
-const MAX_LIR = 32768;
-const MAX_CODE = 196608;
+const MAX_SRC = 114688;
+const MAX_LIR = 36864;
+const MAX_CODE = 163840;
 const MAX_RODATA = 16384;
 const MAX_FIX = 8192;
 const MAX_LBL = 4096;
-const MAX_SYMS = 256;
+const MAX_SYMS = 512;
 const MAX_LOCALS = 128;
 const MAX_LOOP = 32;
-const MAX_NAMEBUF = 16384;
+const MAX_NAMEBUF = 20480;
+const MAX_STRUCTS = 64;
+const MAX_FIELDS = 256;
+const MAX_IMPORTS = 32;
 
 // Tokens
 const TOK_EOF = 0; const TOK_INT = 1; const TOK_STR = 2; const TOK_IDENT = 3;
 const TOK_FN = 4; const TOK_LET = 5; const TOK_GLOBAL = 6; const TOK_CONST = 7;
-const TOK_IF = 8; const TOK_ELSE = 9; const TOK_WHILE = 10; const TOK_RETURN = 11;
-const TOK_BREAK = 12; const TOK_CONTINUE = 13; const TOK_REQUIRE = 14;
+const TOK_IF = 8; const TOK_ELSE = 9; const TOK_WHILE = 10; const TOK_FOR = 46;
+const TOK_RETURN = 11; const TOK_BREAK = 12; const TOK_CONTINUE = 13; const TOK_REQUIRE = 14;
+const TOK_STRUCT = 47; const TOK_IMPORT = 48;
 const TOK_LPAREN = 15; const TOK_RPAREN = 16; const TOK_LBRACE = 17; const TOK_RBRACE = 18;
+const TOK_LBRACKET = 49; const TOK_RBRACKET = 50; const TOK_DOT = 51;
 const TOK_COMMA = 19; const TOK_SEMI = 20; const TOK_COLON = 21; const TOK_ARROW = 22;
 const TOK_PLUS = 23; const TOK_MINUS = 24; const TOK_STAR = 25; const TOK_SLASH = 26;
 const TOK_PERCENT = 27; const TOK_AMP = 28; const TOK_PIPE = 29; const TOK_CARET = 30;
@@ -62,7 +67,7 @@ const SYS_EXIT = 60; const SYS_FCHMOD = 91; const SYS_OPENAT = 257;
 const AT_FDCWD = -100;
 
 // Arena pointers (zero-allocation static bump layout)
-global src; global src_len; global lex_pos; global lex_line;
+global src; global src_len; global src_top; global lex_pos; global lex_line;
 global cur_kind; global cur_val; global cur_off; global cur_len;
 global has_peek; global pk_kind; global pk_val; global pk_off; global pk_len;
 global sc_kind; global sc_val; global sc_off; global sc_len;
@@ -74,11 +79,15 @@ global fix_arr; global fix_len;
 global lbl_off; global lbl_cnt;
 global namebuf; global namebuf_len;
 
-global fn_noff; global fn_nlen; global fn_lbl; global fn_def; global fn_cnt;
-global gl_noff; global gl_nlen; global gl_cnt;
+global fn_noff; global fn_nlen; global fn_lbl; global fn_def; global fn_rtype; global fn_cnt;
+global gl_noff; global gl_nlen; global gl_stype; global gl_cnt;
 global cn_noff; global cn_nlen; global cn_val; global cn_cnt;
-global loc_noff; global loc_nlen; global loc_par; global loc_slot;
+global loc_noff; global loc_nlen; global loc_par; global loc_slot; global loc_stype;
 global loc_cnt; global cur_nparams; global cur_nlocals;
+global st_noff; global st_nlen; global st_fstart; global st_fcnt; global st_cnt;
+global fd_noff; global fd_nlen; global fd_off; global fd_stype; global fd_cnt;
+global last_stype;
+global inc_hash; global inc_cnt; global base_dir; global path_buf; global rel_buf;
 global loop_brk; global loop_clbl; global loop_sp;
 global hdr_buf;
 global opt_folded; global opt_elim; global kw_val;
@@ -99,8 +108,10 @@ fn init_arena() {
     fn_nlen = p; p += MAX_SYMS * 8;
     fn_lbl = p; p += MAX_SYMS * 8;
     fn_def = p; p += MAX_SYMS * 8;
+    fn_rtype = p; p += MAX_SYMS * 8;
     gl_noff = p; p += MAX_SYMS * 8;
     gl_nlen = p; p += MAX_SYMS * 8;
+    gl_stype = p; p += MAX_SYMS * 8;
     cn_noff = p; p += MAX_SYMS * 8;
     cn_nlen = p; p += MAX_SYMS * 8;
     cn_val = p; p += MAX_SYMS * 8;
@@ -108,9 +119,23 @@ fn init_arena() {
     loc_nlen = p; p += MAX_LOCALS * 8;
     loc_par = p; p += MAX_LOCALS * 8;
     loc_slot = p; p += MAX_LOCALS * 8;
+    loc_stype = p; p += MAX_LOCALS * 8;
+    st_noff = p; p += MAX_STRUCTS * 8;
+    st_nlen = p; p += MAX_STRUCTS * 8;
+    st_fstart = p; p += MAX_STRUCTS * 8;
+    st_fcnt = p; p += MAX_STRUCTS * 8;
+    fd_noff = p; p += MAX_FIELDS * 8;
+    fd_nlen = p; p += MAX_FIELDS * 8;
+    fd_off = p; p += MAX_FIELDS * 8;
+    fd_stype = p; p += MAX_FIELDS * 8;
+    inc_hash = p; p += MAX_IMPORTS * 8;
+    base_dir = p; p += 512;
+    path_buf = p; p += 1024;
+    rel_buf = p; p += 512;
     loop_brk = p; p += MAX_LOOP * 8;
     loop_clbl = p; p += MAX_LOOP * 8;
     hdr_buf = p; p += 256;
+    last_stype = -1;
 }
 
 fn cstrlen(s) {
@@ -202,12 +227,15 @@ fn kw_lookup(off, len) {
     if (span_eq(off, len, "if")) { return TOK_IF; }
     if (span_eq(off, len, "else")) { return TOK_ELSE; }
     if (span_eq(off, len, "while")) { return TOK_WHILE; }
+    if (span_eq(off, len, "for")) { return TOK_FOR; }
     if (span_eq(off, len, "return")) { return TOK_RETURN; }
     if (span_eq(off, len, "break")) { return TOK_BREAK; }
     if (span_eq(off, len, "continue")) { return TOK_CONTINUE; }
     if (span_eq(off, len, "require")) { return TOK_REQUIRE; }
+    if (span_eq(off, len, "struct")) { return TOK_STRUCT; }
+    if (span_eq(off, len, "import")) { return TOK_IMPORT; }
     if (span_eq(off, len, "true")) { kw_val = 1; return TOK_INT; }
-    if (span_eq(off, len, "false")) { kw_val = 0; return TOK_INT; }
+    if (span_eq(off, len, "false") || span_eq(off, len, "null")) { kw_val = 0; return TOK_INT; }
     // Vietnamese
     if (span_eq(off, len, "ham") || span_eq(off, len, "h\xc3\xa0m")) { return TOK_FN; }
     if (span_eq(off, len, "bien") || span_eq(off, len, "bi\xe1\xba\xbfn")) { return TOK_LET; }
@@ -216,16 +244,21 @@ fn kw_lookup(off, len) {
     if (span_eq(off, len, "neu") || span_eq(off, len, "n\xe1\xba\xbfu")) { return TOK_IF; }
     if (span_eq(off, len, "nguoclai") || span_eq(off, len, "ng\xc6\xb0\xe1\xbb\xa3c_l\xe1\xba\xa1i")) { return TOK_ELSE; }
     if (span_eq(off, len, "trongkhi") || span_eq(off, len, "trong_khi")) { return TOK_WHILE; }
+    if (span_eq(off, len, "lap") || span_eq(off, len, "l\xe1\xba\xb7p")) { return TOK_FOR; }
     if (span_eq(off, len, "trave") || span_eq(off, len, "tr\xe1\xba\xa3_v\xe1\xbb\x81")) { return TOK_RETURN; }
     if (span_eq(off, len, "dung") || span_eq(off, len, "d\xe1\xbb\xabng")) { return TOK_BREAK; }
     if (span_eq(off, len, "tieptuc") || span_eq(off, len, "ti\xe1\xba\xbfp_t\xe1\xbb\xa5c")) { return TOK_CONTINUE; }
     if (span_eq(off, len, "dambao") || span_eq(off, len, "\xc4\x91\xe1\xba\xa3m_b\xe1\xba\xa3o")) { return TOK_REQUIRE; }
+    if (span_eq(off, len, "cautruc") || span_eq(off, len, "c\xe1\xba\xa5u_tr\xc3\xbac")) { return TOK_STRUCT; }
+    if (span_eq(off, len, "nhap") || span_eq(off, len, "nh\xe1\xba\xadp")) { return TOK_IMPORT; }
     if (span_eq(off, len, "\xc4\x91\xc3\xbang")) { kw_val = 1; return TOK_INT; }
-    if (span_eq(off, len, "sai")) { kw_val = 0; return TOK_INT; }
+    if (span_eq(off, len, "sai") || span_eq(off, len, "rong") || span_eq(off, len, "r\xe1\xbb\x97ng")) { kw_val = 0; return TOK_INT; }
     // Japanese
     if (span_eq(off, len, "\xe9\x96\xa2\xe6\x95\xb0")) { return TOK_FN; }
     if (span_eq(off, len, "\xe5\xa4\x89\xe6\x95\xb0")) { return TOK_LET; }
     if (span_eq(off, len, "\xe5\xae\x9a\xe6\x95\xb0")) { return TOK_CONST; }
+    if (span_eq(off, len, "\xe6\xa7\x8b\xe9\x80\xa0\xe4\xbd\x93")) { return TOK_STRUCT; }
+    if (span_eq(off, len, "\xe5\xb0\x8e\xe5\x85\xa5")) { return TOK_IMPORT; }
     if (span_eq(off, len, "\xe3\x82\x82\xe3\x81\x97")) { return TOK_IF; }
     if (span_eq(off, len, "\xe3\x81\x9d\xe3\x82\x8c\xe4\xbb\xa5\xe5\xa4\x96")) { return TOK_ELSE; }
     if (span_eq(off, len, "\xe9\x96\x93")) { return TOK_WHILE; }
@@ -236,6 +269,8 @@ fn kw_lookup(off, len) {
     if (span_eq(off, len, "\xed\x95\xa8\xec\x88\x98")) { return TOK_FN; }
     if (span_eq(off, len, "\xeb\xb3\x80\xec\x88\x98")) { return TOK_LET; }
     if (span_eq(off, len, "\xec\x83\x81\xec\x88\x98")) { return TOK_CONST; }
+    if (span_eq(off, len, "\xea\xb5\xac\xec\xa1\xb0\xec\xb2\xb4")) { return TOK_STRUCT; }
+    if (span_eq(off, len, "\xea\xb0\x80\xec\xa0\xb8\xec\x98\xa4\xea\xb8\xb0")) { return TOK_IMPORT; }
     if (span_eq(off, len, "\xeb\xa7\x8c\xec\x95\xbd")) { return TOK_IF; }
     if (span_eq(off, len, "\xec\x95\x84\xeb\x8b\x88\xeb\xa9\xb4")) { return TOK_ELSE; }
     if (span_eq(off, len, "\xeb\x8f\x99\xec\x95\x88")) { return TOK_WHILE; }
@@ -346,6 +381,9 @@ fn scan_one() {
     if (c == ')') { sc_kind = TOK_RPAREN; return; }
     if (c == '{') { sc_kind = TOK_LBRACE; return; }
     if (c == '}') { sc_kind = TOK_RBRACE; return; }
+    if (c == '[') { sc_kind = TOK_LBRACKET; return; }
+    if (c == ']') { sc_kind = TOK_RBRACKET; return; }
+    if (c == '.') { sc_kind = TOK_DOT; return; }
     if (c == ',') { sc_kind = TOK_COMMA; return; }
     if (c == ';') { sc_kind = TOK_SEMI; return; }
     if (c == ':') { sc_kind = TOK_COLON; return; }
@@ -431,6 +469,7 @@ fn find_or_add_fn(off, len) {
     store64(fn_nlen + idx * 8, len);
     store64(fn_lbl + idx * 8, new_lbl());
     store64(fn_def + idx * 8, 0);
+    store64(fn_rtype + idx * 8, -1);
     return idx;
 }
 
@@ -463,6 +502,7 @@ fn add_local(off, len, is_p) {
     store64(loc_noff + i * 8, intern_span(off, len));
     store64(loc_nlen + i * 8, len);
     store64(loc_par + i * 8, is_p);
+    store64(loc_stype + i * 8, -1);
     let slot = 0;
     if (is_p) { slot = cur_nparams; cur_nparams += 1; }
     else { slot = cur_nlocals; cur_nlocals += 1; }
@@ -488,12 +528,57 @@ fn find_const(off, len) {
     return -1;
 }
 
+fn find_struct(off, len) {
+    let i = 0;
+    while (i < st_cnt) {
+        if (name_eq_span(load64(st_noff + i * 8), load64(st_nlen + i * 8), off, len)) { return i; }
+        i += 1;
+    }
+    return -1;
+}
+
+fn find_field(si, off, len) {
+    if (si >= 0) {
+        let fs = load64(st_fstart + si * 8);
+        let fc = load64(st_fcnt + si * 8);
+        let i = 0;
+        while (i < fc) {
+            if (name_eq_span(load64(fd_noff + (fs + i) * 8), load64(fd_nlen + (fs + i) * 8), off, len)) { return fs + i; }
+            i += 1;
+        }
+        die("unknown struct field");
+    }
+    let i = 0;
+    while (i < fd_cnt) {
+        if (name_eq_span(load64(fd_noff + i * 8), load64(fd_nlen + i * 8), off, len)) { return i; }
+        i += 1;
+    }
+    die("unknown field");
+    return -1;
+}
+
+fn parse_type_name() {
+    if (cur_kind != TOK_IDENT) { die("expected type"); }
+    let si = find_struct(cur_off, cur_len);
+    next_tok();
+    if (cur_kind == TOK_LT) {
+        let depth = 1;
+        next_tok();
+        while (depth > 0 && cur_kind != TOK_EOF) {
+            if (cur_kind == TOK_LT) { depth += 1; }
+            else if (cur_kind == TOK_GT) { depth -= 1; }
+            next_tok();
+        }
+    }
+    return si;
+}
+
 fn skip_type_ann() {
     if (cur_kind == TOK_COLON) {
         next_tok();
-        if (cur_kind == TOK_IDENT) { next_tok(); }
-        else { die("expected type"); }
+        return parse_type_name();
     }
+    return -1;
 }
 
 fn parse_args() {
@@ -517,14 +602,30 @@ fn is_syscall_name(off, len) {
 }
 
 fn parse_primary() {
+    last_stype = -1;
     if (cur_kind == TOK_INT) { emit_lir(LIR_CONST, cur_val); next_tok(); return; }
     if (cur_kind == TOK_STR) { emit_lir(LIR_STR, cur_val); next_tok(); return; }
     if (cur_kind == TOK_LPAREN) { next_tok(); parse_expr(); expect(TOK_RPAREN); return; }
     if (cur_kind == TOK_IDENT) {
         let off = cur_off; let len = cur_len;
         next_tok();
+        if (span_eq(off, len, "sizeof") && cur_kind == TOK_LPAREN) {
+            next_tok();
+            if (cur_kind != TOK_IDENT) { die("sizeof needs type"); }
+            let sz = 8;
+            if (span_eq(cur_off, cur_len, "u8") || span_eq(cur_off, cur_len, "i8") || span_eq(cur_off, cur_len, "bool")) { sz = 1; }
+            else {
+                let si = find_struct(cur_off, cur_len);
+                if (si >= 0) { sz = load64(st_fcnt + si * 8) * 8; }
+            }
+            next_tok();
+            expect(TOK_RPAREN);
+            emit_lir(LIR_CONST, sz);
+            return;
+        }
         if (cur_kind == TOK_LPAREN) {
             let nargs = parse_args();
+            last_stype = -1;
             if (span_eq(off, len, "load8")) { emit_lir(LIR_LOAD8, 0); return; }
             if (span_eq(off, len, "store8")) { emit_lir(LIR_STORE8, 0); return; }
             if (span_eq(off, len, "load64")) { emit_lir(LIR_LOAD64, 0); return; }
@@ -541,28 +642,71 @@ fn parse_primary() {
             if (is_syscall_name(off, len)) { emit_lir(LIR_SYSCALL, nargs); return; }
             let fi = find_or_add_fn(off, len);
             emit_lir(LIR_CALL, fi | (nargs << 20));
+            last_stype = load64(fn_rtype + fi * 8);
             return;
+        }
+        if (cur_kind == TOK_DOT) {
+            let si = find_struct(off, len);
+            if (si >= 0) {
+                next_tok();
+                if (cur_kind != TOK_IDENT) { die("expected field"); }
+                let fi = find_field(si, cur_off, cur_len);
+                next_tok();
+                emit_lir(LIR_CONST, load64(fd_off + fi * 8));
+                return;
+            }
         }
         let li = find_local(off, len);
         if (li >= 0) {
             if (load64(loc_par + li * 8)) { emit_lir(LIR_LOAD_PARAM, load64(loc_slot + li * 8)); }
             else { emit_lir(LIR_LOAD_LOCAL, load64(loc_slot + li * 8)); }
+            last_stype = load64(loc_stype + li * 8);
             return;
         }
         let ci = find_const(off, len);
         if (ci >= 0) { emit_lir(LIR_CONST, load64(cn_val + ci * 8)); return; }
         let gi = find_global(off, len);
-        if (gi >= 0) { emit_lir(LIR_LOAD_GLOBAL, gi); return; }
+        if (gi >= 0) {
+            emit_lir(LIR_LOAD_GLOBAL, gi);
+            last_stype = load64(gl_stype + gi * 8);
+            return;
+        }
         die("undefined ident");
     }
     die("expected expr");
 }
 
-fn parse_unary() {
-    if (cur_kind == TOK_MINUS) { next_tok(); parse_unary(); emit_lir(LIR_NEG, 0); return; }
-    if (cur_kind == TOK_BANG) { next_tok(); parse_unary(); emit_lir(LIR_NOT, 0); return; }
-    if (cur_kind == TOK_TILDE) { next_tok(); parse_unary(); emit_lir(LIR_BNOT, 0); return; }
+fn parse_postfix() {
     parse_primary();
+    while (cur_kind == TOK_LBRACKET || cur_kind == TOK_DOT) {
+        if (cur_kind == TOK_LBRACKET) {
+            next_tok();
+            parse_expr();
+            expect(TOK_RBRACKET);
+            emit_lir(LIR_CONST, 8);
+            emit_lir(LIR_MUL, 0);
+            emit_lir(LIR_ADD, 0);
+            emit_lir(LIR_LOAD64, 0);
+            last_stype = -1;
+        } else {
+            let st = last_stype;
+            next_tok();
+            if (cur_kind != TOK_IDENT) { die("expected field"); }
+            let fi = find_field(st, cur_off, cur_len);
+            next_tok();
+            emit_lir(LIR_CONST, load64(fd_off + fi * 8));
+            emit_lir(LIR_ADD, 0);
+            emit_lir(LIR_LOAD64, 0);
+            last_stype = load64(fd_stype + fi * 8);
+        }
+    }
+}
+
+fn parse_unary() {
+    if (cur_kind == TOK_MINUS) { next_tok(); parse_unary(); emit_lir(LIR_NEG, 0); last_stype = -1; return; }
+    if (cur_kind == TOK_BANG) { next_tok(); parse_unary(); emit_lir(LIR_NOT, 0); last_stype = -1; return; }
+    if (cur_kind == TOK_TILDE) { next_tok(); parse_unary(); emit_lir(LIR_BNOT, 0); last_stype = -1; return; }
+    parse_postfix();
 }
 
 fn parse_mul() {
@@ -661,19 +805,70 @@ fn parse_block() {
     expect(TOK_RBRACE);
 }
 
+fn parse_assign_or_expr() {
+    let start = lir_len;
+    parse_expr();
+    if (cur_kind == TOK_EQ || cur_kind == TOK_PLUSEQ || cur_kind == TOK_MINUSEQ) {
+        let op = cur_kind;
+        next_tok();
+        if (lir_len <= start) { die("bad assign"); }
+        let lop = load8(lir_op + lir_len - 1);
+        let larg = load64(lir_arg + (lir_len - 1) * 8);
+        if ((lop == LIR_LOAD_LOCAL || lop == LIR_LOAD_PARAM || lop == LIR_LOAD_GLOBAL) && lir_len == start + 1) {
+            if (op == TOK_EQ) { lir_len -= 1; }
+            parse_expr();
+            if (op == TOK_PLUSEQ) { emit_lir(LIR_ADD, 0); }
+            else if (op == TOK_MINUSEQ) { emit_lir(LIR_SUB, 0); }
+            if (lop == LIR_LOAD_LOCAL) { emit_lir(LIR_STORE_LOCAL, larg); }
+            else if (lop == LIR_LOAD_PARAM) { emit_lir(LIR_STORE_PARAM, larg); }
+            else { emit_lir(LIR_STORE_GLOBAL, larg); }
+        } else if (lop == LIR_LOAD64) {
+            lir_len -= 1;
+            if (op != TOK_EQ) {
+                emit_lir(LIR_DUP, 0);
+                emit_lir(LIR_LOAD64, 0);
+            }
+            parse_expr();
+            if (op == TOK_PLUSEQ) { emit_lir(LIR_ADD, 0); }
+            else if (op == TOK_MINUSEQ) { emit_lir(LIR_SUB, 0); }
+            emit_lir(LIR_STORE64, 0);
+            emit_lir(LIR_DROP, 0);
+        } else {
+            die("bad assign");
+        }
+    } else {
+        emit_lir(LIR_DROP, 0);
+    }
+}
+
+fn parse_let_no_semi() {
+    next_tok();
+    if (cur_kind != TOK_IDENT) { die("expected var"); }
+    let off = cur_off; let len = cur_len;
+    next_tok();
+    let st = skip_type_ann();
+    let idx = loc_cnt;
+    let slot = add_local(off, len, 0);
+    if (cur_kind == TOK_EQ) {
+        next_tok();
+        parse_expr();
+        if (st < 0) { st = last_stype; }
+        if (lir_len > 0) {
+            let eo = load8(lir_op + lir_len - 1);
+            if (eo != LIR_CALL && eo != LIR_LOAD_LOCAL && eo != LIR_LOAD_PARAM && eo != LIR_LOAD_GLOBAL && eo != LIR_LOAD64) { st = -1; }
+        }
+    } else {
+        emit_lir(LIR_CONST, 0);
+    }
+    emit_lir(LIR_STORE_LOCAL, slot);
+    store64(loc_stype + idx * 8, st);
+}
+
 fn parse_stmt() {
     if (cur_kind == TOK_LBRACE) { parse_block(); return; }
     if (cur_kind == TOK_SEMI) { next_tok(); return; }
     if (cur_kind == TOK_LET) {
-        next_tok();
-        if (cur_kind != TOK_IDENT) { die("expected var"); }
-        let off = cur_off; let len = cur_len;
-        next_tok();
-        skip_type_ann();
-        let slot = add_local(off, len, 0);
-        if (cur_kind == TOK_EQ) { next_tok(); parse_expr(); }
-        else { emit_lir(LIR_CONST, 0); }
-        emit_lir(LIR_STORE_LOCAL, slot);
+        parse_let_no_semi();
         expect(TOK_SEMI);
         return;
     }
@@ -701,6 +896,34 @@ fn parse_stmt() {
         emit_lir(LIR_LABEL, ls);
         expect(TOK_LPAREN); parse_expr(); expect(TOK_RPAREN);
         emit_lir(LIR_JZ, le);
+        if (loop_sp >= MAX_LOOP) { die("loop depth"); }
+        store64(loop_clbl + loop_sp * 8, ls);
+        store64(loop_brk + loop_sp * 8, le);
+        loop_sp += 1;
+        parse_stmt();
+        loop_sp -= 1;
+        emit_lir(LIR_JMP, ls);
+        emit_lir(LIR_LABEL, le);
+        return;
+    }
+    if (cur_kind == TOK_FOR) {
+        next_tok();
+        expect(TOK_LPAREN);
+        if (cur_kind == TOK_LET) { parse_let_no_semi(); expect(TOK_SEMI); }
+        else if (cur_kind != TOK_SEMI) { parse_assign_or_expr(); expect(TOK_SEMI); }
+        else { next_tok(); }
+        let lc = new_lbl(); let lb = new_lbl(); let ls = new_lbl(); let le = new_lbl();
+        emit_lir(LIR_LABEL, lc);
+        if (cur_kind != TOK_SEMI) { parse_expr(); }
+        else { emit_lir(LIR_CONST, 1); }
+        expect(TOK_SEMI);
+        emit_lir(LIR_JZ, le);
+        emit_lir(LIR_JMP, lb);
+        emit_lir(LIR_LABEL, ls);
+        if (cur_kind != TOK_RPAREN) { parse_assign_or_expr(); }
+        expect(TOK_RPAREN);
+        emit_lir(LIR_JMP, lc);
+        emit_lir(LIR_LABEL, lb);
         if (loop_sp >= MAX_LOOP) { die("loop depth"); }
         store64(loop_clbl + loop_sp * 8, ls);
         store64(loop_brk + loop_sp * 8, le);
@@ -740,43 +963,123 @@ fn parse_stmt() {
         expect(TOK_SEMI);
         return;
     }
-    if (cur_kind == TOK_IDENT) {
-        let pk = peek_kind();
-        if (pk == TOK_EQ || pk == TOK_PLUSEQ || pk == TOK_MINUSEQ) {
-            let off = cur_off; let len = cur_len;
-            next_tok();
-            let op = cur_kind;
-            next_tok();
-            let li = find_local(off, len);
-            let gi = -1;
-            if (li < 0) { gi = find_global(off, len); }
-            if (li < 0 && gi < 0) { die("undef assign"); }
-            if (op != TOK_EQ) {
-                if (li >= 0) {
-                    if (load64(loc_par + li * 8)) { emit_lir(LIR_LOAD_PARAM, load64(loc_slot + li * 8)); }
-                    else { emit_lir(LIR_LOAD_LOCAL, load64(loc_slot + li * 8)); }
-                } else { emit_lir(LIR_LOAD_GLOBAL, gi); }
-            }
-            parse_expr();
-            if (op == TOK_PLUSEQ) { emit_lir(LIR_ADD, 0); }
-            else if (op == TOK_MINUSEQ) { emit_lir(LIR_SUB, 0); }
-            if (li >= 0) {
-                if (load64(loc_par + li * 8)) { emit_lir(LIR_STORE_PARAM, load64(loc_slot + li * 8)); }
-                else { emit_lir(LIR_STORE_LOCAL, load64(loc_slot + li * 8)); }
-            } else { emit_lir(LIR_STORE_GLOBAL, gi); }
-            expect(TOK_SEMI);
-            return;
-        }
-    }
-    parse_expr();
-    emit_lir(LIR_DROP, 0);
+    parse_assign_or_expr();
     expect(TOK_SEMI);
 }
 
-fn parse_program() {
+fn fnv1a_cstr(s) {
+    let h = 1469598103934665603;
+    let i = 0;
+    while (load8(s + i) != 0) {
+        h = (h ^ load8(s + i)) * 1099511628211;
+        i += 1;
+    }
+    return h;
+}
+
+fn copy_cstr(dst, off, max, s) {
+    let i = 0;
+    while (load8(s + i) != 0 && off < max - 1) {
+        store8(dst + off, load8(s + i));
+        off += 1; i += 1;
+    }
+    store8(dst + off, 0);
+    return off;
+}
+
+fn handle_import(rel) {
+    let fd = -1;
+    if (load8(base_dir) != 0) {
+        let p = copy_cstr(path_buf, 0, 1024, base_dir);
+        p = copy_cstr(path_buf, p, 1024, "/");
+        copy_cstr(path_buf, p, 1024, rel);
+        fd = syscall4(SYS_OPENAT, AT_FDCWD, path_buf, 0, 0);
+    }
+    if (fd < 0) {
+        copy_cstr(path_buf, 0, 1024, rel);
+        fd = syscall4(SYS_OPENAT, AT_FDCWD, path_buf, 0, 0);
+    }
+    if (fd < 0) {
+        let p = copy_cstr(path_buf, 0, 1024, "core/");
+        copy_cstr(path_buf, p, 1024, rel);
+        fd = syscall4(SYS_OPENAT, AT_FDCWD, path_buf, 0, 0);
+    }
+    if (fd < 0) { eprint("genesis: cannot import "); eprint(rel); eprint("\n"); syscall1(SYS_EXIT, 1); }
+    let h = fnv1a_cstr(path_buf);
+    let i = 0;
+    while (i < inc_cnt) {
+        if (load64(inc_hash + i * 8) == h) { syscall1(SYS_CLOSE, fd); return; }
+        i += 1;
+    }
+    if (inc_cnt >= MAX_IMPORTS) { die("too many imports"); }
+    store64(inc_hash + inc_cnt * 8, h); inc_cnt += 1;
+
+    let start = src_top;
+    let n = 0;
+    while (start + n < MAX_SRC - 2) {
+        let r = syscall3(SYS_READ, fd, src + start + n, (MAX_SRC - 2) - (start + n));
+        if (r < 0) { die("import read failed"); }
+        if (r == 0) { break; }
+        n += r;
+    }
+    syscall1(SYS_CLOSE, fd);
+    store8(src + start + n, 0);
+    src_top = start + n + 1;
+
+    let s_pos = lex_pos; let s_end = src_len; let s_line = lex_line;
+    let s_ck = cur_kind; let s_cv = cur_val; let s_co = cur_off; let s_cl = cur_len;
+    let s_hp = has_peek; let s_pk = pk_kind; let s_pv = pk_val; let s_po = pk_off; let s_pl = pk_len;
+
+    lex_pos = start; src_len = start + n; lex_line = 1; has_peek = 0;
     next_tok();
+    parse_top_loop();
+
+    lex_pos = s_pos; src_len = s_end; lex_line = s_line;
+    cur_kind = s_ck; cur_val = s_cv; cur_off = s_co; cur_len = s_cl;
+    has_peek = s_hp; pk_kind = s_pk; pk_val = s_pv; pk_off = s_po; pk_len = s_pl;
+}
+
+fn parse_top_loop() {
     while (cur_kind != TOK_EOF) {
-        if (cur_kind == TOK_CONST) {
+        if (cur_kind == TOK_IMPORT) {
+            let saved_ro = rodata_len;
+            next_tok();
+            if (cur_kind != TOK_STR) { die("import expects str"); }
+            let rl = cur_len;
+            if (rl > 511) { rl = 511; }
+            let k = 0;
+            while (k < rl) { store8(rel_buf + k, load8(rodata + cur_val + k)); k += 1; }
+            store8(rel_buf + rl, 0);
+            rodata_len = saved_ro;
+            next_tok();
+            expect(TOK_SEMI);
+            handle_import(rel_buf);
+        } else if (cur_kind == TOK_STRUCT) {
+            next_tok();
+            if (cur_kind != TOK_IDENT) { die("expected struct"); }
+            if (st_cnt >= MAX_STRUCTS) { die("too many structs"); }
+            let si = st_cnt; st_cnt += 1;
+            store64(st_noff + si * 8, intern_span(cur_off, cur_len));
+            store64(st_nlen + si * 8, cur_len);
+            store64(st_fstart + si * 8, fd_cnt);
+            store64(st_fcnt + si * 8, 0);
+            next_tok();
+            expect(TOK_LBRACE);
+            while (cur_kind != TOK_RBRACE && cur_kind != TOK_EOF) {
+                if (cur_kind != TOK_IDENT) { die("expected field"); }
+                if (fd_cnt >= MAX_FIELDS) { die("too many fields"); }
+                let fi = fd_cnt; fd_cnt += 1;
+                store64(fd_noff + fi * 8, intern_span(cur_off, cur_len));
+                store64(fd_nlen + fi * 8, cur_len);
+                let fc = load64(st_fcnt + si * 8);
+                store64(fd_off + fi * 8, fc * 8);
+                next_tok();
+                store64(fd_stype + fi * 8, skip_type_ann());
+                store64(st_fcnt + si * 8, fc + 1);
+                if (cur_kind == TOK_COMMA || cur_kind == TOK_SEMI) { next_tok(); }
+            }
+            expect(TOK_RBRACE);
+        } else if (cur_kind == TOK_CONST) {
             next_tok();
             if (cur_kind != TOK_IDENT) { die("expected const"); }
             let off = cur_off; let len = cur_len;
@@ -796,10 +1099,12 @@ fn parse_program() {
             next_tok();
             if (cur_kind != TOK_IDENT) { die("expected global"); }
             let off = cur_off; let len = cur_len;
-            next_tok(); skip_type_ann();
+            next_tok();
+            let gst = skip_type_ann();
             if (gl_cnt >= MAX_SYMS) { die("too many globals"); }
             store64(gl_noff + gl_cnt * 8, intern_span(off, len));
             store64(gl_nlen + gl_cnt * 8, len);
+            store64(gl_stype + gl_cnt * 8, gst);
             gl_cnt += 1;
             expect(TOK_SEMI);
         } else if (cur_kind == TOK_FN) {
@@ -812,14 +1117,16 @@ fn parse_program() {
             expect(TOK_LPAREN);
             while (cur_kind != TOK_RPAREN && cur_kind != TOK_EOF) {
                 if (cur_kind != TOK_IDENT) { die("expected param"); }
+                let lidx = loc_cnt;
                 add_local(cur_off, cur_len, 1);
-                next_tok(); skip_type_ann();
+                next_tok();
+                store64(loc_stype + lidx * 8, skip_type_ann());
                 if (cur_kind == TOK_COMMA) { next_tok(); } else { break; }
             }
             expect(TOK_RPAREN);
             if (cur_kind == TOK_ARROW) {
                 next_tok();
-                if (cur_kind == TOK_IDENT) { next_tok(); } else { die("expected ret type"); }
+                store64(fn_rtype + fi * 8, parse_type_name());
             }
             emit_lir(LIR_LABEL, load64(fn_lbl + fi * 8));
             let bidx = emit_lir(LIR_FUNC_BEGIN, 0);
@@ -830,6 +1137,11 @@ fn parse_program() {
             die("bad top level");
         }
     }
+}
+
+fn parse_program() {
+    next_tok();
+    parse_top_loop();
 }
 
 fn optimize_lir() {
@@ -1153,7 +1465,7 @@ fn main() {
     while (i < ac) {
         let a = load64(av + i * 8);
         if (cstreq(a, "--version")) {
-            print_str("INFINITE-GENESIS 0.1.0-genesis (self-hosted, omni-lir, x86-64)\n");
+            print_str("INFINITE-GENESIS 0.2.0-vinext (self-hosted, omni-lir, x86-64)\n");
             return 0;
         } else if (cstreq(a, "--self-test")) {
             do_test = 1;
@@ -1175,17 +1487,33 @@ fn main() {
         eprint("Usage: genesis_compiler <input.vn> [-o output] [--tiny] [--self-test] [--evolve] [--anti-bloat]\n");
         return 2;
     }
+    let last_sl = -1;
+    let si = 0;
+    while (load8(in_path + si) != 0) {
+        if (load8(in_path + si) == '/') { last_sl = si; }
+        si += 1;
+    }
+    if (last_sl > 0) {
+        let dl = last_sl;
+        if (dl > 511) { dl = 511; }
+        let k = 0;
+        while (k < dl) { store8(base_dir + k, load8(in_path + k)); k += 1; }
+        store8(base_dir + dl, 0);
+    } else {
+        store8(base_dir, 0);
+    }
     let fd = syscall4(SYS_OPENAT, AT_FDCWD, in_path, 0, 0);
     if (fd < 0) { die("open input failed"); }
     src_len = 0;
-    while (src_len < MAX_SRC - 1) {
-        let r = syscall3(SYS_READ, fd, src + src_len, (MAX_SRC - 1) - src_len);
+    while (src_len < MAX_SRC - 2) {
+        let r = syscall3(SYS_READ, fd, src + src_len, (MAX_SRC - 2) - src_len);
         if (r < 0) { die("read failed"); }
         if (r == 0) { break; }
         src_len += r;
     }
     syscall1(SYS_CLOSE, fd);
     store8(src + src_len, 0);
+    src_top = src_len + 1;
     lex_line = 1;
 
     parse_program();

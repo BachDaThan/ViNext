@@ -11,15 +11,19 @@ AI_LIB   := ai_train/ff.c ai_train/mezo.c ai_train/hdc.c
 SEC_LIB  := security/sha3.c security/mlkem512.c security/pq_sig.c security/caps_mtd_mfotl_tt.c
 TGT_LIB  := targets/emit_backends.c targets/robotics_rt.c targets/proofgrid.c
 
+V2_LIB   := targets/net_tls.c targets/json_gemini.c targets/audio_codec.c \
+            targets/tts_formant.c targets/emit_backends.c \
+            ai_train/hdc.c ai_train/hdc_memory.c
+
 PG_SRC   := targets/proofgrid.c targets/proofgrid_shards.c targets/proofgrid_node.c \
             security/sha3.c security/pq_sig.c compression/entropy.c graphics_physics/sdf.c
 
-.PHONY: all bootstrap test asan evolve ui mcp clean
+.PHONY: all bootstrap test asan evolve ui portal mcp clean
 
 all: $(BUILD)/genesis_stage0 $(BUILD)/genesis_compiler $(BUILD)/evolve_engine $(BUILD)/genesis_cli \
-     $(BUILD)/proofgrid_node \
+     $(BUILD)/proofgrid_node $(BUILD)/vinext_assistant $(BUILD)/vinext-r1 $(BUILD)/sdf_engine.wasm \
      $(BUILD)/test_core $(BUILD)/test_compression $(BUILD)/test_grammar $(BUILD)/test_gp \
-     $(BUILD)/test_ai $(BUILD)/test_security $(BUILD)/test_targets
+     $(BUILD)/test_ai $(BUILD)/test_security $(BUILD)/test_targets $(BUILD)/test_v2_stack
 
 $(BUILD):
 	@mkdir -p $(BUILD)
@@ -45,6 +49,19 @@ $(BUILD)/proofgrid_node: $(PG_SRC) | $(BUILD)
 $(BUILD)/genesis_cli: core/genesis_cli.c core/cache_blake3.c core/smt.c $(GRAM_LIB) targets/emit_backends.c | $(BUILD)
 	$(CC) $(CFLAGS) $^ -o $@
 
+$(BUILD)/vinext_assistant: targets/vinext_assistant.c $(V2_LIB) | $(BUILD)
+	$(CC) $(CFLAGS) -pthread $^ -lm -ldl -o $@
+
+$(BUILD)/vinext-r1: targets/firmware/phicomm_r1/r1_daemon.c targets/firmware/phicomm_r1/r1_config.c \
+                    targets/firmware/phicomm_r1/r1_audio.c $(V2_LIB) | $(BUILD)
+	$(CC) $(CFLAGS) -pthread $^ -lm -ldl -o $@
+
+$(BUILD)/sdf_wasm_gen: graphics_physics/sdf.c graphics_physics/sdf_wasm.c | $(BUILD)
+	$(CC) $(CFLAGS) -DSDF_WASM_MAIN $^ -lm -o $@
+
+$(BUILD)/sdf_engine.wasm: $(BUILD)/sdf_wasm_gen
+	./$(BUILD)/sdf_wasm_gen $@
+
 $(BUILD)/test_core: $(CORE_LIB) core/test_core.c | $(BUILD)
 	$(CC) $(CFLAGS) $^ -o $@
 
@@ -66,6 +83,9 @@ $(BUILD)/test_security: $(SEC_LIB) security/test_security.c | $(BUILD)
 $(BUILD)/test_targets: $(TGT_LIB) security/sha3.c security/pq_sig.c targets/test_targets.c | $(BUILD)
 	$(CC) $(CFLAGS) -pthread $^ -lm -o $@
 
+$(BUILD)/test_v2_stack: tests/test_v2_stack.c $(V2_LIB) graphics_physics/sdf.c graphics_physics/sdf_wasm.c | $(BUILD)
+	$(CC) $(CFLAGS) -pthread $^ -lm -ldl -o $@
+
 bootstrap: $(BUILD)/genesis_stage0
 	bash tests/verify_bootstrap.sh
 
@@ -85,9 +105,14 @@ test: all
 	./$(BUILD)/test_grammar
 	node grammar/test_bidi_ui.mjs
 	./$(BUILD)/test_gp
+	node graphics_physics/test_sdf_wasm.mjs $(BUILD)/sdf_engine.wasm
 	./$(BUILD)/test_ai
 	./$(BUILD)/test_security
 	./$(BUILD)/test_targets
+	./$(BUILD)/test_v2_stack
+	node tests/test_https_gemini.mjs
+	node tests/test_r1_portal.mjs
+	bash tests/test_esp32_syntax.sh
 	! ./$(BUILD)/proofgrid_node selftest 2>/dev/null
 	./$(BUILD)/proofgrid_node selftest --opt-in
 	./$(BUILD)/proofgrid_node keygen --seed ci-node --out-key $(BUILD)/pg_ci.key --append-trust $(BUILD)/pg_ci.trust >/dev/null
@@ -97,19 +122,22 @@ test: all
 	node targets/test_wasm.mjs
 	node mcp/test_mcp.mjs
 	@echo "========================================"
-	@echo "ALL 9 DIRECTORIES VERIFIED: PASS"
+	@echo "ALL 9 DIRECTORIES + v2.0 SUITE: PASS"
 	@echo "========================================"
 
 asan: | $(BUILD)
 	$(CC) $(ASAN) core/stage0/genesis0.c -o $(BUILD)/genesis_stage0_asan
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/genesis_stage0_asan core/selfhost/genesis.vn -o $(BUILD)/s1_asan
+	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/genesis_stage0_asan tests/test_std.vn -o $(BUILD)/tstd_asan
 	$(CC) $(ASAN) $(CORE_LIB) core/test_core.c -o $(BUILD)/tc_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tc_asan
 	$(CC) $(ASAN) $(COMP_LIB) compression/test_compression.c -lm -o $(BUILD)/tcomp_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tcomp_asan
 	$(CC) $(ASAN) $(GRAM_LIB) grammar/test_grammar.c -o $(BUILD)/tg_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tg_asan
 	$(CC) $(ASAN) $(GP_LIB) graphics_physics/test_gp.c -lm -o $(BUILD)/tgp_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tgp_asan
+	$(CC) $(ASAN) -DSDF_WASM_MAIN graphics_physics/sdf.c graphics_physics/sdf_wasm.c -lm -o $(BUILD)/sw_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/sw_asan $(BUILD)/sdf_asan.wasm
 	$(CC) $(ASAN) $(AI_LIB) ai_train/test_ai.c -lm -o $(BUILD)/tai_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tai_asan
 	$(CC) $(ASAN) $(SEC_LIB) security/test_security.c -o $(BUILD)/ts_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ts_asan
 	$(CC) $(ASAN) -pthread $(TGT_LIB) security/sha3.c security/pq_sig.c targets/test_targets.c -lm -o $(BUILD)/tt_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tt_asan
+	$(CC) $(ASAN) -pthread tests/test_v2_stack.c $(V2_LIB) graphics_physics/sdf.c graphics_physics/sdf_wasm.c -lm -ldl -o $(BUILD)/tv2_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tv2_asan
 	$(CC) $(ASAN) core/cache_blake3.c core/egraph.c core/diff_fuzz.c core/evolve_engine.c -lm -o $(BUILD)/ev_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ev_asan --fast --fuzz 100 --standalone 10 --seed 99 --compiler $(BUILD)/s1_asan --ref-compiler $(BUILD)/genesis_stage0_asan --out $(BUILD)/ev_asan.json
 	$(CC) $(ASAN) -pthread $(PG_SRC) -lm -o $(BUILD)/pg_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/pg_asan selftest --opt-in
 	@echo "ALL ASAN/UBSAN CHECKS PASS"
@@ -118,8 +146,12 @@ evolve: $(BUILD)/evolve_engine $(BUILD)/genesis_compiler $(BUILD)/genesis_stage0
 	./$(BUILD)/genesis_compiler --self-test --evolve --anti-bloat
 	./$(BUILD)/evolve_engine --fuzz 2500 --standalone 100 --compiler $(BUILD)/genesis_compiler --ref-compiler $(BUILD)/genesis_stage0 --fuzz-report $(BUILD)/fuzz_report.json --regress-dir tests/regressions --out core/soar_gems.json
 
-ui:
+ui: $(BUILD)/sdf_engine.wasm
 	node grammar/bidi_ui_server.mjs
+
+portal: $(BUILD)/vinext-r1
+	mkdir -p $(BUILD)/r1_data
+	./$(BUILD)/vinext-r1 --bind 0.0.0.0 --port 8080 --config $(BUILD)/r1_data/config.env --db $(BUILD)/r1_data/memory.fdb
 
 mcp: $(BUILD)/genesis_compiler $(BUILD)/genesis_cli $(BUILD)/evolve_engine
 	node mcp/server.mjs
