@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 /**
- * ViNext v3.0 — 24/7 Autonomous Background Evolution Daemon (Hugging Face Space)
+ * ViNext v3.1 — 24/7 Autonomous Background Evolution Daemon (Hugging Face Space)
  * - Runs bounded cycles of 3-way differential fuzzing, E-Graph saturation,
  *   STOKE/MAP-Elites synthesis, Open-Ended Novelty Search, and Anti-Bloat Distillation.
  * - Sleeps CYCLE_REST_MS between cycles to avoid saturating free 2 vCPU hardware.
  * - Packs verified new discoveries into FIPS 205 SLH-DSA-SHAKE-128f pg_receipt_t
  *   and pushes to GitHub /receipts_inbox when GH_TOKEN is set (gracefully skips if unset).
+ * - Automatically attaches `Authorization: Bearer <HF_TOKEN>` to outbound HTTPS
+ *   requests sent to huggingface.co or hf.co (including subdomains) when HF_TOKEN
+ *   is configured in Space Secrets, and skips gracefully when unset.
  * - Serves a minimal read-only status page on 0.0.0.0:7860.
  * - Zero npm dependencies; never echoes secrets; never scans external networks.
  */
@@ -39,6 +42,11 @@ const GH_REPO = (process.env.GH_REPO || 'BachDaThan/ViNext').trim();
 const GH_BRANCH = (process.env.GH_BRANCH || 'main').trim();
 const GH_API_BASE = (process.env.GH_API_BASE || 'https://api.github.com').replace(/\/+$/, '');
 const VALID_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(GH_REPO);
+
+const RAW_HF_TOKEN = (process.env.HF_TOKEN || '').trim();
+const HF_TOKEN = RAW_HF_TOKEN && !/[\r\n]/.test(RAW_HF_TOKEN) ? RAW_HF_TOKEN : '';
+const HF_TOKEN_INVALID = Boolean(RAW_HF_TOKEN && !HF_TOKEN);
+const HF_BASE_FETCH = Symbol.for('vinext.hfAuthBaseFetch');
 
 const EVOLVE_BIN = path.join(BIN_DIR, 'evolve_engine');
 const PG_BIN = path.join(BIN_DIR, 'proofgrid_node');
@@ -78,6 +86,7 @@ const status = {
   receipts_emitted: 0,
   receipts_pushed: 0,
   gh_status: !GH_TOKEN ? 'skipped (GH_TOKEN unset)' : (VALID_REPO ? `configured (${GH_REPO})` : 'invalid GH_REPO'),
+  hf_status: HF_TOKEN ? 'configured (HF_TOKEN set)' : (HF_TOKEN_INVALID ? 'ignored (invalid HF_TOKEN)' : 'anonymous (HF_TOKEN unset)'),
   loadavg_1m: '0.00',
   rss_mb: 0,
   top_novel: [],
@@ -123,6 +132,53 @@ async function ensureIdentity(keyPath, seedPath) {
     status.slh_pk = info.pk;
     log(`SLH-DSA-SHAKE-128f key reloaded: ${info.pk.slice(0, 16)}...`);
   }
+}
+
+export function isHuggingFaceHost(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/\.$/, '');
+  return (
+    h === 'huggingface.co' || h.endsWith('.huggingface.co') ||
+    h === 'hf.co' || h.endsWith('.hf.co')
+  );
+}
+
+export function isHuggingFaceUrl(input) {
+  let u;
+  try {
+    if (input instanceof URL) u = input;
+    else if (typeof input === 'string') u = new URL(input);
+    else if (input && typeof input.url === 'string') u = new URL(input.url);
+    else return false;
+  } catch {
+    return false;
+  }
+  return u.protocol === 'https:' && isHuggingFaceHost(u.hostname);
+}
+
+export function withHfAuth(input, init, token = HF_TOKEN) {
+  if (!token || /[\r\n]/.test(token) || !isHuggingFaceUrl(input)) return init;
+  const headers = init?.headers !== undefined
+    ? new Headers(init.headers)
+    : new Headers(input && typeof input === 'object' && 'headers' in input ? input.headers : undefined);
+  if (headers.has('authorization')) return init;
+  headers.set('Authorization', `Bearer ${token}`);
+  return { ...(init || {}), headers };
+}
+
+export function hfFetch(input, init, fetchImpl = globalThis.fetch, token = HF_TOKEN) {
+  return fetchImpl(input, withHfAuth(input, init, token));
+}
+
+export function installHfAuthFetch(token = HF_TOKEN, target = globalThis) {
+  if (!target || typeof target.fetch !== 'function') return undefined;
+  const baseFetch = target.fetch[HF_BASE_FETCH] || target.fetch;
+  if (!token || /[\r\n]/.test(token)) return target.fetch;
+  const wrapped = function hfAuthFetch(input, init) {
+    return baseFetch.call(this, input, withHfAuth(input, init, token));
+  };
+  wrapped[HF_BASE_FETCH] = baseFetch;
+  target.fetch = wrapped;
+  return wrapped;
 }
 
 async function githubPutFile(repoRelPath, bytes, message) {
@@ -352,8 +408,12 @@ async function main() {
     fs.copyFileSync(SEED_GEMS, paths.gemsPath);
   }
 
+  installHfAuthFetch(HF_TOKEN);
   await ensureIdentity(paths.keyPath, paths.seedPath);
   if (!GH_TOKEN) log('GH_TOKEN is unset — receipts will be signed and retained locally only');
+  if (HF_TOKEN) log('HF_TOKEN is set — Authorization: Bearer will be attached to HTTPS huggingface.co / hf.co requests');
+  else if (HF_TOKEN_INVALID) log('HF_TOKEN contains invalid newline characters — ignored (requests stay anonymous)');
+  else log('HF_TOKEN is unset — requests to huggingface.co / hf.co will remain anonymous');
   const srv = await startServer();
 
   const onStop = () => {
@@ -386,7 +446,18 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('[daemon] fatal:', err);
-  process.exit(1);
-});
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+}
+
+if (isMainModule()) {
+  main().catch((err) => {
+    console.error('[daemon] fatal:', err);
+    process.exit(1);
+  });
+}

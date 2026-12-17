@@ -55,9 +55,64 @@ async function run() {
   assert.ok(fs.existsSync(path.join(ROOT, 'receipts_inbox/.gitkeep')), 'receipts_inbox/.gitkeep exists');
   assert.ok(fs.existsSync(path.join(ROOT, 'receipts_inbox/TRUSTED_PEERS.txt')), 'TRUSTED_PEERS.txt exists');
 
-  /* Syntax check JS files */
+  /* Syntax check JS files & verify HF_TOKEN outbound auth helper (without starting daemon) */
   execFileSync(process.execPath, ['--check', 'hf_space/daemon.mjs'], { stdio: 'inherit' });
   execFileSync(process.execPath, ['--check', 'scripts/ingest_receipts.mjs'], { stdio: 'inherit' });
+  const daemonMod = await import('../hf_space/daemon.mjs');
+  const { isHuggingFaceHost, isHuggingFaceUrl, withHfAuth, hfFetch, installHfAuthFetch } = daemonMod;
+  const tok = 'hf_unit_test_secret_123';
+
+  /* Allowed hosts/URLs (exact + subdomains, case-insensitive, optional trailing dot, HTTPS only) */
+  for (const h of ['huggingface.co', 'api.huggingface.co', 'cdn-lfs.hf.co', 'hf.co', 'HUGGINGFACE.CO', 'hf.co.']) {
+    assert.equal(isHuggingFaceHost(h), true, `expected HF host: ${h}`);
+  }
+  for (const h of ['evil-huggingface.co', 'huggingface.co.evil.com', 'not-hf.co', 'hf.co.evil.org', 'api.github.com', '127.0.0.1', '']) {
+    assert.equal(isHuggingFaceHost(h), false, `expected non-HF host: ${h}`);
+  }
+  assert.equal(isHuggingFaceUrl('https://huggingface.co/api/whoami-v2'), true);
+  assert.equal(isHuggingFaceUrl(new URL('https://router.huggingface.co/v1')), true);
+  assert.equal(isHuggingFaceUrl(new Request('https://hf.co/models')), true);
+  assert.equal(isHuggingFaceUrl('http://huggingface.co/api/whoami-v2'), false, 'must not attach token over cleartext HTTP');
+  assert.equal(isHuggingFaceUrl('https://evil.com/huggingface.co'), false);
+  assert.equal(isHuggingFaceUrl('https://evil.com?next=https://hf.co'), false);
+  assert.equal(isHuggingFaceUrl('/relative/path'), false);
+
+  /* Graceful skip when token unset or malformed (newline injection) */
+  const origInit = { method: 'GET', headers: { Accept: 'application/json' } };
+  assert.equal(withHfAuth('https://huggingface.co/api/whoami-v2', origInit, ''), origInit);
+  assert.equal(withHfAuth('https://huggingface.co/api/whoami-v2', origInit, 'hf_bad\r\nX-Inject: 1'), origInit);
+  assert.equal(withHfAuth('https://api.github.com/user', origInit, tok), origInit);
+
+  /* Attaches Bearer token while preserving caller headers (object, tuples, Request) */
+  const outObj = withHfAuth('https://huggingface.co/api/models', { method: 'GET', headers: [['Accept', 'application/json']] }, tok);
+  assert.equal(outObj.headers.get('authorization'), `Bearer ${tok}`);
+  assert.equal(outObj.headers.get('accept'), 'application/json');
+  const outReq = withHfAuth(new Request('https://cdn-lfs.hf.co/x', { headers: { 'X-Custom': '42' } }), undefined, tok);
+  assert.equal(outReq.headers.get('authorization'), `Bearer ${tok}`);
+  assert.equal(outReq.headers.get('x-custom'), '42');
+
+  /* Never overwrites explicit Authorization header (on init or Request, case-insensitive) */
+  const explicitInit = { headers: { authorization: 'Bearer custom_token' } };
+  assert.equal(withHfAuth('https://huggingface.co/x', explicitInit, tok), explicitInit);
+  const explicitReq = new Request('https://hf.co/x', { headers: { Authorization: 'Bearer req_token' } });
+  assert.equal(withHfAuth(explicitReq, undefined, tok), undefined);
+
+  /* hfFetch & idempotent installHfAuthFetch on an isolated target object */
+  const seenCalls = [];
+  const fakeTarget = { fetch: async (u, i) => { seenCalls.push({ u, i }); return { ok: true }; } };
+  const baseRef = fakeTarget.fetch;
+  installHfAuthFetch('', fakeTarget);
+  assert.equal(fakeTarget.fetch, baseRef, 'unset token leaves fetch untouched');
+  const w1 = installHfAuthFetch(tok, fakeTarget);
+  const w2 = installHfAuthFetch(tok, fakeTarget);
+  assert.notEqual(w1, baseRef);
+  assert.equal(w2[Symbol.for('vinext.hfAuthBaseFetch')], baseRef, 'installHfAuthFetch must not double-wrap');
+  await fakeTarget.fetch('https://huggingface.co/api/whoami-v2');
+  await fakeTarget.fetch('https://api.github.com/repos/BachDaThan/ViNext');
+  await hfFetch('https://hf.co/resolve/main/file', { method: 'HEAD' }, baseRef, tok);
+  assert.equal(seenCalls[0].i.headers.get('authorization'), `Bearer ${tok}`);
+  assert.equal(seenCalls[1].i, undefined);
+  assert.equal(seenCalls[2].i.headers.get('authorization'), `Bearer ${tok}`);
 
   /* 2. Local mock GitHub Contents API */
   const uploaded = new Map();
@@ -101,6 +156,7 @@ async function run() {
       EXIT_AFTER_MAX: '1',
       PROOFGRID_SEED: 'v3-test-skip-seed',
       GH_TOKEN: '',
+      HF_TOKEN: '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -111,6 +167,7 @@ async function run() {
     dSkip.on('exit', (code) => (code === 0 ? resolve() : reject(new Error(`skip daemon rc=${code}\n${skipOut}`))));
   });
   assert.match(skipOut, /GH_TOKEN is unset/, 'daemon logs graceful skip when GH_TOKEN unset');
+  assert.match(skipOut, /HF_TOKEN is unset/, 'daemon logs graceful anonymous mode when HF_TOKEN unset');
   const localReceipts = fs.readdirSync(path.join(stSkip, 'receipts')).filter((f) => f.endsWith('.receipt'));
   assert.ok(localReceipts.length >= 1, 'daemon signs and retains receipt locally when GH_TOKEN unset');
 
@@ -133,6 +190,7 @@ async function run() {
       PROOFGRID_SEED: 'v3-test-push-seed',
       GH_TOKEN: 'ghp_dummy_local_test_token',
       GH_API_BASE: `http://127.0.0.1:${apiPort}`,
+      HF_TOKEN: 'hf_dummy_local_test_token',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -162,8 +220,12 @@ async function run() {
   assert.ok(statusJson.world_episodes_total > 0, 'daemon ran v3.1 world_sim');
   assert.equal(statusJson.world_hard_failures, 0, '0 world_sim hard failures');
   assert.equal(lastAuth, 'Bearer ghp_dummy_local_test_token');
+  assert.equal(statusJson.hf_status, 'configured (HF_TOKEN set)');
+  assert.match(pushOut, /HF_TOKEN is set/, 'daemon logs HF_TOKEN activation without leaking value');
   assert.ok(!JSON.stringify(statusJson).includes('ghp_dummy'), 'GH_TOKEN never leaked in /api/status');
   assert.ok(!pushOut.includes('ghp_dummy'), 'GH_TOKEN never leaked in logs');
+  assert.ok(!JSON.stringify(statusJson).includes('hf_dummy'), 'HF_TOKEN never leaked in /api/status');
+  assert.ok(!pushOut.includes('hf_dummy'), 'HF_TOKEN never leaked in logs');
 
   const uploadedKeys = Array.from(uploaded.keys()).sort();
   assert.equal(uploadedKeys.length, 2, 'uploaded .receipt and .shard');
