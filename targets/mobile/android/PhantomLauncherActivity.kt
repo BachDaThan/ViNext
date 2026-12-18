@@ -36,6 +36,7 @@ import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -237,7 +238,7 @@ class PhantomLauncherActivity : Activity(), SensorEventListener {
 
     private fun buildUi(deviceProfile: IntArray?) {
         val scroll = ScrollView(this).apply {
-            fillViewport = true
+            setFillViewport(true)
             clipToPadding = false
             setBackgroundColor(colorBackground)
         }
@@ -246,8 +247,8 @@ class PhantomLauncherActivity : Activity(), SensorEventListener {
             setPadding(dp(18), dp(18), dp(18), dp(32))
             setBackgroundColor(colorBackground)
         }
-        scroll.addView(rootContent, ScrollView.LayoutParams(
-            ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT
+        scroll.addView(rootContent, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT
         ))
         setContentView(scroll)
 
@@ -653,7 +654,7 @@ class PhantomLauncherActivity : Activity(), SensorEventListener {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
                 android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         } else {
-            singleLine = true
+            setSingleLine(true)
             inputType = android.text.InputType.TYPE_CLASS_TEXT
         }
     }
