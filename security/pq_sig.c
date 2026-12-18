@@ -1,5 +1,7 @@
-/* Hash-based Post-Quantum Signature (WOTS+ w=16 + Merkle Tree, SHA3-256) */
+/* Hash-based Post-Quantum Signature (WOTS+ w=16 + Merkle Tree, SHA3-256)
+ * & FIPS 205 SLH-DSA-SHAKE-128f — Constant-time signing & zeroization (v5.0). */
 #include "security.h"
+#include "ct.h"
 #include <string.h>
 
 static void wots_chain(uint8_t out[32], const uint8_t in[32], const uint8_t pub_seed[32],
@@ -15,6 +17,28 @@ static void wots_chain(uint8_t out[32], const uint8_t in[32], const uint8_t pub_
         memset(buf + 70, 0, 6);
         sha3_256(buf, sizeof(buf), out);
     }
+    ct_memzero(buf, sizeof(buf));
+}
+
+/* Constant-time WOTS+ chain from 0: always executes all 15 hashes, capturing at target. */
+static void wots_chain_ct(uint8_t out[32], const uint8_t in[32], const uint8_t pub_seed[32],
+                          uint32_t leaf, uint32_t chain_i, uint32_t target) {
+    uint8_t cur[32], buf[32 + 32 + 12];
+    memcpy(cur, in, 32);
+    memcpy(out, in, 32);
+    memcpy(buf + 32, pub_seed, 32);
+    for (uint32_t s = 0; s < 15u; s++) {
+        memcpy(buf, cur, 32);
+        buf[64] = (uint8_t)leaf; buf[65] = (uint8_t)(leaf >> 8);
+        buf[66] = (uint8_t)chain_i; buf[67] = (uint8_t)(chain_i >> 8);
+        buf[68] = (uint8_t)s; buf[69] = 0x57;
+        memset(buf + 70, 0, 6);
+        sha3_256(buf, sizeof(buf), cur);
+        uint8_t hit = (uint8_t)ct_u32_eq_mask(s + 1u, target);
+        ct_cmov_bytes(out, cur, 32, hit);
+    }
+    ct_memzero(cur, sizeof(cur));
+    ct_memzero(buf, sizeof(buf));
 }
 
 static void wots_sk_elem(const uint8_t sk_seed[32], uint32_t leaf, uint32_t i, uint8_t out[32]) {
@@ -24,6 +48,7 @@ static void wots_sk_elem(const uint8_t sk_seed[32], uint32_t leaf, uint32_t i, u
     buf[34] = (uint8_t)i;    buf[35] = (uint8_t)(i >> 8);
     buf[36] = 0x53; buf[37] = 0x4b; buf[38] = 0; buf[39] = 0;
     sha3_256(buf, sizeof(buf), out);
+    ct_memzero(buf, sizeof(buf));
 }
 
 static void wots_digits(const uint8_t digest[32], uint8_t dig[WOTS_LEN]) {
@@ -45,6 +70,7 @@ static void wots_leaf_pk(const uint8_t sk_seed[32], const uint8_t pub_seed[32], 
         wots_chain(all + i * 32, sk, pub_seed, leaf, i, 0, 15);
     }
     sha3_256(all, sizeof(all), pk);
+    ct_memzero(sk, sizeof(sk));
 }
 
 static void merkle_parent(const uint8_t l[32], const uint8_t r[32], const uint8_t pub_seed[32],
@@ -86,15 +112,18 @@ int xmss_sign(xmss_key_t *key, const uint8_t *msg, size_t len, xmss_sig_t *sig) 
     sig->idx = idx;
     for (uint32_t i = 0; i < WOTS_LEN; i++) {
         wots_sk_elem(key->sk_seed, idx, i, sk);
-        wots_chain(sig->wots_sig[i], sk, key->pub_seed, idx, i, 0, dig[i]);
+        wots_chain_ct(sig->wots_sig[i], sk, key->pub_seed, idx, i, dig[i]);
     }
     uint8_t tree[XMSS_H + 1][XMSS_LEAVES][32];
     build_tree(key->sk_seed, key->pub_seed, tree);
     uint32_t cur = idx;
     for (int lv = 0; lv < XMSS_H; lv++) {
-        memcpy(sig->auth_path[lv], tree[lv][cur ^ 1u], 32);
+        size_t cnt = (size_t)(XMSS_LEAVES >> lv);
+        ct_select_node(sig->auth_path[lv], &tree[lv][0][0], cnt, 32, cur ^ 1u);
         cur >>= 1;
     }
+    ct_memzero(sk, sizeof(sk));
+    ct_memzero(tree, sizeof(tree));
     return 0;
 }
 
@@ -110,13 +139,14 @@ int xmss_verify(const uint8_t root[32], const uint8_t pub_seed[32],
     sha3_256(all, sizeof(all), node);
     uint32_t cur = sig->idx;
     for (int lv = 0; lv < XMSS_H; lv++) {
-        if (cur & 1u) merkle_parent(sig->auth_path[lv], node, pub_seed, lv + 1, cur >> 1, node);
-        else          merkle_parent(node, sig->auth_path[lv], pub_seed, lv + 1, cur >> 1, node);
+        uint8_t l[32], r[32];
+        memcpy(l, node, 32);
+        memcpy(r, sig->auth_path[lv], 32);
+        ct_cswap_bytes(l, r, 32, (uint8_t)ct_u32_nz_mask(cur & 1u));
+        merkle_parent(l, r, pub_seed, lv + 1, cur >> 1, node);
         cur >>= 1;
     }
-    uint8_t diff = 0;
-    for (int i = 0; i < 32; i++) diff |= (uint8_t)(node[i] ^ root[i]);
-    return diff == 0;
+    return ct_memeq(node, root, 32);
 }
 
 /* =========================================================================
@@ -174,6 +204,7 @@ static void slh_prf(const uint8_t pk_seed[SLH_N], const uint8_t sk_seed[SLH_N],
     memcpy(buf + SLH_N, adrs, 32);
     memcpy(buf + SLH_N + 32, sk_seed, SLH_N);
     shake256(buf, sizeof(buf), out, SLH_N);
+    ct_memzero(buf, sizeof(buf));
 }
 
 static void slh_f(const uint8_t pk_seed[SLH_N], const uint8_t adrs[32],
@@ -217,6 +248,7 @@ static int slh_shake_mp(const uint8_t *prefix, size_t plen,
     buf[plen + 1] = 0x00;
     if (mlen > 0) memcpy(buf + plen + 2, msg, mlen);
     shake256(buf, total, out, out_len);
+    ct_memzero(buf, total);
     if (buf != stk) free(buf);
     return 0;
 }
@@ -240,6 +272,22 @@ static void slh_chain(const uint8_t x[SLH_N], uint32_t i, uint32_t s,
         slh_f(pk_seed, adrs, tmp, tmp);
     }
     memcpy(out, tmp, SLH_N);
+    ct_memzero(tmp, sizeof(tmp));
+}
+
+/* Constant-time WOTS+ chain from 0: executes all 15 slh_f calls regardless of target. */
+static void slh_chain_ct(const uint8_t x[SLH_N], uint32_t target,
+                         const uint8_t pk_seed[SLH_N], uint8_t adrs[32], uint8_t out[SLH_N]) {
+    uint8_t tmp[SLH_N];
+    memcpy(tmp, x, SLH_N);
+    memcpy(out, x, SLH_N);
+    for (uint32_t j = 0; j < 15u; j++) {
+        adrs_set_hash(adrs, j);
+        slh_f(pk_seed, adrs, tmp, tmp);
+        uint8_t hit = (uint8_t)ct_u32_eq_mask(j + 1u, target);
+        ct_cmov_bytes(out, tmp, SLH_N, hit);
+    }
+    ct_memzero(tmp, sizeof(tmp));
 }
 
 static void slh_wots_msg(const uint8_t m[SLH_N], uint32_t msg[SLH_LEN]) {
@@ -263,6 +311,7 @@ static void slh_wots_pkgen(const uint8_t sk_seed[SLH_N], const uint8_t pk_seed[S
         slh_prf(pk_seed, sk_seed, sk_a, sk_i);
         adrs_set_chain(h_a, i);
         slh_chain(sk_i, 0, 15, pk_seed, h_a, tmp + i * SLH_N);
+        ct_memzero(sk_i, sizeof(sk_i));
     }
     memcpy(pk_a, adrs, 32); adrs_set_type(pk_a, ADRS_WOTS_PK); adrs_copy_kp(pk_a, adrs);
     slh_tlen(pk_seed, pk_a, tmp, SLH_LEN, pk);
@@ -281,8 +330,10 @@ static void slh_wots_sign(const uint8_t m[SLH_N], const uint8_t sk_seed[SLH_N],
         adrs_set_chain(sk_a, i);
         slh_prf(pk_seed, sk_seed, sk_a, sk_i);
         adrs_set_chain(h_a, i);
-        slh_chain(sk_i, 0, msg[i], pk_seed, h_a, sig_out + i * SLH_N);
+        slh_chain_ct(sk_i, msg[i], pk_seed, h_a, sig_out + i * SLH_N);
+        ct_memzero(sk_i, sizeof(sk_i));
     }
+    ct_memzero(msg, sizeof(msg));
 }
 
 static void slh_wots_pk_from_sig(const uint8_t *sig, const uint8_t m[SLH_N],
@@ -317,7 +368,7 @@ static void slh_xmss_tree(const uint8_t sk_seed[SLH_N], const uint8_t pk_seed[SL
     for (uint32_t z = 0; z < SLH_HP_VAL; z++) {
         if (want_idx >= 0 && auth_out) {
             uint32_t sib = ((uint32_t)want_idx >> z) ^ 1u;
-            memcpy(auth_out + z * SLH_N, lvl[sib], SLH_N);
+            ct_select_node(auth_out + z * SLH_N, &lvl[0][0], cnt, SLH_N, sib);
         }
         adrs_set_type(a, ADRS_TREE);
         adrs_set_height(a, z + 1);
@@ -328,6 +379,7 @@ static void slh_xmss_tree(const uint8_t sk_seed[SLH_N], const uint8_t pk_seed[SL
         cnt /= 2;
     }
     memcpy(root_out, lvl[0], SLH_N);
+    ct_memzero(lvl, sizeof(lvl));
 }
 
 static void slh_xmss_pk_from_sig(uint32_t idx, const uint8_t *sig_xmss,
@@ -343,8 +395,11 @@ static void slh_xmss_pk_from_sig(uint32_t idx, const uint8_t *sig_xmss,
     for (uint32_t k = 0; k < SLH_HP_VAL; k++) {
         adrs_set_height(a, k + 1);
         adrs_set_index(a, idx >> (k + 1));
-        if (((idx >> k) & 1u) == 0) slh_h(pk_seed, a, node, auth + k * SLH_N, node);
-        else                        slh_h(pk_seed, a, auth + k * SLH_N, node, node);
+        uint8_t l[SLH_N], r[SLH_N];
+        memcpy(l, node, SLH_N);
+        memcpy(r, auth + k * SLH_N, SLH_N);
+        ct_cswap_bytes(l, r, SLH_N, (uint8_t)ct_u32_nz_mask((idx >> k) & 1u));
+        slh_h(pk_seed, a, l, r, node);
     }
     memcpy(root_out, node, SLH_N);
 }
@@ -361,23 +416,30 @@ static void slh_fors_skgen(const uint8_t sk_seed[SLH_N], const uint8_t pk_seed[S
 
 static void slh_fors_tree(const uint8_t sk_seed[SLH_N], const uint8_t pk_seed[SLH_N],
                           const uint8_t base_adrs[32], uint32_t tree_idx,
-                          uint32_t leaf_idx, uint8_t *auth_out, uint8_t root_out[SLH_N]) {
+                          uint32_t leaf_idx, uint8_t *sk_out,
+                          uint8_t *auth_out, uint8_t root_out[SLH_N]) {
     enum { FL = 1 << SLH_A_VAL };
     uint8_t lvl[FL][SLH_N];
     uint8_t a[32];
     memcpy(a, base_adrs, 32);
     uint32_t off = tree_idx * FL;
+    if (sk_out) memset(sk_out, 0, SLH_N);
     for (uint32_t i = 0; i < FL; i++) {
         uint8_t sk_i[SLH_N];
         slh_fors_skgen(sk_seed, pk_seed, a, off + i, sk_i);
+        if (sk_out) {
+            uint8_t hit = (uint8_t)ct_u32_eq_mask(i, leaf_idx);
+            ct_cmov_bytes(sk_out, sk_i, SLH_N, hit);
+        }
         adrs_set_height(a, 0);
         adrs_set_index(a, off + i);
         slh_f(pk_seed, a, sk_i, lvl[i]);
+        ct_memzero(sk_i, sizeof(sk_i));
     }
     uint32_t cnt = FL;
     for (uint32_t z = 0; z < SLH_A_VAL; z++) {
         uint32_t sib = (leaf_idx >> z) ^ 1u;
-        memcpy(auth_out + z * SLH_N, lvl[sib], SLH_N);
+        ct_select_node(auth_out + z * SLH_N, &lvl[0][0], cnt, SLH_N, sib);
         adrs_set_height(a, z + 1);
         for (uint32_t i = 0; i < cnt / 2; i++) {
             adrs_set_index(a, (off >> (z + 1)) + i);
@@ -386,6 +448,7 @@ static void slh_fors_tree(const uint8_t sk_seed[SLH_N], const uint8_t pk_seed[SL
         cnt /= 2;
     }
     memcpy(root_out, lvl[0], SLH_N);
+    ct_memzero(lvl, sizeof(lvl));
 }
 
 static void slh_fors_sign_and_pk(const uint8_t md[25], const uint8_t sk_seed[SLH_N],
@@ -396,14 +459,13 @@ static void slh_fors_sign_and_pk(const uint8_t md[25], const uint8_t sk_seed[SLH
     uint8_t roots[SLH_K_VAL * SLH_N];
     uint8_t *p = sig_fors;
     for (uint32_t i = 0; i < SLH_K_VAL; i++) {
-        slh_fors_skgen(sk_seed, pk_seed, adrs, i * (1u << SLH_A_VAL) + idxs[i], p);
-        p += SLH_N;
-        slh_fors_tree(sk_seed, pk_seed, adrs, i, idxs[i], p, roots + i * SLH_N);
-        p += SLH_A_VAL * SLH_N;
+        slh_fors_tree(sk_seed, pk_seed, adrs, i, idxs[i], p, p + SLH_N, roots + i * SLH_N);
+        p += (1 + SLH_A_VAL) * SLH_N;
     }
     uint8_t pk_a[32];
     memcpy(pk_a, adrs, 32); adrs_set_type(pk_a, ADRS_FORS_ROOTS); adrs_copy_kp(pk_a, adrs);
     slh_tlen(pk_seed, pk_a, roots, SLH_K_VAL, pk_out);
+    ct_memzero(idxs, sizeof(idxs));
 }
 
 static void slh_fors_pk_from_sig(const uint8_t *sig_fors, const uint8_t md[25],
@@ -426,8 +488,11 @@ static void slh_fors_pk_from_sig(const uint8_t *sig_fors, const uint8_t md[25],
             adrs_set_height(a, j + 1);
             gidx >>= 1;
             adrs_set_index(a, gidx);
-            if (((idxs[i] >> j) & 1u) == 0) slh_h(pk_seed, a, node, p + j * SLH_N, node);
-            else                            slh_h(pk_seed, a, p + j * SLH_N, node, node);
+            uint8_t l[SLH_N], r[SLH_N];
+            memcpy(l, node, SLH_N);
+            memcpy(r, p + j * SLH_N, SLH_N);
+            ct_cswap_bytes(l, r, SLH_N, (uint8_t)ct_u32_nz_mask((idxs[i] >> j) & 1u));
+            slh_h(pk_seed, a, l, r, node);
         }
         p += SLH_A_VAL * SLH_N;
         memcpy(roots + i * SLH_N, node, SLH_N);
@@ -466,7 +531,10 @@ int slh_sign(const slh_sk_t *sk, const uint8_t *opt_rand,
     memcpy(prf_in, sk_prf, SLH_N);
     memcpy(prf_in + SLH_N, rnd, SLH_N);
     uint8_t *R = sig->raw;
-    if (slh_shake_mp(prf_in, sizeof(prf_in), msg, msg_len, R, SLH_N) != 0) return -1;
+    if (slh_shake_mp(prf_in, sizeof(prf_in), msg, msg_len, R, SLH_N) != 0) {
+        ct_memzero(prf_in, sizeof(prf_in));
+        return -1;
+    }
 
     uint8_t hmsg_in[3 * SLH_N];
     memcpy(hmsg_in, R, SLH_N);
@@ -505,6 +573,12 @@ int slh_sign(const slh_sk_t *sk, const uint8_t *opt_rand,
         idx_leaf = (uint32_t)(idx_tree & (SLH_LEAVES - 1u));
         idx_tree >>= SLH_HP_VAL;
     }
+    ct_memzero(prf_in, sizeof(prf_in));
+    ct_memzero(hmsg_in, sizeof(hmsg_in));
+    ct_memzero(digest, sizeof(digest));
+    ct_memzero(pk_fors, sizeof(pk_fors));
+    ct_memzero(root, sizeof(root));
+    ct_memzero(adrs, sizeof(adrs));
     return 0;
 }
 
@@ -545,7 +619,5 @@ int slh_verify(const slh_pk_t *pk, const uint8_t *msg, size_t msg_len,
         idx_leaf = (uint32_t)(idx_tree & (SLH_LEAVES - 1u));
         idx_tree >>= SLH_HP_VAL;
     }
-    uint8_t diff = 0;
-    for (int i = 0; i < SLH_N; i++) diff |= (uint8_t)(node[i] ^ pk_root[i]);
-    return diff == 0;
+    return ct_memeq(node, pk_root, SLH_N);
 }

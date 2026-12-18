@@ -1,0 +1,10 @@
+{
+  "name": "kv_compressed",
+  "version": "0.5.0",
+  "spdx": "MIT",
+  "entry": "kv_compressed.vn",
+  "sha3_256": "76457358118cbdd4c986571c5e26dc4cc9e644f7cf0f5284cfabc7faa61d9b88",
+  "bytes": 5782,
+  "skill_tokens": 15,
+  "sig_alg": "SLH-DSA-SHAKE-128f"
+}

@@ -17,6 +17,95 @@ case "$cmd" in
     setup|install)
         make -C "$ROOT" all test
         ;;
+    init)
+        dir="${1:-.}"
+        mkdir -p "$dir"
+        if [ ! -f "$dir/main.vn" ]; then
+            cat > "$dir/main.vn" <<'VNEOF'
+// ViNext v5.0 starter (0-libc native ELF64)
+// Compile: ./vinext run main.vn  |  Emit C11: ./vinext emit main.vn --emit c -o main.c
+fn main() {
+    print_str("Hello from ViNext v5.0 CSEL!\n");
+    return 0;
+}
+VNEOF
+        fi
+        if [ ! -f "$dir/vinext.json" ]; then
+            cat > "$dir/vinext.json" <<VNEOF
+{
+  "name": "$(basename "$(cd "$dir" && pwd)")",
+  "version": "0.1.0",
+  "vinext": "5.0.0",
+  "entry": "main.vn",
+  "dependencies": {}
+}
+VNEOF
+        fi
+        echo "[vinext] initialized project in $dir"
+        ;;
+    check)
+        ensure_build
+        src="${1:?Usage: ./vinext check <file.vn|file.vnw>}"
+        tmp="$(mktemp "$ROOT/build/.chk_XXXXXX")"
+        trap 'rm -f "$tmp"' EXIT
+        extra=(--stats)
+        [[ "$src" == *.vnw ]] && extra+=(--wire)
+        "$ROOT/build/genesis_compiler" "$src" -o "$tmp" "${extra[@]}"
+        ;;
+    doctor)
+        echo "=== ViNext v5.0 Doctor ==="
+        for b in gcc g++ node python3 openssl readelf objdump zip rustc wasm-tools wasmtime docker qemu-arm; do
+            if command -v "$b" >/dev/null 2>&1; then
+                echo "  [OK]   $b ($(command -v "$b"))"
+            else
+                echo "  [MISS] $b"
+            fi
+        done
+        if [ -x "$ROOT/build/genesis_compiler" ]; then
+            echo "  [OK]   genesis_compiler ($(wc -c < "$ROOT/build/genesis_compiler") B): $("$ROOT/build/genesis_compiler" --version)"
+        else
+            echo "  [MISS] build/genesis_compiler (run: ./vinext setup)"
+        fi
+        [ -f "$ROOT/packages/index.json" ] && echo "  [OK]   packages/index.json" || echo "  [MISS] packages/index.json"
+        ;;
+    emit)
+        ensure_build
+        src="${1:?Usage: ./vinext emit <file.vn> --emit <c|rust|ts|wasi> [-o out]}"
+        shift
+        tgt="c"; out=""
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --emit|--target|-t) tgt="$2"; shift 2 ;;
+                -o|--out) out="$2"; shift 2 ;;
+                c|rust|rs|ts|wasi|wit) tgt="$1"; shift ;;
+                *) out="$1"; shift ;;
+            esac
+        done
+        ext="$tgt"; [ "$tgt" = "rust" ] && ext="rs"; [ "$tgt" = "wasi" ] && ext="wit"
+        [ -z "$out" ] && out="${src%.*}.$ext"
+        exec "$ROOT/build/vinext_v4_tool" emit "$src" "$tgt" "$out"
+        ;;
+    get)
+        ensure_build
+        pkg="${1:?Usage: ./vinext get <package> [--from dir] [--dest dir]}"
+        shift
+        exec node "$ROOT/scripts/harvest_lib.mjs" get "$pkg" "$@"
+        ;;
+    harvest)
+        ensure_build
+        exec node "$ROOT/scripts/open_harvester.mjs" "$@"
+        ;;
+    forge)
+        ensure_build
+        exec node "$ROOT/scripts/forge_library.mjs" "$@"
+        ;;
+    autophagy)
+        ensure_build
+        exec node "$ROOT/scripts/harvest_lib.mjs" "$@"
+        ;;
+    evolve-grammar)
+        exec node "$ROOT/scripts/evolve_grammar.mjs" "$@"
+        ;;
     build)
         ensure_build
         src="${1:?Usage: ./vinext build <file.vn|file.vnw> [output] [flags...]}"
@@ -48,7 +137,7 @@ case "$cmd" in
         ensure_build
         exec "$ROOT/build/vinext_v4_tool" vericode "$@"
         ;;
-    cov|liquid-emit|ffi-exports|sign-file|verify-file)
+    cov|liquid-emit|ffi-exports|sign-file|verify-file|sha3-file|anti-unify|kg-add|kg-query|hdc-sim|bitnet-ref)
         ensure_build
         exec "$ROOT/build/vinext_v4_tool" "$cmd" "$@"
         ;;
@@ -124,16 +213,26 @@ case "$cmd" in
         exec make -C "$ROOT" test
         ;;
     version|--version|-v)
-        echo "ViNext 4.0.0 (genesis 0.4.0-vinext)"
+        echo "ViNext 5.0.0 (genesis 0.5.0-vinext)"
         ;;
     *)
         cat <<'EOF'
-ViNext v4.0 — Living Formal Organism & AI-Native CLI
-  ./vinext setup                        Build & verify the entire v4.0 stack (1 command)
+ViNext v5.0 — Cognitive Self-Evolving Language (CSEL) CLI
+  ./vinext setup                        Build & verify the entire v5.0 stack (1 command)
+  ./vinext init [dir]                   Scaffold a new ViNext v5.0 project (main.vn + vinext.json)
+  ./vinext check <file.vn|.vnw>         Syntax/compile check with --stats (no output left behind)
+  ./vinext doctor                       Inspect local toolchain & ViNext runtime readiness
   ./vinext run <file.vn|.vnw>           Compile & execute ViNext / V-Wire (zero libc)
-  ./vinext build <file.vn|.vnw> [out]   Compile to standalone ELF64 (--wire --heal --tiny)
+  ./vinext build <file.vn|.vnw> [out]   Compile to standalone ELF64 (--wire --heal --tiny --stats)
+  ./vinext emit <f.vn> --emit <t> -o o  Transpile AST to c | rust | ts | wasi (WASI 0.3 + Wasm)
+  ./vinext get <pkg>                    Verify SLH-DSA-SHAKE-128f + SHA3-256 & install package
+  ./vinext harvest [--live]             Autonomous SPDX-firewall harvester + DG-Miner -> HDC KG
+  ./vinext forge [--inject-bug-demo]    SACTOR diff-fuzz forge vs gcc + CRC gate + SLH-DSA sign
+  ./vinext autophagy                    E-Graph + HDC clone scan & signed package index rebuild
+  ./vinext evolve-grammar               Mine DSL motifs -> grammar/dsl_registry.json + GBNF
+  ./vinext kg-query <db> <q> [hops]     Query HDC FlashDB v2 Knowledge Graph (1-3 hops)
   ./vinext fmt --wire|--vi|--check-iso  Lossless VI <-> V-Wire formatter (same ELF64 SHA-256)
-  ./vinext mcp                          Start native MCP stdio server (12 tools, GBNF, slicer)
+  ./vinext mcp                          Start native MCP stdio server (16 tools, 8 resources)
   ./vinext verify <file.vn>             Dual-track vericoding (@intent/@require/@ensure + SMT)
   ./vinext cov <orig_hex> <cand_hex>    Smocq-CoV x86-64 binary equivalence check
   ./vinext liquid-emit <op> <prefix>    Emit WGSL (WebGPU) + Wasm 1.0 parallel kernel

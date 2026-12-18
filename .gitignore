@@ -15,3 +15,5 @@ genesis_stage*
 *.log
 __pycache__/
 node_modules/
+
+.vinext/

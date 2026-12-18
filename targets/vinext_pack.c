@@ -176,7 +176,7 @@ int main(int argc, char **argv) {
     snprintf(mf_path, sizeof(mf_path), "%s/build-manifest.json", out_dir);
     FILE *mf = fopen(mf_path, "wb");
     if (!mf) { perror("manifest"); return 1; }
-    fprintf(mf, "{\n  \"version\": \"4.0.0-vinext\",\n"
+    fprintf(mf, "{\n  \"version\": \"5.0.0-vinext\",\n"
                 "  \"futamura_cogen\": {\"name\":\"%s\",\"nodes_before\":%d,\"nodes_after\":%d,\"folded_branches\":%d},\n"
                 "  \"artifacts\": [\n",
                 cogen_rep.name, cogen_rep.nodes_before, cogen_rep.nodes_after, cogen_rep.folded_branches);

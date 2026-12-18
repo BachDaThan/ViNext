@@ -1,0 +1,184 @@
+// ViNext v5.0 Cross-Bred Library: Compressed Key-Value Store (lz_codec + kv_store)
+// SPDX-License-Identifier: MIT
+// Autophagy synthesis: stores payloads prefixed with 1-byte flag (0=raw, 1=RLE/LZ compressed)
+// inside an open-addressing hash map (FNV-1a 64-bit). Zero external libc.
+
+const KVZ_SLOTS = 64;
+const KVZ_SLOT_SZ = 32; // [0]=kptr [8]=klen [16]=vptr [24]=vlen
+
+fn kvz_mmap(sz) {
+    return syscall6(9, 0, sz, 3, 34, -1, 0);
+}
+
+fn kvz_fnv(p, n) {
+    let h = 1469598103934665603;
+    let i = 0;
+    while (i < n) {
+        h = (h ^ load8(p + i)) * 1099511628211;
+        i += 1;
+    }
+    return h;
+}
+
+fn kvz_eq(a, al, b, bl) {
+    if (al != bl) { return 0; }
+    let i = 0;
+    while (i < al) {
+        if (load8(a + i) != load8(b + i)) { return 0; }
+        i += 1;
+    }
+    return 1;
+}
+
+// PackBits-style run-length encoder: header >= 128 => repeat next byte (257 - hdr) times;
+// header < 128 => copy next (hdr + 1) literal bytes. Returns encoded len or -1.
+fn kvz_rle_enc(src, n, dst, cap) {
+    let i = 0;
+    let o = 0;
+    while (i < n) {
+        let b = load8(src + i);
+        let run = 1;
+        while (i + run < n && run < 128 && load8(src + i + run) == b) { run += 1; }
+        if (run >= 3) {
+            if (o + 2 > cap) { return -1; }
+            store8(dst + o, 257 - run);
+            store8(dst + o + 1, b);
+            o += 2;
+            i += run;
+        } else {
+            let start = i;
+            let lit = 0;
+            while (i < n && lit < 128) {
+                if (i + 2 < n && load8(src + i) == load8(src + i + 1) && load8(src + i) == load8(src + i + 2)) {
+                    break;
+                }
+                i += 1;
+                lit += 1;
+            }
+            if (o + 1 + lit > cap) { return -1; }
+            store8(dst + o, lit - 1);
+            o += 1;
+            let k = 0;
+            while (k < lit) { store8(dst + o + k, load8(src + start + k)); k += 1; }
+            o += lit;
+        }
+    }
+    return o;
+}
+
+fn kvz_rle_dec(src, n, dst, cap) {
+    let i = 0;
+    let o = 0;
+    while (i < n) {
+        let hdr = load8(src + i);
+        i += 1;
+        if (hdr >= 128) {
+            if (i >= n) { return -1; }
+            let cnt = 257 - hdr;
+            let b = load8(src + i);
+            i += 1;
+            if (o + cnt > cap) { return -1; }
+            let k = 0;
+            while (k < cnt) { store8(dst + o + k, b); k += 1; }
+            o += cnt;
+        } else {
+            let cnt = hdr + 1;
+            if (i + cnt > n || o + cnt > cap) { return -1; }
+            let k = 0;
+            while (k < cnt) { store8(dst + o + k, load8(src + i + k)); k += 1; }
+            i += cnt;
+            o += cnt;
+        }
+    }
+    return o;
+}
+
+// Allocate store: 4096 B table + 65536 B arena (header at [0..16]: arena, arena_pos, arena_cap, count)
+fn kvz_new() {
+    let st = kvz_mmap(4096 + 65536);
+    if (st <= 0) { return 0; }
+    store64(st + 0, st + 4096);
+    store64(st + 8, 0);
+    store64(st + 16, 65536);
+    store64(st + 24, 0);
+    return st;
+}
+
+fn kvz_alloc(st, n) {
+    let pos = load64(st + 8);
+    let cap = load64(st + 16);
+    if (pos + n > cap) { return 0; }
+    store64(st + 8, pos + n);
+    return load64(st + 0) + pos;
+}
+
+// Insert/update key -> val (auto-compresses if RLE shrinks payload). Returns stored byte count or -1.
+fn kvz_put(st, k, kl, v, vl) {
+    if (st == 0 || kl <= 0 || vl < 0 || vl > 8192) { return -1; }
+    let idx = kvz_fnv(k, kl) & (KVZ_SLOTS - 1);
+    let probe = 0;
+    let slot = -1;
+    while (probe < KVZ_SLOTS) {
+        let s = (idx + probe) & (KVZ_SLOTS - 1);
+        let sp = st + 64 + s * KVZ_SLOT_SZ;
+        let ek = load64(sp);
+        if (ek == 0) { slot = sp; break; }
+        if (kvz_eq(ek, load64(sp + 8), k, kl)) { slot = sp; break; }
+        probe += 1;
+    }
+    if (slot < 0) { return -1; }
+    let scratch = st + 2560; // 1536 B temp scratch for small payloads
+    let use_rle = 0;
+    let clen = -1;
+    if (vl >= 16 && vl <= 1024) {
+        clen = kvz_rle_enc(v, vl, scratch, 1500);
+        if (clen > 0 && clen < vl) { use_rle = 1; }
+    }
+    let kp = kvz_alloc(st, kl);
+    if (kp == 0) { return -1; }
+    let i = 0;
+    while (i < kl) { store8(kp + i, load8(k + i)); i += 1; }
+    let store_len = vl + 1;
+    if (use_rle != 0) { store_len = clen + 1; }
+    let vp = kvz_alloc(st, store_len);
+    if (vp == 0) { return -1; }
+    store8(vp, use_rle);
+    if (use_rle != 0) {
+        i = 0; while (i < clen) { store8(vp + 1 + i, load8(scratch + i)); i += 1; }
+    } else {
+        i = 0; while (i < vl) { store8(vp + 1 + i, load8(v + i)); i += 1; }
+    }
+    if (load64(slot) == 0) { store64(st + 24, load64(st + 24) + 1); }
+    store64(slot + 0, kp);
+    store64(slot + 8, kl);
+    store64(slot + 16, vp);
+    store64(slot + 24, store_len);
+    return store_len;
+}
+
+// Retrieve and transparently decompress value. Returns decoded length or -1 if missing/error.
+fn kvz_get(st, k, kl, dst, cap) {
+    if (st == 0 || kl <= 0) { return -1; }
+    let idx = kvz_fnv(k, kl) & (KVZ_SLOTS - 1);
+    let probe = 0;
+    while (probe < KVZ_SLOTS) {
+        let s = (idx + probe) & (KVZ_SLOTS - 1);
+        let sp = st + 64 + s * KVZ_SLOT_SZ;
+        let ek = load64(sp);
+        if (ek == 0) { return -1; }
+        if (kvz_eq(ek, load64(sp + 8), k, kl)) {
+            let vp = load64(sp + 16);
+            let sl = load64(sp + 24);
+            if (sl <= 0) { return -1; }
+            let flag = load8(vp);
+            if (flag == 1) { return kvz_rle_dec(vp + 1, sl - 1, dst, cap); }
+            let raw_len = sl - 1;
+            if (raw_len > cap) { return -1; }
+            let i = 0;
+            while (i < raw_len) { store8(dst + i, load8(vp + 1 + i)); i += 1; }
+            return raw_len;
+        }
+        probe += 1;
+    }
+    return -1;
+}

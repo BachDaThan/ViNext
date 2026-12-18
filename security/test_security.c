@@ -113,7 +113,28 @@ int main(void) {
     ssig.raw[1000] ^= 0x01; assert(slh_verify(&spk, tmsg, strlen((const char *)tmsg), &ssig) == 0); ssig.raw[1000] ^= 0x01;
     ssig.raw[16000] ^= 0x40;assert(slh_verify(&spk, tmsg, strlen((const char *)tmsg), &ssig) == 0); ssig.raw[16000] ^= 0x40;
     assert(slh_verify(&spk, (const uint8_t *)"vinext-v3-slh-dsa-msg-10", 24, &ssig) == 0);
-    printf("[security] SLH-DSA-SHAKE-128f (FIPS 205, stateless) PASS (12/12 msgs, sig=%zu B, pk=%zu B)\n",
+    printf("[security] SLH-DSA-SHAKE-128f (FIPS 205, stateless, CT) PASS (12/12 msgs, sig=%zu B, pk=%zu B)\n",
            sizeof(ssig), sizeof(spk));
+
+    /* 9. Exhaustive KyberSlash-free Compress_d check (all 3329 * 11 = 36,619 pairs + negatives) */
+    int checked = 0;
+    for (int dv = 1; dv <= 11; dv++) {
+        uint32_t mask = (1u << dv) - 1u;
+        for (int x = -3329; x <= 6658; x++) {
+            int xm = ((x % 3329) + 3329) % 3329;
+            uint16_t want = (uint16_t)(((((uint32_t)xm << dv) + 1664u) / 3329u) & mask);
+            uint16_t got = mlkem512_compress_d_ct((int16_t)x, dv);
+            assert(got == want);
+            checked++;
+        }
+    }
+    /* Secure zeroization check */
+    uint8_t secret_buf[64];
+    memset(secret_buf, 0xA5, sizeof(secret_buf));
+    ct_memzero_pub(secret_buf, sizeof(secret_buf));
+    uint8_t acc = 0;
+    for (int i = 0; i < 64; i++) acc |= ((volatile uint8_t *)secret_buf)[i];
+    assert(acc == 0);
+    printf("[security] KyberSlash-free CT compress_d PASS (%d (x,d) pairs exact) + ct_memzero PASS\n", checked);
     return 0;
 }

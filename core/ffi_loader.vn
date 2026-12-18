@@ -1,7 +1,12 @@
-// ViNext v4.0 — Self-Hosted Zero-Libc ELF64 Shared-Object (.so) FFI Loader
+// ViNext v5.0 — Self-Hosted Zero-Libc ELF64 Dynamic Linker & FFI Loader
 // Uses raw Linux x86-64 syscalls + `call_abi` only (0 libc, 0 libdl, 0 runtime GCC).
-// Loads self-contained PIC ELF64 ET_DYN libraries (DT_GNU_HASH, DT_HASH, R_X86_64_RELATIVE)
-// with strict W^X segment permissions via mprotect.
+// Features:
+//  - Loads PIC ELF64 ET_DYN libraries (DT_GNU_HASH, DT_HASH) with strict W^X mprotect.
+//  - Recursive DT_NEEDED dependency resolution with DFS cycle detection & refcounting.
+//  - Search order: parent dir -> DT_RUNPATH/DT_RPATH ($ORIGIN expansion) -> custom paths
+//    -> ./ -> /lib/x86_64-linux-gnu -> /usr/lib/x86_64-linux-gnu.
+//  - Relocations: R_X86_64_RELATIVE (8), R_X86_64_64 (1), R_X86_64_GLOB_DAT (6),
+//    R_X86_64_JUMP_SLOT (7) across both .rela.dyn and .rela.plt (DT_JMPREL).
 
 const FFI_SYS_READ = 0;
 const FFI_SYS_CLOSE = 3;
@@ -16,8 +21,17 @@ const FFI_PROT_WRITE = 2;
 const FFI_PROT_EXEC = 4;
 const FFI_MAP_PRIV_ANON = 34;
 
-// Handle layout (8 * 8 = 64 bytes):
-// [0] base, [8] span, [16] bias, [24] strtab, [32] symtab, [40] gnu_hash, [48] sysv_hash, [56] relas
+const FFI_MAX_MODS = 16;
+const FFI_MAX_DEPS = 8;
+const FFI_MAX_DEPTH = 8;
+const FFI_MAX_PATHS = 8;
+
+// Handle layout (128 bytes base + 8*8=64 dep ptrs + 256 basename + 256 dir = 704 bytes inside 4KB page):
+// [0] base, [8] span, [16] bias, [24] strtab, [32] symtab, [40] gnu_hash, [48] sysv_hash,
+// [56] relas, [64] refcnt, [72] state (1=loading, 2=ready), [80] ndep, [88] reserved
+// [128..191] deps[0..7], [192..447] soname/basename, [448..703] dir
+
+global ffi_reg_page; // 4096 B: [0] nmods, [8] npaths, [16..143] mod ptrs[16], [256..2303] search paths[8*256], [2304..3327] scratch
 
 fn ffi_u16(p) {
     return load8(p) | (load8(p + 1) << 8);
@@ -25,6 +39,12 @@ fn ffi_u16(p) {
 
 fn ffi_u32(p) {
     return load8(p) | (load8(p + 1) << 8) | (load8(p + 2) << 16) | (load8(p + 3) << 24);
+}
+
+fn ffi_strlen(s) {
+    let i = 0;
+    while (load8(s + i) != 0) { i += 1; }
+    return i;
 }
 
 fn ffi_streq(a, b) {
@@ -39,6 +59,18 @@ fn ffi_streq(a, b) {
     return 0;
 }
 
+fn ffi_strcpy_cap(dst, src, cap) {
+    let i = 0;
+    while (i + 1 < cap) {
+        let c = load8(src + i);
+        store8(dst + i, c);
+        if (c == 0) { return i; }
+        i += 1;
+    }
+    if (cap > 0) { store8(dst + i, 0); }
+    return i;
+}
+
 fn ffi_memcpy(dst, src, n) {
     let i = 0;
     while (i + 8 <= n) {
@@ -49,6 +81,119 @@ fn ffi_memcpy(dst, src, n) {
         store8(dst + i, load8(src + i));
         i += 1;
     }
+}
+
+fn ffi_basename(path) {
+    let last = path;
+    let i = 0;
+    while (load8(path + i) != 0) {
+        if (load8(path + i) == '/') { last = path + i + 1; }
+        i += 1;
+    }
+    return last;
+}
+
+fn ffi_dirname(path, out, cap) {
+    let last = -1;
+    let i = 0;
+    while (load8(path + i) != 0) {
+        if (load8(path + i) == '/') { last = i; }
+        i += 1;
+    }
+    if (last <= 0) {
+        store8(out, '.'); store8(out + 1, 0);
+        return;
+    }
+    let n = last;
+    if (n + 1 > cap) { n = cap - 1; }
+    ffi_memcpy(out, path, n);
+    store8(out + n, 0);
+}
+
+fn ffi_join_path(dir, name, out, cap) {
+    let i = 0;
+    let dl = ffi_strlen(dir);
+    while (i < dl && i + 2 < cap) { store8(out + i, load8(dir + i)); i += 1; }
+    if (i > 0 && load8(out + i - 1) != '/') { store8(out + i, '/'); i += 1; }
+    let j = 0;
+    while (load8(name + j) != 0 && i + 1 < cap) {
+        store8(out + i, load8(name + j));
+        i += 1; j += 1;
+    }
+    store8(out + i, 0);
+}
+
+fn ffi_file_readable(path) {
+    let fd = syscall4(FFI_SYS_OPENAT, -100, path, 0, 0);
+    if (fd < 0) { return 0; }
+    syscall1(FFI_SYS_CLOSE, fd);
+    return 1;
+}
+
+fn ffi_init_reg() {
+    if (ffi_reg_page != 0) { return 1; }
+    let p = syscall6(FFI_SYS_MMAP, 0, 4096, FFI_PROT_READ | FFI_PROT_WRITE, FFI_MAP_PRIV_ANON, -1, 0);
+    if (p < 0) { return 0; }
+    ffi_reg_page = p;
+    return 1;
+}
+
+fn ffi_add_search_path(dir) {
+    if (!ffi_init_reg()) { return -1; }
+    let np = load64(ffi_reg_page + 8);
+    if (np >= FFI_MAX_PATHS) { return -1; }
+    ffi_strcpy_cap(ffi_reg_page + 256 + np * 256, dir, 256);
+    store64(ffi_reg_page + 8, np + 1);
+    return 0;
+}
+
+fn ffi_reg_find(base_name) {
+    if (ffi_reg_page == 0) { return 0; }
+    let i = 0;
+    while (i < FFI_MAX_MODS) {
+        let m = load64(ffi_reg_page + 16 + i * 8);
+        if (m != 0 && ffi_streq(m + 192, base_name)) { return m; }
+        i += 1;
+    }
+    return 0;
+}
+
+fn ffi_reg_insert(h) {
+    if (!ffi_init_reg()) { return -1; }
+    let i = 0;
+    while (i < FFI_MAX_MODS) {
+        if (load64(ffi_reg_page + 16 + i * 8) == 0) {
+            store64(ffi_reg_page + 16 + i * 8, h);
+            store64(ffi_reg_page + 0, load64(ffi_reg_page + 0) + 1);
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn ffi_reg_remove(h) {
+    if (ffi_reg_page == 0) { return; }
+    let i = 0;
+    while (i < FFI_MAX_MODS) {
+        if (load64(ffi_reg_page + 16 + i * 8) == h) {
+            store64(ffi_reg_page + 16 + i * 8, 0);
+            let nm = load64(ffi_reg_page + 0);
+            if (nm > 0) { store64(ffi_reg_page + 0, nm - 1); }
+            return;
+        }
+        i += 1;
+    }
+}
+
+fn ffi_loaded_count() {
+    if (ffi_reg_page == 0) { return 0; }
+    return load64(ffi_reg_page + 0);
+}
+
+fn ffi_dep_count(h) {
+    if (h == 0) { return 0; }
+    return load64(h + 80);
 }
 
 fn ffi_gnu_hash(s) {
@@ -74,7 +219,209 @@ fn ffi_elf_hash(s) {
     return h;
 }
 
-fn ffi_open(path) {
+fn ffi_sym_local(h, name) {
+    if (h == 0) { return 0; }
+    let bias = load64(h + 16);
+    let strtab = load64(h + 24);
+    let symtab = load64(h + 32);
+    let gh = load64(h + 40);
+    let sh = load64(h + 48);
+    if (strtab == 0 || symtab == 0) { return 0; }
+
+    if (gh != 0) {
+        let nb = ffi_u32(gh);
+        let symoff = ffi_u32(gh + 4);
+        let bsz = ffi_u32(gh + 8);
+        if (nb > 0) {
+            let buckets = gh + 16 + bsz * 8;
+            let chains = buckets + nb * 4;
+            let hv = ffi_gnu_hash(name);
+            let idx = ffi_u32(buckets + (hv % nb) * 4);
+            if (idx >= symoff) {
+                while (1) {
+                    let cv = ffi_u32(chains + (idx - symoff) * 4);
+                    if ((cv | 1) == (hv | 1)) {
+                        let sym = symtab + idx * 24;
+                        let sno = ffi_u32(sym);
+                        let shndx = ffi_u16(sym + 6);
+                        if (shndx != 0 && ffi_streq(strtab + sno, name)) {
+                            return bias + load64(sym + 8);
+                        }
+                    }
+                    if ((cv & 1) != 0) { break; }
+                    idx += 1;
+                }
+            }
+        }
+    }
+    if (sh != 0) {
+        let nb = ffi_u32(sh);
+        if (nb > 0) {
+            let buckets = sh + 8;
+            let chains = buckets + nb * 4;
+            let hv = ffi_elf_hash(name);
+            let idx = ffi_u32(buckets + (hv % nb) * 4);
+            while (idx != 0) {
+                let sym = symtab + idx * 24;
+                let sno = ffi_u32(sym);
+                let shndx = ffi_u16(sym + 6);
+                if (shndx != 0 && ffi_streq(strtab + sno, name)) {
+                    return bias + load64(sym + 8);
+                }
+                idx = ffi_u32(chains + idx * 4);
+            }
+        }
+    }
+    return 0;
+}
+
+fn ffi_sym_depth(h, name, depth) {
+    if (h == 0 || depth > FFI_MAX_DEPTH) { return 0; }
+    let addr = ffi_sym_local(h, name);
+    if (addr != 0) { return addr; }
+    let nd = load64(h + 80);
+    let i = 0;
+    while (i < nd) {
+        let dep = load64(h + 128 + i * 8);
+        addr = ffi_sym_depth(dep, name, depth + 1);
+        if (addr != 0) { return addr; }
+        i += 1;
+    }
+    return 0;
+}
+
+fn ffi_sym(h, name) {
+    return ffi_sym_depth(h, name, 0);
+}
+
+fn ffi_sym_global(h, name) {
+    let a = ffi_sym(h, name);
+    if (a != 0) { return a; }
+    if (ffi_reg_page != 0) {
+        let i = 0;
+        while (i < FFI_MAX_MODS) {
+            let m = load64(ffi_reg_page + 16 + i * 8);
+            if (m != 0 && m != h) {
+                a = ffi_sym_local(m, name);
+                if (a != 0) { return a; }
+            }
+            i += 1;
+        }
+    }
+    return 0;
+}
+
+// Resolve a DT_NEEDED soname into `out` (256 B). Returns 1 if found, 0 otherwise.
+fn ffi_locate_lib(soname, parent_dir, rpath, out) {
+    // Absolute or slash-containing path
+    let i = 0;
+    while (load8(soname + i) != 0) {
+        if (load8(soname + i) == '/') {
+            ffi_strcpy_cap(out, soname, 256);
+            return ffi_file_readable(out);
+        }
+        i += 1;
+    }
+    // 1. Parent directory
+    if (parent_dir != 0 && load8(parent_dir) != 0) {
+        ffi_join_path(parent_dir, soname, out, 256);
+        if (ffi_file_readable(out)) { return 1; }
+    }
+    // 2. Colon-separated DT_RUNPATH / DT_RPATH with $ORIGIN expansion
+    if (rpath != 0) {
+        let seg = ffi_reg_page + 2560;
+        let p = 0;
+        while (1) {
+            let o = 0;
+            while (load8(rpath + p) != 0 && load8(rpath + p) != ':' && o < 240) {
+                if (load8(rpath + p) == '$' && load8(rpath + p + 1) == 'O' &&
+                    load8(rpath + p + 2) == 'R' && load8(rpath + p + 3) == 'I' &&
+                    load8(rpath + p + 4) == 'G' && load8(rpath + p + 5) == 'I' &&
+                    load8(rpath + p + 6) == 'N' && parent_dir != 0) {
+                    let k = 0;
+                    while (load8(parent_dir + k) != 0 && o < 240) {
+                        store8(seg + o, load8(parent_dir + k)); o += 1; k += 1;
+                    }
+                    p += 7;
+                } else {
+                    store8(seg + o, load8(rpath + p)); o += 1; p += 1;
+                }
+            }
+            store8(seg + o, 0);
+            if (o > 0) {
+                ffi_join_path(seg, soname, out, 256);
+                if (ffi_file_readable(out)) { return 1; }
+            }
+            if (load8(rpath + p) == 0) { break; }
+            p += 1;
+        }
+    }
+    // 3. Registered custom search paths
+    if (ffi_reg_page != 0) {
+        let np = load64(ffi_reg_page + 8);
+        let k = 0;
+        while (k < np) {
+            ffi_join_path(ffi_reg_page + 256 + k * 256, soname, out, 256);
+            if (ffi_file_readable(out)) { return 1; }
+            k += 1;
+        }
+    }
+    // 4. Current dir & standard Linux x86-64 dirs
+    ffi_join_path(".", soname, out, 256);
+    if (ffi_file_readable(out)) { return 1; }
+    ffi_join_path("/lib/x86_64-linux-gnu", soname, out, 256);
+    if (ffi_file_readable(out)) { return 1; }
+    ffi_join_path("/usr/lib/x86_64-linux-gnu", soname, out, 256);
+    if (ffi_file_readable(out)) { return 1; }
+    return 0;
+}
+
+fn ffi_apply_rela_table(h, bias, symtab, strtab, rela, relasz, relaent) {
+    let applied = 0;
+    if (rela == 0 || relasz <= 0) { return 0; }
+    let off = 0;
+    while (off < relasz) {
+        let ro = load64(rela + off);
+        let rinfo = load64(rela + off + 8);
+        let rtype = rinfo & 0xffffffff;
+        let rsym = (rinfo >> 32) & 0xffffffff;
+        let ra = load64(rela + off + 16);
+        if (rtype == 8) {
+            // R_X86_64_RELATIVE
+            store64(bias + ro, bias + ra);
+            applied += 1;
+        } else if (rtype == 1 || rtype == 6 || rtype == 7) {
+            // R_X86_64_64 (1), R_X86_64_GLOB_DAT (6), R_X86_64_JUMP_SLOT (7)
+            if (symtab != 0 && strtab != 0 && rsym != 0) {
+                let sym = symtab + rsym * 24;
+                let sno = ffi_u32(sym);
+                let saddr = ffi_sym_global(h, strtab + sno);
+                if (saddr != 0) {
+                    if (rtype == 1) { store64(bias + ro, saddr + ra); }
+                    else { store64(bias + ro, saddr); }
+                    applied += 1;
+                } else {
+                    let sbind = (load8(sym + 4) >> 4) & 0xf;
+                    if (sbind == 1) { return -1; } // unresolved non-weak STB_GLOBAL symbol
+                }
+            }
+        }
+        off += relaent;
+    }
+    return applied;
+}
+
+fn ffi_open_depth(path, depth) {
+    if (depth > FFI_MAX_DEPTH) { return 0; }
+    if (!ffi_init_reg()) { return 0; }
+    let bn = ffi_basename(path);
+    let existing = ffi_reg_find(bn);
+    if (existing != 0) {
+        // Already loaded or currently loading (cycle-safe!)
+        store64(existing + 64, load64(existing + 64) + 1);
+        return existing;
+    }
+
     let fd = syscall4(FFI_SYS_OPENAT, -100, path, 0, 0);
     if (fd < 0) { return 0; }
     let fsz = syscall3(FFI_SYS_LSEEK, fd, 0, 2);
@@ -152,39 +499,98 @@ fn ffi_open(path) {
 
     // Parse PT_DYNAMIC
     let strtab = 0; let symtab = 0; let rela = 0; let relasz = 0; let relaent = 24;
+    let jmprel = 0; let pltrelsz = 0;
     let gnu_hash = 0; let sysv_hash = 0;
+    let rpath_off = -1; let runpath_off = -1;
     let dp = bias + dyn_va;
     while (1) {
         let tag = load64(dp);
         let val = load64(dp + 8);
         if (tag == 0) { break; }
-        if (tag == 4) { sysv_hash = bias + val; }
+        if (tag == 2) { pltrelsz = val; }
+        else if (tag == 4) { sysv_hash = bias + val; }
         else if (tag == 5) { strtab = bias + val; }
         else if (tag == 6) { symtab = bias + val; }
         else if (tag == 7) { rela = bias + val; }
         else if (tag == 8) { relasz = val; }
         else if (tag == 9 && val > 0) { relaent = val; }
+        else if (tag == 15) { rpath_off = val; }
+        else if (tag == 23) { jmprel = bias + val; }
+        else if (tag == 29) { runpath_off = val; }
         else if (tag == 0x6ffffef5) { gnu_hash = bias + val; }
         dp += 16;
     }
 
-    // Apply R_X86_64_RELATIVE (type 8) relocations
-    let nrelas = 0;
-    if (rela != 0 && relasz > 0) {
-        let off = 0;
-        while (off < relasz) {
-            let ro = load64(rela + off);
-            let ri = load64(rela + off + 8) & 0xffffffff;
-            let ra = load64(rela + off + 16);
-            if (ri == 8) {
-                store64(bias + ro, bias + ra);
-                nrelas += 1;
-            }
-            off += relaent;
-        }
+    // Allocate & register handle BEFORE recursive DT_NEEDED loads (prevents infinite cycles)
+    let h = syscall6(FFI_SYS_MMAP, 0, 4096, FFI_PROT_READ | FFI_PROT_WRITE, FFI_MAP_PRIV_ANON, -1, 0);
+    if (h < 0) {
+        syscall2(FFI_SYS_MUNMAP, base, span);
+        syscall2(FFI_SYS_MUNMAP, fbuf, fbuf_sz);
+        return 0;
     }
+    store64(h + 0, base);
+    store64(h + 8, span);
+    store64(h + 16, bias);
+    store64(h + 24, strtab);
+    store64(h + 32, symtab);
+    store64(h + 40, gnu_hash);
+    store64(h + 48, sysv_hash);
+    store64(h + 56, 0);
+    store64(h + 64, 1); // refcnt
+    store64(h + 72, 1); // state = loading
+    store64(h + 80, 0); // ndep
+    ffi_strcpy_cap(h + 192, bn, 256);
+    ffi_dirname(path, h + 448, 256);
+    ffi_reg_insert(h);
 
-    // Enforce W^X segment permissions
+    // Recursively resolve DT_NEEDED (tag == 1)
+    let rpath = 0;
+    if (strtab != 0) {
+        if (runpath_off >= 0) { rpath = strtab + runpath_off; }
+        else if (rpath_off >= 0) { rpath = strtab + rpath_off; }
+    }
+    let resolved_buf = h + 1024; // per-handle scratch (safe across recursion)
+    dp = bias + dyn_va;
+    let ndep = 0;
+    while (strtab != 0) {
+        let tag = load64(dp);
+        let val = load64(dp + 8);
+        if (tag == 0) { break; }
+        if (tag == 1 && ndep < FFI_MAX_DEPS) {
+            let soname = strtab + val;
+            let dep = ffi_reg_find(ffi_basename(soname));
+            if (dep != 0) {
+                // Skip strong ref on cycle back-edge (state == 1) so ffi_close unmaps cleanly
+                if (load64(dep + 72) == 2) {
+                    store64(dep + 64, load64(dep + 64) + 1);
+                    store64(h + 128 + ndep * 8, dep);
+                    ndep += 1;
+                }
+            } else if (ffi_locate_lib(soname, h + 448, rpath, resolved_buf)) {
+                dep = ffi_open_depth(resolved_buf, depth + 1);
+                if (dep != 0) {
+                    store64(h + 128 + ndep * 8, dep);
+                    ndep += 1;
+                }
+            }
+        }
+        dp += 16;
+    }
+    store64(h + 80, ndep);
+
+    // Apply .rela.dyn and .rela.plt relocations now that dependencies are registered
+    let r1 = ffi_apply_rela_table(h, bias, symtab, strtab, rela, relasz, relaent);
+    let r2 = -1;
+    if (r1 >= 0) { r2 = ffi_apply_rela_table(h, bias, symtab, strtab, jmprel, pltrelsz, 24); }
+    if (r1 < 0 || r2 < 0) {
+        syscall2(FFI_SYS_MUNMAP, fbuf, fbuf_sz);
+        ffi_close_depth(h, 0);
+        return 0;
+    }
+    let nrelas = r1 + r2;
+    store64(h + 56, nrelas);
+
+    // Enforce strict W^X segment permissions
     i = 0;
     while (i < phnum) {
         let ph = fbuf + phoff + i * phent;
@@ -203,82 +609,42 @@ fn ffi_open(path) {
         i += 1;
     }
     syscall2(FFI_SYS_MUNMAP, fbuf, fbuf_sz);
-
-    let h = syscall6(FFI_SYS_MMAP, 0, 4096, FFI_PROT_READ | FFI_PROT_WRITE, FFI_MAP_PRIV_ANON, -1, 0);
-    if (h < 0) {
-        syscall2(FFI_SYS_MUNMAP, base, span);
-        return 0;
-    }
-    store64(h + 0, base);
-    store64(h + 8, span);
-    store64(h + 16, bias);
-    store64(h + 24, strtab);
-    store64(h + 32, symtab);
-    store64(h + 40, gnu_hash);
-    store64(h + 48, sysv_hash);
-    store64(h + 56, nrelas);
+    store64(h + 72, 2); // state = ready
     return h;
 }
 
-fn ffi_sym(h, name) {
-    if (h == 0) { return 0; }
-    let bias = load64(h + 16);
-    let strtab = load64(h + 24);
-    let symtab = load64(h + 32);
-    let gh = load64(h + 40);
-    let sh = load64(h + 48);
-    if (strtab == 0 || symtab == 0) { return 0; }
-
-    if (gh != 0) {
-        let nb = ffi_u32(gh);
-        let symoff = ffi_u32(gh + 4);
-        let bsz = ffi_u32(gh + 8);
-        let buckets = gh + 16 + bsz * 8;
-        let chains = buckets + nb * 4;
-        let hv = ffi_gnu_hash(name);
-        let idx = ffi_u32(buckets + (hv % nb) * 4);
-        if (idx >= symoff) {
-            while (1) {
-                let cv = ffi_u32(chains + (idx - symoff) * 4);
-                if ((cv | 1) == (hv | 1)) {
-                    let sym = symtab + idx * 24;
-                    let sno = ffi_u32(sym);
-                    let shndx = ffi_u16(sym + 6);
-                    if (shndx != 0 && ffi_streq(strtab + sno, name)) {
-                        return bias + load64(sym + 8);
-                    }
-                }
-                if ((cv & 1) != 0) { break; }
-                idx += 1;
-            }
-        }
-    }
-    if (sh != 0) {
-        let nb = ffi_u32(sh);
-        let buckets = sh + 8;
-        let chains = buckets + nb * 4;
-        let hv = ffi_elf_hash(name);
-        let idx = ffi_u32(buckets + (hv % nb) * 4);
-        while (idx != 0) {
-            let sym = symtab + idx * 24;
-            let sno = ffi_u32(sym);
-            let shndx = ffi_u16(sym + 6);
-            if (shndx != 0 && ffi_streq(strtab + sno, name)) {
-                return bias + load64(sym + 8);
-            }
-            idx = ffi_u32(chains + idx * 4);
-        }
-    }
-    return 0;
+fn ffi_open(path) {
+    return ffi_open_depth(path, 0);
 }
 
-fn ffi_close(h) {
-    if (h == 0) { return 0; }
+fn ffi_close_depth(h, depth) {
+    if (h == 0 || depth > FFI_MAX_DEPTH) { return 0; }
+    let rc = load64(h + 64);
+    if (rc <= 0) { return 0; }
+    if (rc > 1) {
+        store64(h + 64, rc - 1);
+        return 0;
+    }
+    // Mark closing (rc = 0) and remove from registry first to break cycles safely
+    store64(h + 64, 0);
+    ffi_reg_remove(h);
+    let nd = load64(h + 80);
+    let i = 0;
+    while (i < nd) {
+        let dep = load64(h + 128 + i * 8);
+        store64(h + 128 + i * 8, 0);
+        if (dep != 0) { ffi_close_depth(dep, depth + 1); }
+        i += 1;
+    }
     let base = load64(h + 0);
     let span = load64(h + 8);
     syscall2(FFI_SYS_MUNMAP, base, span);
     syscall2(FFI_SYS_MUNMAP, h, 4096);
     return 0;
+}
+
+fn ffi_close(h) {
+    return ffi_close_depth(h, 0);
 }
 
 fn ffi_call0(f) { return call_abi(f); }

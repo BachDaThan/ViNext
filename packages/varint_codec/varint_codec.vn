@@ -1,0 +1,61 @@
+// ViNext v5.0 Forged 0-libc Library: Unsigned LEB128 + Protobuf ZigZag Varint Codec
+// SPDX-License-Identifier: MIT
+// SACTOR-forged & differential-fuzzed against reference C11 (0 diffs, 0 external libc).
+
+// Logical unsigned right shift by 7 bits for 64-bit integer
+fn varint_ushr7(v) {
+    let hi = (v >> 1) & 0x7fffffffffffffff;
+    return hi >> 6;
+}
+
+// Encodes 64-bit unsigned value v into dst[0..cap]. Returns bytes written (1..10) or -1.
+fn uleb128_encode(v, dst, cap) {
+    if (cap <= 0) { return -1; }
+    let o = 0;
+    let cur = v;
+    while (1) {
+        if (o >= cap) { return -1; }
+        let byte = cur & 127;
+        cur = varint_ushr7(cur);
+        if (cur != 0) {
+            store8(dst + o, byte | 128);
+            o += 1;
+        } else {
+            store8(dst + o, byte);
+            return o + 1;
+        }
+    }
+    return -1;
+}
+
+// Decodes 64-bit unsigned LEB128 from src[0..n], storing result at out_val_ptr.
+// Returns bytes consumed (1..10), or -1 on truncation, or -2 on >64-bit overflow.
+fn uleb128_decode(src, n, out_val_ptr) {
+    if (n <= 0) { return -1; }
+    let res = 0;
+    let shift = 0;
+    let i = 0;
+    while (i < n && i < 10) {
+        let b = load8(src + i);
+        if (i == 9 && b > 1) { return -2; } // overflow beyond 64 bits
+        res = res | ((b & 127) << shift);
+        if ((b & 128) == 0) {
+            store64(out_val_ptr, res);
+            return i + 1;
+        }
+        shift += 7;
+        i += 1;
+    }
+    if (i == 10) { return -2; }
+    return -1;
+}
+
+// Protobuf ZigZag mapping: signed i64 <-> unsigned u64 (small magnitudes -> small varints)
+fn zigzag_encode(v) {
+    return (v << 1) ^ (v >> 63);
+}
+
+fn zigzag_decode(u) {
+    let half = (u >> 1) & 0x7fffffffffffffff;
+    return half ^ (-(u & 1));
+}

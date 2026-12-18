@@ -87,6 +87,8 @@ function formatGemsJson(data) {
     lines.push(`    {"name": ${q(g.name)}, "verified": ${Boolean(g.verified)}, "ops": ${g.ops}, "baseline_cost": ${g.baseline_cost}, "map_elites_cells": ${g.map_elites_cells ?? 0}, "program": ${q(g.program)}}${i + 1 < arr.length ? ',' : ''}`);
   });
   lines.push('  ],');
+  if (data.cascade_bounds) lines.push(`  "cascade_bounds": ${JSON.stringify(data.cascade_bounds)},`);
+  if (data.expevolve) lines.push(`  "expevolve": ${JSON.stringify(data.expevolve)},`);
   lines.push(`  "blake3": ${q(data.blake3 || '')}`);
   lines.push('}');
   return lines.join('\n') + '\n';

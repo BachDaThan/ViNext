@@ -80,4 +80,23 @@ void eg_format_best(egraph_t *eg, int root_id, char *buf, size_t cap);
 int  eg_is_loop_invariant(egraph_t *eg, int cid, const eg_loop_ctx_t *ctx);
 int  eg_elide_bounds_checks(egraph_t *eg, const eg_loop_ctx_t *ctx, int *checked_out);
 
+/* ViNext v5.0 — Plotkin Anti-Unification (LGG) & E-Graph Subtree Isomorphism */
+#define EG_MAX_HOLES 16
+typedef struct {
+    int hole_id;
+    int left_cid;
+    int right_cid;
+} eg_hole_t;
+
+typedef struct {
+    char      pattern[256]; /* S-expr / infix LGG with ?h0, ?h1, ... */
+    int       shared_ops;   /* number of matched internal/constant nodes */
+    int       num_holes;    /* number of distinct substitution metavariables */
+    eg_hole_t holes[EG_MAX_HOLES];
+    double    similarity;   /* shared_ops / (shared_ops + num_holes), in [0,1] */
+} eg_anti_unify_t;
+
+int  eg_anti_unify(egraph_t *eg, int c1, int c2, eg_anti_unify_t *out);
+int  eg_subtree_isomorphic(egraph_t *eg, int c1, int c2);
+
 #endif

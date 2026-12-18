@@ -9,10 +9,13 @@
 #include "type_effects.h"
 #include "vericode.h"
 #include "../ai_train/hdc_memory.h"
+#include "../compression/compression.h"
 #include "../graphics_physics/liquid_gpu.h"
 #include "../security/heracles.h"
 #include "../security/hotpatch.h"
 #include "../security/security.h"
+#include "../targets/proofgrid_proto.h"
+#include "../targets/vn_transpile.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -272,13 +275,72 @@ static int cmd_selftest(void) {
     vn_hotpatch_slot_free(&slot);
     free(hp);
 
-    printf("{\"ok\":true,\"suite\":\"vinext-v4-selftest\",\"checks\":8}\n");
+    /* 9. v5.0 E-Graph Plotkin anti-unification & subtree isomorphism */
+    egraph_t *eg5 = (egraph_t *)calloc(1, sizeof(egraph_t));
+    assert(eg5 != NULL);
+    eg_init(eg5);
+    int v0 = eg_add_var(eg5, 0), v1 = eg_add_var(eg5, 1), v2 = eg_add_var(eg5, 2), v3 = eg_add_var(eg5, 3);
+    int c16 = eg_add_const(eg5, 16), c24 = eg_add_const(eg5, 24);
+    int e_a = eg_add(eg5, EN_ADD, 0, eg_add(eg5, EN_MUL, 0, v0, c16), v1);
+    int e_b = eg_add(eg5, EN_ADD, 0, eg_add(eg5, EN_SHL, 0, v2, eg_add_const(eg5, 4)), v3);
+    int e_c = eg_add(eg5, EN_ADD, 0, eg_add(eg5, EN_MUL, 0, v0, c24), v1);
+    eg_saturate(eg5, 4);
+    assert(eg_subtree_isomorphic(eg5, e_a, e_b) == 1); /* v0*16+v1 iso (v2<<4)+v3 after saturation! */
+    eg_anti_unify_t au;
+    assert(eg_anti_unify(eg5, e_a, e_c, &au) == 0 && au.shared_ops >= 2 && au.num_holes >= 1);
+    free(eg5);
+
+    /* 10. v5.0 Knowledge Graph on HDC FlashDB v2 (role-bound triples + 2-hop BFS) */
+    const char *kgp = "build/v5_kg_st.hfdb";
+    remove(kgp);
+    hdcmem_db_t kgdb;
+    assert(hdcmem_open(&kgdb, kgp) == 0);
+    assert(hdcmem_kg_add(&kgdb, "base64_codec", "implements", "rfc4648", "MIT", NULL) == 0);
+    assert(hdcmem_kg_add(&kgdb, "rfc4648", "category", "binary_to_text", "O(n)", NULL) == 0);
+    assert(hdcmem_kg_add(&kgdb, "base64_codec", "implements", "rfc4648", "MIT", NULL) == 0); /* idempotent */
+    hdcmem_kg_hit_t khits[8];
+    size_t kn = hdcmem_kg_query(&kgdb, "base64_codec", 2, 8, khits);
+    assert(kn == 2);
+    hdcmem_close(&kgdb);
+    remove(kgp);
+
+    /* 11. v5.0 Universal Official-Language Emitter (C11/Rust/TS/WASI) */
+    const char *sample_vn = "const K = 7; fn addk(x: i64) -> i64 { return x + K; } fn main() { print_int(addk(35)); return 0; }";
+    vn_emit_result_t er;
+    char *oc = vn_transpile_source(sample_vn, "demo", VN_EMIT_C, NULL, NULL, &er);
+    assert(oc && er.ok && strstr(oc, "vn_fn_addk") != NULL); free(oc);
+    char *or_ = vn_transpile_source(sample_vn, "demo", VN_EMIT_RUST, NULL, NULL, &er);
+    assert(or_ && er.ok && strstr(or_, "forbid(unsafe_code)") != NULL); free(or_);
+    char *ot = vn_transpile_source(sample_vn, "demo", VN_EMIT_TS, NULL, NULL, &er);
+    assert(ot && er.ok && strstr(ot, "BigInt.asIntN(64") != NULL); free(ot);
+    char *ow = vn_transpile_source(sample_vn, "demo", VN_EMIT_WASI, "build/v5_st.wasm", "build/v5_st.component.wasm", &er);
+    assert(ow && er.ok && er.wasm_bytes > 20 && er.component_bytes > er.wasm_bytes); free(ow);
+    remove("build/v5_st.wasm"); remove("build/v5_st.component.wasm");
+
+    /* 12. v5.0 Swarm Cognitive Mesh (PG_SKILL_BUNDLE + HFCL + FedAvg) */
+    pg_skill_bundle_t sb1, sb2;
+    memset(&sb1, 0, sizeof(sb1));
+    snprintf(sb1.name, sizeof(sb1.name), "norm_v1");
+    snprintf(sb1.skill_md, sizeof(sb1.skill_md), "norm(x) -> Q10 unit");
+    sb1.n_weights = 2; sb1.loss_q16 = 6554; sb1.weights_q10[0] = 1024; sb1.weights_q10[1] = -512;
+    sb2 = sb1; sb2.loss_q16 = 65536; sb2.weights_q10[0] = 2048; sb2.weights_q10[1] = 0;
+    pg_shard_t *ss = (pg_shard_t *)calloc(1, sizeof(pg_shard_t));
+    pg_receipt_t *sr = (pg_receipt_t *)calloc(1, sizeof(pg_receipt_t));
+    assert(ss && sr && pg_make_skill_shard(ss, 7, 1, &sb1) == 0);
+    assert(pg_solve_shard(ss, &sk, sr) == PG_OK);
+    pg_trustlist_t tl; pg_trust_init(&tl); pg_trust_add(&tl, &pk);
+    assert(pg_verify_receipt(ss, sr, &tl) == PG_OK);
+    pg_skill_bundle_t ps[2] = { sb1, sb2 }; int16_t mw[2] = {0}; uint32_t ml = 0;
+    assert(pg_mesh_fedavg_weights(ps, 2, mw, &ml) == 0 && mw[0] < 1200);
+    free(ss); free(sr);
+
+    printf("{\"ok\":true,\"suite\":\"vinext-v5-selftest\",\"checks\":12}\n");
     return 0;
 }
 
 int main(int argc, char **argv) {
     if (argc < 2) {
-        fprintf(stderr, "Usage: vinext_v4_tool <selftest|vericode|cov|heracles-demo|liquid-emit|sign-file|verify-file|ffi-exports>\n");
+        fprintf(stderr, "Usage: vinext_v4_tool <selftest|vericode|cov|liquid-emit|sign-file|verify-file|sha3-file|ffi-exports|emit|anti-unify|kg-add|kg-query|hdc-sim|bitnet-ref>\n");
         return 2;
     }
     const char *cmd = argv[1];
@@ -395,6 +457,174 @@ int main(int argc, char **argv) {
         free(msg); free(sb); free(sig);
         printf("{\"ok\":%s,\"scheme\":\"SLH-DSA-SHAKE-128f\"}\n", ok == 1 ? "true" : "false");
         return ok == 1 ? 0 : 1;
+    }
+
+    if (strcmp(cmd, "sha3-file") == 0 && argc >= 3) {
+        size_t mlen = 0;
+        char *msg = read_file_text(argv[2], &mlen);
+        if (!msg) return 1;
+        uint8_t h[32]; char hex[65];
+        sha3_256((const uint8_t *)msg, mlen, h);
+        keccak_hex(h, 32, hex);
+        free(msg);
+        printf("{\"ok\":true,\"sha3_256\":\"%s\",\"bytes\":%zu}\n", hex, mlen);
+        return 0;
+    }
+
+    if (strcmp(cmd, "emit") == 0 && argc >= 5) {
+        /* emit <in.vn> <c|rust|ts|wasi> <out> [--wasm p] [--comp p] */
+        const char *in_p = argv[2], *tgt_s = argv[3], *out_p = argv[4];
+        const char *wasm_p = NULL, *comp_p = NULL;
+        char wasm_def[560], comp_def[560];
+        for (int i = 5; i + 1 < argc; i++) {
+            if (strcmp(argv[i], "--wasm") == 0) wasm_p = argv[++i];
+            else if (strcmp(argv[i], "--comp") == 0) comp_p = argv[++i];
+        }
+        vn_emit_target_t tgt = VN_EMIT_C;
+        if (strcmp(tgt_s, "c") == 0) tgt = VN_EMIT_C;
+        else if (strcmp(tgt_s, "rust") == 0 || strcmp(tgt_s, "rs") == 0) tgt = VN_EMIT_RUST;
+        else if (strcmp(tgt_s, "ts") == 0) tgt = VN_EMIT_TS;
+        else if (strcmp(tgt_s, "wasi") == 0 || strcmp(tgt_s, "wit") == 0) tgt = VN_EMIT_WASI;
+        else { fprintf(stderr, "unknown emit target: %s\n", tgt_s); return 2; }
+        if (tgt == VN_EMIT_WASI) {
+            if (!wasm_p) { snprintf(wasm_def, sizeof(wasm_def), "%.500s.wasm", out_p); wasm_p = wasm_def; }
+            if (!comp_p) { snprintf(comp_def, sizeof(comp_def), "%.500s.component.wasm", out_p); comp_p = comp_def; }
+        }
+        char *src = read_file_text(in_p, NULL);
+        if (!src) { fprintf(stderr, "cannot read %s\n", in_p); return 1; }
+        const char *base = strrchr(in_p, '/'); base = base ? base + 1 : in_p;
+        char pkg[64]; snprintf(pkg, sizeof(pkg), "%.63s", base);
+        char *dot = strrchr(pkg, '.'); if (dot) *dot = '\0';
+        vn_emit_result_t er;
+        char *code = vn_transpile_source(src, pkg, tgt, wasm_p, comp_p, &er);
+        free(src);
+        if (!code || !er.ok) {
+            fprintf(stderr, "emit error: %s\n", er.error);
+            free(code);
+            return 1;
+        }
+        FILE *of = fopen(out_p, "wb");
+        size_t cl = strlen(code);
+        int we = (!of || fwrite(code, 1, cl, of) != cl);
+        if (of) { if (fclose(of) != 0) we = 1; }
+        free(code);
+        if (we) return 1;
+        printf("{\"ok\":true,\"target\":\"%s\",\"out\":\"%s\",\"bytes\":%zu,\"fns\":%d,\"structs\":%d,\"consts\":%d,\"wasm_fns\":%d,\"wasm_bytes\":%zu,\"component_bytes\":%zu}\n",
+               tgt_s, out_p, cl, er.fn_count, er.struct_count, er.const_count,
+               er.wasm_fn_count, er.wasm_bytes, er.component_bytes);
+        return 0;
+    }
+
+    if (strcmp(cmd, "anti-unify") == 0 && argc >= 4) {
+        /* anti-unify <rpn1> <rpn2>  e.g. "v0 16 * v1 +" "v2 4 << v3 +" */
+        egraph_t *eg = (egraph_t *)calloc(1, sizeof(egraph_t));
+        if (!eg) return 1;
+        eg_init(eg);
+        int roots[2] = { -1, -1 };
+        for (int s = 0; s < 2; s++) {
+            int stk[64], sp = 0;
+            char copy[512]; snprintf(copy, sizeof(copy), "%.511s", argv[2 + s]);
+            for (char *tok = strtok(copy, " \t"); tok; tok = strtok(NULL, " \t")) {
+                if (tok[0] == 'v' && tok[1] >= '0' && tok[1] <= '9') {
+                    if (sp < 64) stk[sp++] = eg_add_var(eg, atoi(tok + 1));
+                } else if ((tok[0] >= '0' && tok[0] <= '9') || (tok[0] == '-' && tok[1] >= '0')) {
+                    if (sp < 64) stk[sp++] = eg_add_const(eg, strtoll(tok, NULL, 0));
+                } else if (strcmp(tok, "neg") == 0 && sp >= 1) {
+                    stk[sp - 1] = eg_add(eg, EN_NEG, 0, stk[sp - 1], -1);
+                } else if (sp >= 2) {
+                    eop_t op = EN_ADD;
+                    if (!strcmp(tok, "+")) op = EN_ADD; else if (!strcmp(tok, "-")) op = EN_SUB;
+                    else if (!strcmp(tok, "*")) op = EN_MUL; else if (!strcmp(tok, "/")) op = EN_DIV;
+                    else if (!strcmp(tok, "<<")) op = EN_SHL; else if (!strcmp(tok, ">>")) op = EN_SHR;
+                    else if (!strcmp(tok, "&")) op = EN_AND; else if (!strcmp(tok, "|")) op = EN_OR;
+                    else if (!strcmp(tok, "^")) op = EN_XOR;
+                    int r = stk[--sp], l = stk[--sp];
+                    stk[sp++] = eg_add(eg, op, 0, l, r);
+                }
+            }
+            if (sp > 0) roots[s] = stk[sp - 1];
+        }
+        eg_saturate(eg, 4);
+        eg_anti_unify_t au;
+        memset(&au, 0, sizeof(au));
+        int iso = 0;
+        if (roots[0] >= 0 && roots[1] >= 0) {
+            eg_anti_unify(eg, roots[0], roots[1], &au);
+            iso = eg_subtree_isomorphic(eg, roots[0], roots[1]);
+        }
+        printf("{\"ok\":true,\"isomorphic\":%s,\"shared_ops\":%d,\"holes\":%d,\"similarity\":%.4f,\"pattern\":",
+               iso ? "true" : "false", au.shared_ops, au.num_holes, au.similarity);
+        print_json_escaped(au.pattern);
+        puts("}");
+        free(eg);
+        return 0;
+    }
+
+    if (strcmp(cmd, "kg-add") == 0 && argc >= 6) {
+        hdcmem_db_t db;
+        if (hdcmem_open(&db, argv[2]) != 0) return 1;
+        uint32_t id = 0;
+        int rc = hdcmem_kg_add(&db, argv[3], argv[4], argv[5], argc >= 7 ? argv[6] : "", &id);
+        size_t cnt = db.count;
+        hdcmem_close(&db);
+        if (rc != 0) return 1;
+        printf("{\"ok\":true,\"id\":%u,\"entries\":%zu}\n", id, cnt);
+        return 0;
+    }
+
+    if (strcmp(cmd, "kg-query") == 0 && argc >= 4) {
+        hdcmem_db_t db;
+        if (hdcmem_open(&db, argv[2]) != 0) return 1;
+        int hops = argc >= 5 ? atoi(argv[4]) : 2;
+        int topk = argc >= 6 ? atoi(argv[5]) : 16;
+        if (topk < 1) topk = 1;
+        if (topk > 64) topk = 64;
+        hdcmem_kg_hit_t hits[64];
+        size_t n = hdcmem_kg_query(&db, argv[3], hops, (size_t)topk, hits);
+        hdcmem_close(&db);
+        printf("{\"ok\":true,\"count\":%zu,\"hits\":[", n);
+        for (size_t i = 0; i < n; i++) {
+            if (i) putchar(',');
+            fputs("{\"s\":", stdout); print_json_escaped(hits[i].subj);
+            fputs(",\"p\":", stdout); print_json_escaped(hits[i].pred);
+            fputs(",\"o\":", stdout); print_json_escaped(hits[i].obj);
+            fputs(",\"meta\":", stdout); print_json_escaped(hits[i].meta);
+            printf(",\"hop\":%d,\"score\":%.4f}", hits[i].hop, hits[i].score);
+        }
+        puts("]}");
+        return 0;
+    }
+
+    if (strcmp(cmd, "hdc-sim") == 0 && argc >= 4) {
+        hdc_vec_t va, vb;
+        hdc_encode_text_utf8(argv[2], &va);
+        hdc_encode_text_utf8(argv[3], &vb);
+        int d = hdc_hamming(&va, &vb);
+        printf("{\"hamming\":%d,\"similarity\":%.5f}\n", d, 1.0 - (double)d / 2048.0);
+        return 0;
+    }
+
+    if (strcmp(cmd, "bitnet-ref") == 0) {
+        /* Quantize a deterministic 4x5 matrix to 1.60 bpw (5 trits/byte) & print JSON + C GEMV */
+        const float w[20] = {
+             1.2f, -0.9f,  0.1f,  1.0f, -1.3f,
+            -0.8f,  0.0f,  1.1f, -0.7f,  0.2f,
+             0.9f,  1.4f, -1.1f,  0.0f,  0.8f,
+            -0.2f, -1.0f, -0.9f,  1.2f, -1.0f
+        };
+        const float x[5] = { 2.0f, -1.0f, 3.0f, 0.5f, -2.0f };
+        uint8_t packed[8] = {0};
+        bitnet_mat_t bm;
+        bitnet_quantize(w, 4, 5, packed, &bm);
+        float y[4] = {0};
+        bitnet_gemv(&bm, x, y);
+        printf("{\"rows\":4,\"cols\":5,\"packed_bytes\":%zu,\"bpw\":%.2f,\"scale_q10\":%ld,\"packed\":[",
+               bm.packed_bytes, (double)(bm.packed_bytes * 8) / 20.0, lround((double)bm.scale * 1024.0));
+        for (size_t i = 0; i < bm.packed_bytes; i++) printf("%s%u", i ? "," : "", packed[i]);
+        fputs("],\"y_q10\":[", stdout);
+        for (int r = 0; r < 4; r++) printf("%s%ld", r ? "," : "", lround((double)y[r] * 1024.0));
+        puts("]}");
+        return 0;
     }
 
     fprintf(stderr, "unknown command: %s\n", cmd);

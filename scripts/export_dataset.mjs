@@ -129,15 +129,18 @@ export function exportDataset(outPath) {
       const gj = JSON.parse(fs.readFileSync(gemsFile, 'utf8'));
       for (const g of gj.soar_gems || []) {
         if (!g.verified) continue;
+        const name = g.name ?? g.task ?? 'unknown';
+        const baseCost = g.baseline_cost ?? g.base_cost ?? 0;
+        const prog = g.program ?? g.asm ?? '';
         rows.push({
-          id: `soar_${g.task}`,
+          id: `soar_${name}`,
           category: 'superopt_sketch',
-          instruction: `Synthesize a minimal branchless ViNext 4-register micro-kernel for SOAR task "${g.task}" (baseline ${g.base_cost} ops).`,
-          input: `task=${g.task}`,
-          output: `ops=${g.ops}: ${g.asm}`,
+          instruction: `Synthesize a minimal branchless ViNext 4-register micro-kernel for SOAR task "${name}" (baseline ${baseCost} ops).`,
+          input: `task=${name}`,
+          output: `ops=${g.ops}: ${prog}`,
           verified: true,
           ops: g.ops,
-          base_cost: g.base_cost,
+          base_cost: baseCost,
         });
       }
     } catch { /* ignore */ }

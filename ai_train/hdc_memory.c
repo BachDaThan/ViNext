@@ -538,7 +538,8 @@ int hdcmem_causal_replay(const vn_causal_log_t *log, const uint8_t actor_id[16],
         const vn_causal_event_t *ev = &log->events[i];
         if (memcmp(ev->actor_id, actor_id, 16) != 0) continue;
         if (from_checkpoint && ev->kind != ACT_CHECKPOINT) continue;
-        if (!from_checkpoint && ev->kind != ACT_STATE && ev->kind != ACT_CHECKPOINT && ev->kind != ACT_HEAL)
+        if (!from_checkpoint && ev->kind != ACT_STATE && ev->kind != ACT_CHECKPOINT &&
+            ev->kind != ACT_HEAL && ev->kind != ACT_SKILL)
             continue;
         if (!best || cmp_causal(ev, best) > 0) best = ev;
     }
@@ -575,4 +576,172 @@ int hdcmem_causal_merge_sync(vn_causal_log_t *dst, const vn_causal_log_t *remote
     if (added > 0) qsort(dst->events, dst->count, sizeof(vn_causal_event_t), cmp_causal);
     if (added_out) *added_out = added;
     return 0;
+}
+
+/* ---- ViNext v5.0: Knowledge Graph on HDC FlashDB v2 ---- */
+static void kg_clean_field(const char *in, char *out, size_t cap) {
+    size_t o = 0;
+    if (!in) in = "";
+    for (; *in && o + 1 < cap; in++) {
+        char c = *in;
+        if (c == '|' || c == '\n' || c == '\r' || c == '\t') c = ' ';
+        out[o++] = c;
+    }
+    out[o] = '\0';
+}
+
+static int kg_parse_triple(const char *text, char s[96], char p[64], char o[96], char m[192]) {
+    if (!text) return 0;
+    const char *p1 = strchr(text, '|'); if (!p1) return 0;
+    const char *p2 = strchr(p1 + 1, '|'); if (!p2) return 0;
+    const char *p3 = strchr(p2 + 1, '|');
+    size_t ls = (size_t)(p1 - text); if (ls > 95) ls = 95;
+    size_t lp = (size_t)(p2 - (p1 + 1)); if (lp > 63) lp = 63;
+    size_t lo = p3 ? (size_t)(p3 - (p2 + 1)) : strlen(p2 + 1); if (lo > 95) lo = 95;
+    memcpy(s, text, ls); s[ls] = '\0';
+    memcpy(p, p1 + 1, lp); p[lp] = '\0';
+    memcpy(o, p2 + 1, lo); o[lo] = '\0';
+    if (p3) snprintf(m, 192, "%.191s", p3 + 1); else m[0] = '\0';
+    return ls > 0 && lp > 0 && lo > 0;
+}
+
+static int kg_ci_contains(const char *hay, const char *ndl) {
+    if (!ndl || !ndl[0]) return 0;
+    size_t nl = strlen(ndl);
+    for (const char *p = hay; *p; p++) {
+        size_t i = 0;
+        while (i < nl && p[i]) {
+            char a = p[i], b = ndl[i];
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+            if (a != b) break;
+            i++;
+        }
+        if (i == nl) return 1;
+    }
+    return 0;
+}
+
+int hdcmem_kg_add(hdcmem_db_t *db, const char *subj, const char *pred,
+                  const char *obj, const char *meta, uint32_t *id_out) {
+    if (!db || !subj || !pred || !obj || !subj[0] || !pred[0] || !obj[0]) return -1;
+    char cs[96], cp[64], co[96], cm[192], line[HDCMEM_MAX_TEXT];
+    kg_clean_field(subj, cs, sizeof(cs));
+    kg_clean_field(pred, cp, sizeof(cp));
+    kg_clean_field(obj, co, sizeof(co));
+    kg_clean_field(meta ? meta : "", cm, sizeof(cm));
+    int n = snprintf(line, sizeof(line), "%.95s|%.63s|%.95s|%.191s", cs, cp, co, cm);
+    if (n <= 0) return -1;
+    /* Idempotent: avoid exact duplicate triples */
+    for (size_t i = 0; i < db->count; i++) {
+        if (!db->entries[i].deleted && db->entries[i].kind == MEM_KG_TRIPLE &&
+            strcmp(db->entries[i].text, line) == 0) {
+            if (id_out) *id_out = db->entries[i].id;
+            return 0;
+        }
+    }
+    /* Encode role-bound HDC triple: bundle(S, bind(S, perm(P,1)), bind(P, perm(O,2)), O) */
+    hdc_vec_t vs, vp, vo, pp, po, b1, b2, parts[4];
+    hdc_encode_text_utf8(cs, &vs);
+    hdc_encode_text_utf8(cp, &vp);
+    hdc_encode_text_utf8(co, &vo);
+    hdc_permute(&vp, 1, &pp);
+    hdc_permute(&vo, 2, &po);
+    hdc_bind(&vs, &pp, &b1);
+    hdc_bind(&vp, &po, &b2);
+    parts[0] = vs; parts[1] = b1; parts[2] = b2; parts[3] = vo;
+
+    hdcmem_entry_t e;
+    memset(&e, 0, sizeof(e));
+    e.id = db->next_id;
+    e.timestamp = (uint64_t)time(NULL);
+    e.kind = MEM_KG_TRIPLE;
+    size_t tl = strlen(line);
+    if (tl >= HDCMEM_MAX_TEXT) tl = HDCMEM_MAX_TEXT - 1;
+    memcpy(e.text, line, tl); e.text[tl] = '\0'; e.text_len = (uint16_t)tl;
+    hdc_bundle(parts, 4, &e.vec);
+
+    FILE *f = fopen(db->path, "ab");
+    if (!f) return -1;
+    int rc = write_record(f, &e);
+    sync_file(f);
+    fclose(f);
+    if (rc != 0) return -1;
+    if (push_entry(db, &e) != 0) return -1;
+    if (id_out) *id_out = e.id;
+    return 0;
+}
+
+size_t hdcmem_kg_query(const hdcmem_db_t *db, const char *query, int max_hops,
+                       size_t top_k, hdcmem_kg_hit_t *hits) {
+    if (!db || !query || !query[0] || !hits || top_k == 0) return 0;
+    if (max_hops < 1) max_hops = 1;
+    if (max_hops > 3) max_hops = 3;
+    hdc_vec_t qv;
+    hdc_encode_text_utf8(query, &qv);
+
+    /* Collect hop-1 direct/semantic matches and frontier entities */
+    char frontier[64][96];
+    int nf = 0;
+    snprintf(frontier[nf++], 96, "%.95s", query);
+
+    hdcmem_kg_hit_t cand[256];
+    size_t nc = 0;
+    for (int hop = 1; hop <= max_hops; hop++) {
+        int prev_nf = nf;
+        for (size_t i = 0; i < db->count; i++) {
+            const hdcmem_entry_t *e = &db->entries[i];
+            if (e->deleted || e->kind != MEM_KG_TRIPLE) continue;
+            char s[96], p[64], o[96], m[192];
+            if (!kg_parse_triple(e->text, s, p, o, m)) continue;
+            float sc = 0.0f;
+            int matched = 0;
+            for (int f = 0; f < prev_nf; f++) {
+                if (kg_ci_contains(s, frontier[f]) || kg_ci_contains(o, frontier[f]) ||
+                    (hop == 1 && (kg_ci_contains(p, frontier[f]) || kg_ci_contains(m, frontier[f])))) {
+                    matched = 1;
+                    sc = (hop == 1) ? 0.95f : (hop == 2 ? 0.72f : 0.55f);
+                    break;
+                }
+            }
+            if (!matched && hop == 1) {
+                int dist = hdc_hamming(&qv, &e->vec);
+                float sim = 1.0f - (float)dist / 2048.0f;
+                if (sim >= 0.54f) { matched = 1; sc = sim * 0.85f; }
+            }
+            if (!matched) continue;
+            /* Deduplicate by (s,p,o) */
+            int dup = 0;
+            for (size_t c = 0; c < nc; c++) {
+                if (!strcmp(cand[c].subj, s) && !strcmp(cand[c].pred, p) && !strcmp(cand[c].obj, o)) {
+                    if (sc > cand[c].score) { cand[c].score = sc; cand[c].hop = hop; }
+                    dup = 1; break;
+                }
+            }
+            if (!dup && nc < 256) {
+                snprintf(cand[nc].subj, sizeof(cand[nc].subj), "%.95s", s);
+                snprintf(cand[nc].pred, sizeof(cand[nc].pred), "%.63s", p);
+                snprintf(cand[nc].obj, sizeof(cand[nc].obj), "%.95s", o);
+                snprintf(cand[nc].meta, sizeof(cand[nc].meta), "%.191s", m);
+                cand[nc].hop = hop; cand[nc].score = sc; nc++;
+            }
+            if (hop < max_hops) {
+                const char *nbrs[2] = { s, o };
+                for (int k = 0; k < 2 && nf < 64; k++) {
+                    int seen = 0;
+                    for (int f = 0; f < nf; f++) if (!strcmp(frontier[f], nbrs[k])) { seen = 1; break; }
+                    if (!seen) snprintf(frontier[nf++], 96, "%.95s", nbrs[k]);
+                }
+            }
+        }
+    }
+    /* Sort candidates descending by score */
+    for (size_t i = 0; i < nc; i++) {
+        for (size_t j = i + 1; j < nc; j++) {
+            if (cand[j].score > cand[i].score) { hdcmem_kg_hit_t t = cand[i]; cand[i] = cand[j]; cand[j] = t; }
+        }
+    }
+    size_t take = nc < top_k ? nc : top_k;
+    for (size_t i = 0; i < take; i++) hits[i] = cand[i];
+    return take;
 }

@@ -1,0 +1,10 @@
+{
+  "name": "kv_store",
+  "version": "0.5.0",
+  "spdx": "MIT",
+  "entry": "kv_store.vn",
+  "sha3_256": "2bfcc4adbfc04bdc33f03ef2d44f134331ee6502f7792bac671139bfbed635d9",
+  "bytes": 4522,
+  "skill_tokens": 13,
+  "sig_alg": "SLH-DSA-SHAKE-128f"
+}

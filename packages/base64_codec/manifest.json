@@ -1,0 +1,14 @@
+{
+  "name": "base64_codec",
+  "version": "0.5.0",
+  "spdx": "MIT",
+  "entry": "base64_codec.vn",
+  "sha3_256": "4b6e50bb1db9f2ea4ccc9487d8568c707060c883255e079438f1bc02660d3d36",
+  "bytes": 3249,
+  "skill_tokens": 18,
+  "diff_fuzz_cases": 134,
+  "diff_fuzz_diffs": 0,
+  "crc_upper_bound": 0.007407,
+  "forged_at": "2026-12-17",
+  "sig_alg": "SLH-DSA-SHAKE-128f"
+}

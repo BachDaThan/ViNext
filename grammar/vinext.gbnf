@@ -85,3 +85,7 @@ indent     ::= "  "+
 ws         ::= [ \t\r\n]*
 ws1        ::= [ \t]+
 nl         ::= "\r"? "\n"
+
+# BEGIN AUTOGEN DSL v5.0
+dsl-kw ::= "rz" | "pp" | "mm" | "re" | "wh"
+# END AUTOGEN DSL v5.0
