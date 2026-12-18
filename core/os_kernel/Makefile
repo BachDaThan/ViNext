@@ -32,10 +32,10 @@ $(OUT):
 $(MKIMAGE): mkimage.c | $(OUT)
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror mkimage.c -o $@
 
-$(OUT)/x64/%.o: %.c kernel.h | $(OUT)
+$(OUT)/x64/%.o: %.c kernel.h ../../targets/phantom_edition.h | $(OUT)
 	$(CC) $(X64_CFLAGS) -c $< -o $@
 
-$(OUT)/x64/idt_apic.o: arch/x86_64/idt_apic.c kernel.h | $(OUT)
+$(OUT)/x64/idt_apic.o: arch/x86_64/idt_apic.c kernel.h ../../targets/phantom_edition.h | $(OUT)
 	$(CC) $(X64_CFLAGS) -c $< -o $@
 
 $(OUT)/x64/isr.o: arch/x86_64/isr.S | $(OUT)
@@ -72,14 +72,14 @@ $(OUT)/uefi.stamp: arch/x86_64/uefi_stub.c | $(OUT)
 
 $(OUT)/ViNext-OS-x64.iso: $(MKIMAGE) $(OUT)/vinext_os_x64.bin $(OUT)/vinext_os_x64.elf $(OUT)/uefi.stamp
 	@printf 'set timeout=0\nset default=0\nmenuentry "ViNext-OS v8.0" {\n  multiboot2 /KERNEL.ELF\n  boot\n}\n' > $(OUT)/grub.cfg
-	@printf 'ViNext-OS v8.0 Genesis-Reality\nEdition: 1 (Standalone Bare-Metal OS)\nArch: x86_64\nLibc: none (freestanding)\n' > $(OUT)/manifest.txt
+	@printf 'ViNext-OS v8.0 Genesis-Reality\nEdition: 1 (Standalone Bare-Metal OS)\nEdition ABI: 0x02010001\nLauncher Edition: 2 (shared runtime contract, userspace-only)\nArch: x86_64\nLibc: none (freestanding)\n' > $(OUT)/manifest.txt
 	$(MKIMAGE) iso $@ $(OUT)/vinext_os_x64.bin \
 		KERNEL.ELF:$(OUT)/vinext_os_x64.elf \
 		BOOTX64.EFI:$(OUT)/BOOTX64.EFI \
 		GRUB.CFG:$(OUT)/grub.cfg \
 		MANIFEST.TXT:$(OUT)/manifest.txt
 
-$(OUT)/ViNext-OS-arm64.img: $(MKIMAGE) $(KCOMMON) kernel.h arch/arm64/boot_arm64.S arch/arm64/gic.c arch/arm64/linker_arm64.ld
+$(OUT)/ViNext-OS-arm64.img: $(MKIMAGE) $(KCOMMON) kernel.h ../../targets/phantom_edition.h arch/arm64/boot_arm64.S arch/arm64/gic.c arch/arm64/linker_arm64.ld
 	@if [ -n "$(ARM64_CC)" ] && [ -n "$(ARM64_LD)" ] && [ -n "$(ARM64_OC)" ]; then \
 		for f in $(KCOMMON); do \
 			$(ARM64_CC) $(A64_CFLAGS) -c $$f -o $(OUT)/arm64/$$(basename $$f .c).o || exit 1; \
@@ -93,7 +93,7 @@ $(OUT)/ViNext-OS-arm64.img: $(MKIMAGE) $(KCOMMON) kernel.h arch/arm64/boot_arm64
 		$(MKIMAGE) arm64 $@; \
 	fi
 
-$(OUT)/rv64.stamp: $(KCOMMON) kernel.h arch/riscv64/boot_rv64.S arch/riscv64/sbi_uart.c arch/riscv64/linker_rv64.ld | $(OUT)
+$(OUT)/rv64.stamp: $(KCOMMON) kernel.h ../../targets/phantom_edition.h arch/riscv64/boot_rv64.S arch/riscv64/sbi_uart.c arch/riscv64/linker_rv64.ld | $(OUT)
 	@if [ -n "$(RV64_CC)" ] && [ -n "$(RV64_LD)" ]; then \
 		for f in $(KCOMMON); do \
 			$(RV64_CC) $(RV64_CFLAGS) -c $$f -o $(OUT)/rv64/$$(basename $$f .c).o || exit 1; \

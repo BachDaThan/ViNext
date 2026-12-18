@@ -126,6 +126,9 @@ int vinos_kernel_init(kstate_t *ks, const kplatform_t *plat, kpt_page_t *pt_pool
     if (!ks || !plat || !pt_pool || pt_cap < 8u) return -1;
     kmemset(ks, 0, sizeof(*ks));
     ks->plat = *plat;
+    ks->phantom_edition_abi = VN_PHANTOM_EDITION_ABI;
+    ks->phantom_launcher_edition = VN_PHANTOM_LAUNCHER_EDITION;
+    ks->phantom_feature_contract = VN_PHANTOM_FEATURE_MASK;
     ks->boot_start_us = plat->read_us ? plat->read_us() : 0ULL;
     ks->next_vaddr = 0x0000000040000000ULL;
     ks->next_paddr = 0x0000000002000000ULL;
@@ -192,8 +195,15 @@ int vinos_kernel_init(kstate_t *ks, const kplatform_t *plat, kpt_page_t *pt_pool
         ks->self_check_mask |= (1u << 5);
     }
 
+    /* Edition 1 advertises the exact shared Edition 2 ABI; fixed values make
+     * this a drift sentinel, not proof that userspace algorithms are in kernel. */
+    if (ks->phantom_edition_abi == 0x02010001u &&
+        ks->phantom_launcher_edition == 2u &&
+        ks->phantom_feature_contract == 0x1fu &&
+        VN_PHANTOM_OS_EDITION == 1u) ks->self_check_mask |= (1u << 6);
+
     ks->boot_ready_us = plat->read_us ? plat->read_us() : 100ULL;
-    ks->ready = (ks->self_check_mask == 0x3Fu) ? 1u : 0u;
+    ks->ready = (ks->self_check_mask == 0x7Fu) ? 1u : 0u;
     return ks->ready ? 0 : -3;
 }
 

@@ -1,12 +1,90 @@
 /* ViNext v3.1 — iOS/macOS/tvOS C-ABI Bridge (strict C11) */
 #include "vinext_ios.h"
-#include "../../../targets/tts_formant.h"
-#include "../../../graphics_physics/gp.h"
-#include "../../../security/crash_telemetry.h"
+#if defined(__has_include)
+#  if __has_include("../../../targets/phantom_reality.h")
+#    include "../../../targets/tts_formant.h"
+#    include "../../../targets/phantom_reality.h"
+#    include "../../../graphics_physics/gp.h"
+#    include "../../../security/crash_telemetry.h"
+#  else
+#    include "../shared/targets/tts_formant.h"
+#    include "../shared/targets/phantom_reality.h"
+#    include "../shared/graphics_physics/gp.h"
+#    include "../shared/security/crash_telemetry.h"
+#  endif
+#else
+#  include "../../../targets/tts_formant.h"
+#  include "../../../targets/phantom_reality.h"
+#  include "../../../graphics_physics/gp.h"
+#  include "../../../security/crash_telemetry.h"
+#endif
+#include <limits.h>
+#include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 const char *vinext_ios_version(void) { return "8.0.0-vinext-apple"; }
+
+int vinext_ios_phantom_contract(char *out, size_t cap) {
+    if (!out || cap == 0u) return -1;
+    vn_phantom_edition_contract_t contract = vn_phantom_launcher_contract();
+    int n = snprintf(out, cap,
+                     "{\"abi\":\"0x%08x\",\"osEdition\":%u,\"launcherEdition\":%u,\"features\":%u}",
+                     contract.abi_version, contract.os_edition,
+                     contract.launcher_edition, contract.launcher_feature_mask);
+    return n < 0 || (size_t)n >= cap ? -2 : 0;
+}
+
+int vinext_ios_device_profile(int device, int width, int height, int out_values[7]) {
+    if (!out_values || device < 0 || device >= VN_DEVICE_CLASS_COUNT ||
+        width <= 0 || width > UINT16_MAX || height <= 0 || height > UINT16_MAX) return -1;
+    vn_device_profile_t profile;
+    if (vn_device_profile((vn_device_class_t)device, (uint16_t)width,
+                          (uint16_t)height, &profile) != 0) return -2;
+    out_values[0] = (int)profile.grid_columns;
+    out_values[1] = (int)profile.minimum_target_px;
+    out_values[2] = (int)profile.safe_inset_x;
+    out_values[3] = (int)profile.safe_inset_y;
+    out_values[4] = (int)profile.prefer_grid;
+    out_values[5] = (int)profile.prefer_dpad_focus;
+    out_values[6] = (int)profile.input_mask;
+    return 0;
+}
+
+int vinext_ios_route_input(int device, int input, int action, int code,
+                           int x, int y, int axis_x, int axis_y, int out_values[7]) {
+    if (!out_values || device < 0 || device >= VN_DEVICE_CLASS_COUNT ||
+        input < VN_INPUT_TOUCH || input > VN_INPUT_GAMEPAD ||
+        action < VN_ACTION_MOVE || action > VN_ACTION_AXIS ||
+        code < 0 || code > UINT16_MAX || x < INT16_MIN || x > INT16_MAX ||
+        y < INT16_MIN || y > INT16_MAX || axis_x < INT8_MIN || axis_x > INT8_MAX ||
+        axis_y < INT8_MIN || axis_y > INT8_MAX) return -1;
+    vn_ui_event_t event;
+    int rc = vn_input_route((vn_device_class_t)device, (vn_input_type_t)input,
+                            (vn_input_action_t)action, (uint16_t)code,
+                            (int16_t)x, (int16_t)y, (int8_t)axis_x, (int8_t)axis_y, &event);
+    if (rc < 0) return -2;
+    out_values[0] = rc;
+    out_values[1] = (int)event.type;
+    out_values[2] = (int)event.x;
+    out_values[3] = (int)event.y;
+    out_values[4] = (int)event.axis_x;
+    out_values[5] = (int)event.axis_y;
+    out_values[6] = (int)event.consumed;
+    return 0;
+}
+
+int vinext_ios_language_route(const char *utf8, int out_values[4]) {
+    if (!utf8 || !out_values) return -1;
+    vn_language_route_t route;
+    if (vn_language_route(NULL, utf8, &route) != 0 || !isfinite(route.confidence)) return -2;
+    out_values[0] = (int)route.language;
+    out_values[1] = (int)lrintf(route.confidence * 1000000.0f);
+    out_values[2] = (int)route.codepoints;
+    out_values[3] = (int)route.decisive_script_codepoints;
+    return 0;
+}
 
 size_t vinext_ios_tts(const char *utf8, float f0_hz, float speed, int16_t *out, size_t cap) {
     if (!utf8 || !out || cap == 0) return 0;

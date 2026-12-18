@@ -39,8 +39,20 @@ typedef struct {
 double ntc_compress_and_eval(const uint8_t rgb[NTC_TEX][NTC_TEX][3], ntc_model_t *m,
                              int epochs, double *ratio_out);
 
+/* NTC 8x8x4 latent cache for one RGBA8 32x32 wallpaper/video tile. */
+typedef struct {
+    int8_t   latent[NTC_GRID * NTC_GRID * NTC_CH];
+    float    scale[NTC_CH];
+    uint32_t crc32;
+} ntc_rgba_tile_t;
+int ntc_pack_rgba_tile(const uint8_t rgba[NTC_TEX * NTC_TEX * 4], ntc_rgba_tile_t *packed);
+int ntc_unpack_rgba_tile(const ntc_rgba_tile_t *packed, uint8_t rgba[NTC_TEX * NTC_TEX * 4]);
+
 /* Pillar 13c: Radix-2 FFT + Spectral PINO Operator (1D Heat Equation du/dt = nu u_xx) */
 void   fft_radix2(double *re, double *im, int n, int inverse);
 double pino_heat_solve_and_verify(int n, double nu, double t_final, double *pde_err_out);
+/* 8x8 orthonormal spectral PINO deblocking with edge-preserving coefficient shrinkage. */
+int pino_deblock_8x8(const uint8_t *src, size_t src_stride,
+                     uint8_t *dst, size_t dst_stride, float strength);
 
 #endif

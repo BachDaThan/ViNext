@@ -16,6 +16,7 @@ typedef jobject  jclass;
 typedef jobject  jstring;
 typedef jobject  jshortArray;
 typedef jobject  jbyteArray;
+typedef jobject  jintArray;
 struct JNINativeInterface_;
 typedef const struct JNINativeInterface_ *JNIEnv;
 struct JNINativeInterface_ {
@@ -26,5 +27,7 @@ struct JNINativeInterface_ {
     void        (*SetShortArrayRegion)(JNIEnv *, jshortArray, jsize, jsize, const jshort *);
     jbyteArray  (*NewByteArray)(JNIEnv *, jsize);
     void        (*SetByteArrayRegion)(JNIEnv *, jbyteArray, jsize, jsize, const jbyte *);
+    jintArray   (*NewIntArray)(JNIEnv *, jsize);
+    void        (*SetIntArrayRegion)(JNIEnv *, jintArray, jsize, jsize, const jint *);
 };
 #endif

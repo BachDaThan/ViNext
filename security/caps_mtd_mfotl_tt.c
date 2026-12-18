@@ -117,41 +117,6 @@ void mtd_free(mtd_region_t *r) {
 }
 
 /* MFOTL Monitor */
-void mfotl_init(mfotl_mon_t *m) { memset(m, 0, sizeof(*m)); }
-
-void mfotl_record(mfotl_mon_t *m, uint64_t ts_ms, const char *pred, const char *arg) {
-    if (m->len >= MFOTL_MAX_EVENTS) {
-        memmove(&m->events[0], &m->events[1], (MFOTL_MAX_EVENTS - 1) * sizeof(mfotl_ev_t));
-        m->len--;
-    }
-    mfotl_ev_t *e = &m->events[m->len++];
-    e->ts_ms = ts_ms;
-    snprintf(e->pred, sizeof(e->pred), "%s", pred);
-    snprintf(e->arg, sizeof(e->arg), "%s", arg);
-}
-
-int mfotl_once(const mfotl_mon_t *m, uint64_t now_ms, uint64_t a, uint64_t b,
-               const char *pred, const char *arg) {
-    for (int i = 0; i < m->len; i++) {
-        const mfotl_ev_t *e = &m->events[i];
-        if (e->ts_ms > now_ms) continue;
-        uint64_t dt = now_ms - e->ts_ms;
-        if (dt >= a && dt <= b && strcmp(e->pred, pred) == 0 && strcmp(e->arg, arg) == 0) return 1;
-    }
-    return 0;
-}
-
-int mfotl_check_agent_policy(const mfotl_mon_t *m, uint64_t now_ms, const char *action, const char *target) {
-    /* Rule 1: write_file(p) requires ONCE[0, 5000] approved(p) */
-    if (strcmp(action, "write_file") == 0) {
-        return mfotl_once(m, now_ms, 0, 5000, "approved", target);
-    }
-    /* Rule 2: net_send(x) forbidden if ONCE[0, 60000] read_secret(x) */
-    if (strcmp(action, "net_send") == 0) {
-        return !mfotl_once(m, now_ms, 0, 60000, "read_secret", target);
-    }
-    return 1;
-}
 
 /* Deterministic Time-Travel Replay Debugger */
 void tt_init(tt_dbg_t *d) { memset(d, 0, sizeof(*d)); }

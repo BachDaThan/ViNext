@@ -126,6 +126,16 @@ void mtd_free(mtd_region_t *r);
 
 /* MFOTL Online Runtime Monitor (bounded past-time safety guardrails) */
 #define MFOTL_MAX_EVENTS 256
+enum {
+    MFOTL_MEDIA_PASSWORD     = 1u << 0,
+    MFOTL_MEDIA_OTP          = 1u << 1,
+    MFOTL_MEDIA_FLAG_SECURE  = 1u << 2,
+    MFOTL_MEDIA_OTA          = 1u << 3,
+    MFOTL_MEDIA_LOCAL_MOSAIC = 1u << 4
+};
+#define MFOTL_MEDIA_FORBIDDEN_MASK (MFOTL_MEDIA_PASSWORD | MFOTL_MEDIA_OTP | \
+                                    MFOTL_MEDIA_FLAG_SECURE | MFOTL_MEDIA_OTA | \
+                                    MFOTL_MEDIA_LOCAL_MOSAIC)
 typedef struct {
     uint64_t ts_ms;
     char     pred[24];
@@ -143,6 +153,8 @@ int  mfotl_once(const mfotl_mon_t *m, uint64_t now_ms, uint64_t a, uint64_t b,
                 const char *pred, const char *arg);
 /* Policy check: returns 1 if safe, 0 if violation (e.g., exfiltrate after read_secret) */
 int  mfotl_check_agent_policy(const mfotl_mon_t *m, uint64_t now_ms, const char *action, const char *target);
+/* Fail-closed gate for pixels that must never enter restoration/enhancement. */
+int  mfotl_media_restore_allowed(const mfotl_mon_t *m, uint64_t now_ms, uint32_t media_flags);
 
 /* Pillar 19: Deterministic Time-Travel Replay Debugger */
 #define TT_MAX_STEPS 256

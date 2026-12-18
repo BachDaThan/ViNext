@@ -63,7 +63,7 @@ if command -v arm-linux-gnueabihf-gcc >/dev/null 2>&1; then
       # Build & execute a real ARMv7 core probe (SHA3 + TTS + HDC FlashDB + telemetry) under QEMU!
       arm-linux-gnueabihf-gcc -std=c11 -O2 -Wall -Wextra -Werror \
         tests/test_arm_twin.c security/sha3.c security/caps_mtd_mfotl_tt.c security/crash_telemetry.c \
-        targets/tts_formant.c targets/audio_codec.c targets/emit_backends.c targets/net_tls.c \
+        targets/tts_formant.c targets/audio_codec.c targets/emit_backends.c targets/net_url.c targets/net_tls.c \
         ai_train/hdc.c ai_train/hdc_memory.c -lm -ldl -o build/arm_twin_probe
       if "$QEMU_ARM" -L /usr/arm-linux-gnueabihf build/arm_twin_probe >/dev/null; then
         add_entry "armv7-r1-qemu" "armv7" "$QEMU_ARM" "pass" "vinext-r1=${SZ}B + ARMv7 probe executed in QEMU"
@@ -84,7 +84,7 @@ fi
 
 # 4. ESP32 (Xtensa) — Renode / qemu-system-xtensa + strict ESP-IDF v5 syntax check
 if bash tests/test_esp32_syntax.sh >/dev/null 2>&1; then
-  add_entry "esp32-idf-syntax" "xtensa" "gcc-stubs" "pass" "7/7 ESP-IDF v5 TUs compiled 0 warnings"
+  add_entry "esp32-idf-syntax" "xtensa" "gcc-stubs" "pass" "25/25 ESP-IDF v5 + Phantom TUs compiled 0 warnings"
 else
   add_entry "esp32-idf-syntax" "xtensa" "gcc-stubs" "fail" "ESP-IDF syntax check failed"
   FAIL=1
@@ -112,7 +112,7 @@ if command -v qemu-system-x86_64 >/dev/null 2>&1 && [ -f build/os/ViNext-OS-x64.
     -d cpu_reset,guest_errors -D build/qemu_x64_dbg.log >/dev/null 2>&1 || true
   T1=$(date +%s%3N 2>/dev/null || echo 0)
   if [ -f build/qemu_x64.log ] && grep -q 'VINEXT_OS_BOOT_READY' build/qemu_x64.log; then
-    add_entry "vinext-os-x64-qemu" "x86_64" "qemu-sys-x64" "pass" "ElTorito ISO booted to Phantom Launcher (window=$((T1-T0))ms)"
+    add_entry "vinext-os-x64-qemu" "x86_64" "qemu-sys-x64" "pass" "ElTorito ISO booted to Phantom Shell (window=$((T1-T0))ms)"
   else
     add_entry "vinext-os-x64-qemu" "x86_64" "qemu-sys-x64" "fail" "VINEXT_OS_BOOT_READY missing in build/qemu_x64.log (window=$((T1-T0))ms)"
     FAIL=1
@@ -129,7 +129,7 @@ if command -v qemu-system-aarch64 >/dev/null 2>&1 && [ -f build/os/ViNext-OS-arm
     -nographic -monitor none -kernel build/os/ViNext-OS-arm64.img -serial file:build/qemu_arm64.log -no-reboot >/dev/null 2>&1 || true
   T1=$(date +%s%3N 2>/dev/null || echo 0)
   if [ -f build/qemu_arm64.log ] && grep -q 'VINEXT_OS_BOOT_READY' build/qemu_arm64.log; then
-    add_entry "vinext-os-arm64-qemu" "arm64" "qemu-sys-a64" "pass" "ARM64 Image+FDT booted to Phantom Launcher (window=$((T1-T0))ms)"
+    add_entry "vinext-os-arm64-qemu" "arm64" "qemu-sys-a64" "pass" "ARM64 Image+FDT booted to Phantom Shell (window=$((T1-T0))ms)"
   else
     add_entry "vinext-os-arm64-qemu" "arm64" "qemu-sys-a64" "fail" "VINEXT_OS_BOOT_READY missing in build/qemu_arm64.log"
     FAIL=1
