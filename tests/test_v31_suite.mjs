@@ -162,6 +162,8 @@ async function testPackaging() {
   assert.match(androidBuildScript, /gradle --no-daemon clean assembleRelease --stacktrace --console=plain/);
   assert.match(androidBuildScript, /unzip -Z1/);
   assert.match(androidBuildScript, /::error title=/);
+  assert.match(androidBuildScript, /Gradle failure summary/);
+  assert.match(androidBuildScript, /Compiler\/dependency error lines/);
   assert.ok(androidBuildScript.includes('lib/$ABI/libvinext.so'));
   const ciWorkflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
   assert.ok(ciWorkflow.includes('Android Launcher APK (4 ABIs)'));

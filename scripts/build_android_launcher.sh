@@ -56,9 +56,15 @@ GRADLE_STATUS=${PIPESTATUS[0]}
 set -e
 
 if (( GRADLE_STATUS != 0 )); then
-    DETAILS=$(tail -n 60 "$LOG_FILE")
-    if ((${#DETAILS} > 10000)); then
-        DETAILS=${DETAILS: -10000}
+    FAILURE_SUMMARY=$(awk '/^FAILURE:/{capture=1} capture && /^\* Exception is:/{exit} capture{print}' "$LOG_FILE" | head -n 35)
+    ERROR_LINES=$(grep -E '(^|[[:space:]])(error:|fatal error:|CMake Error|ninja: error|ld\.lld: error|FAILED:|Could not resolve|Could not find|No such file or directory|Caused by:|UnknownHostException|ConnectException)' "$LOG_FILE" | tail -n 12 || true)
+    if [[ -n "$ERROR_LINES" ]]; then
+        DETAILS=$(printf 'Gradle failure summary:\n%s\n\nCompiler/dependency error lines:\n%s' "${FAILURE_SUMMARY:-<not present>}" "$ERROR_LINES")
+    else
+        DETAILS=$(printf 'Gradle failure summary:\n%s' "${FAILURE_SUMMARY:-$(tail -n 30 "$LOG_FILE")}")
+    fi
+    if ((${#DETAILS} > 3500)); then
+        DETAILS=${DETAILS:0:3500}
     fi
     fail_with_diagnostic \
         "Gradle Android launcher build failed (exit $GRADLE_STATUS)" \
