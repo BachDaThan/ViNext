@@ -59,7 +59,7 @@ const startedAt = Date.now();
 let stopping = false;
 
 const status = {
-  version: '3.1.0-vinext',
+  version: '4.0.0-vinext',
   state: 'starting',
   cycle: 0,
   cycle_rest_ms: CYCLE_REST_MS,
@@ -90,8 +90,79 @@ const status = {
   loadavg_1m: '0.00',
   rss_mb: 0,
   top_novel: [],
+  harness: { generation: 0, commits: 0, rollbacks: 0, best_reward: -1e9, params: null },
   events: [],
 };
+
+// Stage 3 Item 8: Safe Self-Modifying Harness with SHA-256 reversible snapshots
+export class SelfModifyingHarness {
+  constructor(stateDir, defaults) {
+    this.dir = path.join(stateDir, 'harness_snaps');
+    fs.mkdirSync(this.dir, { recursive: true });
+    this.current = { ...defaults };
+    this.generation = 0;
+    this.commits = 0;
+    this.rollbacks = 0;
+    this.bestReward = -1e9;
+    this.bestCrcUb = 1.0;
+    this.pendingSnap = null;
+    this.snapshots = [];
+    this.snapshot('init');
+  }
+  snapshot(label) {
+    const payload = JSON.stringify({ generation: this.generation, label, params: this.current }, null, 2);
+    const sha256 = crypto.createHash('sha256').update(payload).digest('hex');
+    const file = path.join(this.dir, `snap_${String(this.generation).padStart(4, '0')}_${sha256.slice(0, 8)}.json`);
+    fs.writeFileSync(file, payload, 'utf8');
+    const rec = { generation: this.generation, label, sha256, file, params: { ...this.current } };
+    this.snapshots.push(rec);
+    while (this.snapshots.length > 16) {
+      const old = this.snapshots.shift();
+      try { fs.rmSync(old.file, { force: true }); } catch { /* ignore */ }
+    }
+    return rec;
+  }
+  propose(cycle) {
+    this.pendingSnap = this.snapshot(`pre_${cycle}`);
+    const next = { ...this.current };
+    const slot = cycle % 3;
+    if (slot === 0) next.stoke_iters = Math.min(200000, Math.max(5000, Math.round(next.stoke_iters * (cycle % 2 === 0 ? 1.15 : 0.9))));
+    else if (slot === 1) next.novelty_steps = Math.min(80000, Math.max(2000, Math.round(next.novelty_steps * (cycle % 4 === 1 ? 1.2 : 0.85))));
+    else next.fuzz_cases = Math.min(1000, Math.max(100, next.fuzz_cases + (cycle % 2 === 0 ? 50 : -50)));
+    this.current = next;
+    this.generation++;
+    return { ...this.current };
+  }
+  evaluate({ reward, hardFail = false, crcUb = 0.0 }) {
+    if (!this.pendingSnap) return { action: 'noop', params: { ...this.current } };
+    const improved = !hardFail && crcUb <= Math.max(0.01, this.bestCrcUb + 1e-6) && reward >= this.bestReward;
+    if (improved) {
+      this.bestReward = reward;
+      this.bestCrcUb = Math.min(this.bestCrcUb, crcUb);
+      this.commits++;
+      this.pendingSnap = null;
+      return { action: 'commit', generation: this.generation, params: { ...this.current } };
+    }
+    // Reversible rollback from verified SHA-256 snapshot on disk
+    const snap = this.pendingSnap;
+    const raw = fs.readFileSync(snap.file, 'utf8');
+    const actual = crypto.createHash('sha256').update(raw).digest('hex');
+    this.current = actual === snap.sha256 ? JSON.parse(raw).params : { ...snap.params };
+    this.rollbacks++;
+    this.pendingSnap = null;
+    return { action: 'rollback', restored_sha256: snap.sha256, params: { ...this.current } };
+  }
+  summary() {
+    return {
+      generation: this.generation,
+      commits: this.commits,
+      rollbacks: this.rollbacks,
+      best_reward: Number.isFinite(this.bestReward) && this.bestReward > -1e8 ? Number(this.bestReward.toFixed(4)) : null,
+      snapshots_kept: this.snapshots.length,
+      params: { ...this.current },
+    };
+  }
+}
 
 function log(msg) {
   const line = `[${new Date().toISOString().slice(11, 19)}] ${msg}`;
@@ -216,24 +287,26 @@ function saveSeenSet(seenPath, set) {
   fs.writeFileSync(seenPath, JSON.stringify(arr), 'utf8');
 }
 
-async function runCycle(cycle, paths, seenFps) {
+async function runCycle(cycle, paths, seenFps, harness) {
   status.cycle = cycle;
   status.state = 'evolving';
+  const hp = harness ? harness.propose(cycle) : { stoke_iters: STOKE_ITERS, novelty_steps: NOVELTY_STEPS, fuzz_cases: FUZZ_CASES };
   const seed = ((cycle * 104729) ^ (Date.now() & 0xfffffff)) >>> 0;
-  log(`cycle ${cycle} start (seed=${seed}, fuzz=${FUZZ_CASES}, novelty=${NOVELTY_STEPS})`);
+  log(`cycle ${cycle} start (seed=${seed}, fuzz=${hp.fuzz_cases}, novelty=${hp.novelty_steps}, stoke=${hp.stoke_iters})`);
 
   const args = [
     '--seed', String(seed),
-    '--iters', String(STOKE_ITERS),
-    '--novelty', String(NOVELTY_STEPS),
+    '--iters', String(hp.stoke_iters),
+    '--novelty', String(hp.novelty_steps),
     '--compiler', CC_S2,
     '--ref-compiler', CC_S0,
     '--regress-dir', paths.regressDir,
     '--out', paths.gemsPath,
     '--out-discovery', paths.discPath,
+    '--hdc-db', paths.hdcPath,
   ];
-  if (FUZZ_CASES > 0) {
-    args.push('--fuzz', String(FUZZ_CASES), '--standalone', String(STANDALONE_CASES), '--fuzz-report', paths.fuzzPath);
+  if (hp.fuzz_cases > 0) {
+    args.push('--fuzz', String(hp.fuzz_cases), '--standalone', String(STANDALONE_CASES), '--fuzz-report', paths.fuzzPath);
   }
 
   let evFailed = false;
@@ -378,6 +451,11 @@ function startServer() {
       res.end(JSON.stringify(status));
       return;
     }
+    if (urlPath === '/api/harness') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(status.harness));
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(INDEX_HTML);
   });
@@ -396,6 +474,7 @@ async function main() {
     keyPath: path.join(STATE_DIR, 'node_slh.key'),
     seedPath: path.join(STATE_DIR, 'node_slh.seed'),
     gemsPath: path.join(STATE_DIR, 'soar_gems.json'),
+    hdcPath: path.join(STATE_DIR, 'expevolve.hfdb'),
     discPath: path.join(STATE_DIR, 'disc.bin'),
     fuzzPath: path.join(STATE_DIR, 'fuzz.json'),
     seenPath: path.join(STATE_DIR, 'seen_fps.json'),
@@ -427,10 +506,20 @@ async function main() {
   process.on('SIGINT', onStop);
 
   const seenFps = loadSeenSet(paths.seenPath);
+  const harness = new SelfModifyingHarness(STATE_DIR, {
+    stoke_iters: STOKE_ITERS,
+    novelty_steps: NOVELTY_STEPS,
+    fuzz_cases: FUZZ_CASES,
+  });
+  status.harness = harness.summary();
   let cycle = 0;
   while (!stopping) {
     cycle++;
-    await runCycle(cycle, paths, seenFps);
+    await runCycle(cycle, paths, seenFps, harness);
+    const reward = status.soar_verified * 10 + Math.log1p(status.novel_unique_total) - status.fuzz_failed * 100;
+    const dec = harness.evaluate({ reward, hardFail: status.fuzz_failed > 0 || status.world_hard_failures > 0, crcUb: status.world_crc_ub });
+    status.harness = harness.summary();
+    log(`cycle ${cycle} harness=${dec.action} (commits=${harness.commits}, rollbacks=${harness.rollbacks})`);
     if (MAX_CYCLES > 0 && cycle >= MAX_CYCLES) {
       status.state = 'done';
       log(`reached MAX_CYCLES=${MAX_CYCLES}`);

@@ -209,3 +209,25 @@ int emit_firmware_bundle(const char *out_dir, const char *target_name) {
     fclose(f);
     return 0;
 }
+
+const vn_regmap_t *emit_get_regmap(const char *arch) {
+    static const vn_regmap_t RM_X64 = {
+        "x86_64", 5, {3, 12, 13, 14, 15, 0, 0, 0},
+        6, {8, 9, 10, 11, 6, 7, 0, 0},
+        6, {7, 6, 2, 1, 8, 9, 0, 0}, 0, 5, 4
+    };
+    static const vn_regmap_t RM_ARM64 = {
+        "aarch64", 8, {19, 20, 21, 22, 23, 24, 25, 26},
+        6, {9, 10, 11, 12, 13, 14, 0, 0},
+        8, {0, 1, 2, 3, 4, 5, 6, 7}, 0, 29, 31
+    };
+    static const vn_regmap_t RM_ARMV7 = {
+        "armv7", 6, {4, 5, 6, 7, 8, 10, 0, 0},
+        2, {12, 3, 0, 0, 0, 0, 0, 0},
+        4, {0, 1, 2, 3, 0, 0, 0, 0}, 0, 11, 13
+    };
+    if (!arch) return &RM_X64;
+    if (strcmp(arch, "aarch64") == 0 || strcmp(arch, "arm64") == 0) return &RM_ARM64;
+    if (strcmp(arch, "armv7") == 0 || strcmp(arch, "armhf") == 0) return &RM_ARMV7;
+    return &RM_X64;
+}

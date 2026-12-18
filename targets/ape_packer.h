@@ -14,6 +14,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define APE_MAX_EXTRAS 16
+
+typedef struct {
+    const char *src_path;
+    const char *zip_path;
+    int         executable;
+} ape_extra_t;
+
 typedef struct {
     const char *app_name;
     const char *linux_x64;
@@ -23,6 +31,8 @@ typedef struct {
     const char *macos_arm64;
     const char *windows_x64; /* Optional real PE32+ .exe; relocated into offset 0x400 */
     const char *wasm_mod;    /* Optional portable WebAssembly 1.0 module */
+    ape_extra_t extras[APE_MAX_EXTRAS];
+    int         nextras;
 } ape_spec_t;
 
 typedef struct {

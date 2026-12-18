@@ -4,7 +4,8 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 
 ensure_build() {
     if [ ! -x "$ROOT/build/genesis_compiler" ] || [ ! -x "$ROOT/build/vinext_assistant" ] || \
-       [ ! -x "$ROOT/build/vinext-r1" ] || [ ! -f "$ROOT/build/sdf_engine.wasm" ]; then
+       [ ! -x "$ROOT/build/vinext-r1" ] || [ ! -f "$ROOT/build/sdf_engine.wasm" ] || \
+       [ ! -x "$ROOT/build/vinext_v4_tool" ]; then
         make -C "$ROOT" all >/dev/null
     fi
 }
@@ -18,19 +19,54 @@ case "$cmd" in
         ;;
     build)
         ensure_build
-        src="${1:?Usage: ./vinext build <file.vn> [output]}"
-        out="${2:-${src%.vn}}"
-        "$ROOT/build/genesis_compiler" "$src" -o "$out"
+        src="${1:?Usage: ./vinext build <file.vn|file.vnw> [output] [flags...]}"
+        shift
+        out="${src%.vn}"; out="${out%.vnw}"
+        if [ $# -gt 0 ] && [[ "$1" != -* ]]; then out="$1"; shift; fi
+        "$ROOT/build/genesis_compiler" "$src" -o "$out" "$@"
         echo "[vinext] compiled $src -> $out ($(wc -c < "$out") bytes)"
         ;;
     run)
         ensure_build
-        src="${1:?Usage: ./vinext run <file.vn>}"
+        src="${1:?Usage: ./vinext run <file.vn|file.vnw> [args...]}"
         shift || true
         tmp="$(mktemp "$ROOT/build/.run_XXXXXX")"
         trap 'rm -f "$tmp"' EXIT
-        "$ROOT/build/genesis_compiler" "$src" -o "$tmp"
+        extra=()
+        [[ "$src" == *.vnw ]] && extra+=(--wire)
+        "$ROOT/build/genesis_compiler" "$src" -o "$tmp" "${extra[@]}"
         "$tmp" "$@"
+        ;;
+    fmt)
+        exec node "$ROOT/grammar/vwire.mjs" "$@"
+        ;;
+    mcp)
+        ensure_build
+        exec node "$ROOT/mcp/server.mjs"
+        ;;
+    verify|vericode)
+        ensure_build
+        exec "$ROOT/build/vinext_v4_tool" vericode "$@"
+        ;;
+    cov|liquid-emit|ffi-exports|sign-file|verify-file)
+        ensure_build
+        exec "$ROOT/build/vinext_v4_tool" "$cmd" "$@"
+        ;;
+    regmap)
+        ensure_build
+        exec "$ROOT/build/genesis_compiler" --regmap
+        ;;
+    oracle)
+        ensure_build
+        exec node "$ROOT/scripts/oracle_gradient.mjs" "$@"
+        ;;
+    assimilate)
+        ensure_build
+        exec node "$ROOT/scripts/assimilate_lib.mjs" "$@"
+        ;;
+    export-dataset)
+        ensure_build
+        exec node "$ROOT/scripts/export_dataset.mjs" "$@"
         ;;
     studio|ui)
         ensure_build
@@ -88,18 +124,27 @@ case "$cmd" in
         exec make -C "$ROOT" test
         ;;
     version|--version|-v)
-        echo "ViNext 3.1.0 (genesis 0.3.0-vinext)"
+        echo "ViNext 4.0.0 (genesis 0.4.0-vinext)"
         ;;
     *)
         cat <<'EOF'
-ViNext v3.1 — Single-Command CLI
-  ./vinext setup                        Build & verify the entire v3.1 stack (1 command)
-  ./vinext run <file.vn>                Compile & execute a ViNext source file (zero libc)
-  ./vinext build <file.vn> [out]        Compile to standalone ELF64 binary
-  ./vinext pack [--all] [--out dir]     Package PC (APE .com), Mobile, Smart TV/Web & Embedded
+ViNext v4.0 — Living Formal Organism & AI-Native CLI
+  ./vinext setup                        Build & verify the entire v4.0 stack (1 command)
+  ./vinext run <file.vn|.vnw>           Compile & execute ViNext / V-Wire (zero libc)
+  ./vinext build <file.vn|.vnw> [out]   Compile to standalone ELF64 (--wire --heal --tiny)
+  ./vinext fmt --wire|--vi|--check-iso  Lossless VI <-> V-Wire formatter (same ELF64 SHA-256)
+  ./vinext mcp                          Start native MCP stdio server (12 tools, GBNF, slicer)
+  ./vinext verify <file.vn>             Dual-track vericoding (@intent/@require/@ensure + SMT)
+  ./vinext cov <orig_hex> <cand_hex>    Smocq-CoV x86-64 binary equivalence check
+  ./vinext liquid-emit <op> <prefix>    Emit WGSL (WebGPU) + Wasm 1.0 parallel kernel
+  ./vinext regmap                       Print x86-64/ARM64/ARMv7 TPDE register allocation maps
+  ./vinext oracle [--quick]             Multi-oracle CPU-cycle gradient benchmark vs gcc -O3
+  ./vinext assimilate                   Run 1-to-1 differential tests on pure-ViNext std libs
+  ./vinext export-dataset [--out file]  Export compile-verified LoRA JSONL dataset
+  ./vinext pack [--all] [--out dir]     Package APE vinext.com (Compiler+SDF+TTS+FFI) & targets
   ./vinext telemetry --opt-in [...]     Package/send anonymized crash trace (strictly opt-in)
   ./vinext world-sim [--episodes N]     Run Adversarial World Architect + Metamorphic Testing
-  ./vinext digital-twin                 Run QEMU/Renode hardware digital twins (honest skip if absent)
+  ./vinext digital-twin                 Run QEMU/Renode hardware digital twins
   ./vinext studio                       Launch 60 FPS 3D SDF + Bidirectional Live UI (:4173)
   ./vinext portal                       Launch Wi-Fi/Gemini/TTS device portal (:8080)
   ./vinext speak "Xin chào" out.wav     Offline Vietnamese/English Formant TTS -> WAV

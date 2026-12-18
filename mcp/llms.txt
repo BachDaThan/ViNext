@@ -1,19 +1,7 @@
-# INFINITE-GENESIS (ViNext)
-
-> Compact, working, self-hosted compiler prototype (`core/selfhost/genesis.vn`) and verified reference implementations across all 9 repository directories.
-
-## Key Files
-- `ARCHITECTURE_MASTER.md`: Original 23-pillar design vision.
-- `AGENTS.md`: Repository conventions and 9-directory layout.
-- `STATUS.md`: Honest engineering matrix mapping all 23 pillars to implemented algorithms, tests, and real-world limits.
-- `Makefile`: Build, Stage 0 -> 1 -> 2 -> 3 bootstrap, tests, ASan/UBSan, and `evolve_engine`.
-- `mcp/server.mjs` & `mcp/agent-card.json`: Zero-dependency MCP JSON-RPC 2.0 server exposing `compile_vinext`, `run_vinext`, `parse_multilingual`, `evolve_optimize`, `verify_diff_bound`, and `hash_blake3`.
-
-## Quick Start
-```bash
-make all          # Build Stage 0, bootstrap Stage 1/2/3 (SHA-256 identical), build tests & CLI
-make test         # Run full verification across all 9 directories
-make asan         # Run C test suites under AddressSanitizer + UndefinedBehaviorSanitizer
-make evolve       # Run Zero-API E-Graph + STOKE + Anti-Bloat -> core/soar_gems.json
-node mcp/server.mjs
-```
+# INFINITE-GENESIS / ViNext v4.0 MCP Endpoint
+- Start: `./vinext mcp` (or `node mcp/server.mjs`) — stdio JSON-RPC 2.0, zero npm deps.
+- Protocol: `2024-11-05`
+- Tools (12): `compile_vinext`, `run_vinext`, `parse_multilingual`, `evolve_optimize`, `verify_diff_bound`, `hash_blake3`, `vinext_ast_slice`, `vinext_export_gbnf`, `vinext_auto_repair`, `vinext_fmt_wire`, `vinext_vericode_check`, `vinext_bench_c`.
+- Resources (6): `genesis://llms.txt`, `genesis://agent-card.json`, `genesis://agent.json`, `genesis://vinext.gbnf`, `genesis://status.md`, `genesis://soar-gems.json`.
+- A2A Agent Card (SLH-DSA-SHAKE-128f signed): `mcp/agent.json` + `mcp/agent.json.slhsig` + `mcp/agent.json.pk`.
+- Full repository index: `../llms.txt`.

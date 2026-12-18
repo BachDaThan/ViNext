@@ -1,31 +1,48 @@
 {
+  "schema": "a2a-agent-card/v1",
   "name": "INFINITE-GENESIS",
-  "version": "0.1.0",
-  "description": "Self-hosted multilingual ViNext compiler (Omni-LIR -> x86-64 ELF64, zero LLVM/GCC) with verified E-Graph/STOKE evolution engine, SMT/difference-logic checker, BLAKE3 cache, and multi-target emitters.",
-  "protocol": "mcp-jsonrpc-2.0-stdio",
-  "entrypoint": "node mcp/server.mjs",
-  "languages": ["en", "vi", "ja", "ko"],
-  "targets": {
-    "native_executable": ["linux-x86_64-elf64"],
-    "bytecode_verified": ["wasm32"],
-    "source_and_rtl": ["c11", "verilog-2001", "esp32-template", "phicomm-r1-template"],
-    "instruction_stubs": ["rv64i", "aarch64"]
+  "product": "ViNext",
+  "version": "4.0.0",
+  "tagline": "Living Formal Organism (LFO) & AI-Native Token-Minified Language",
+  "description": "Self-hosted (<150 KB, 0 LLVM/GCC/libc) multilingual & V-Wire native compiler (TPDE 2-pass regalloc, HERACLES provable self-healing, pure-ViNext ELF64 FFI), dual-track vericoding + SMT, Smocq-CoV binary equivalence, optimistic e-graph + ExpEvolve/CASCADE, SLH-DSA-SHAKE-128f hot-patch sandbox, Liquid CPU/Wasm/WebGPU dispatch, Immortal Causal Actors, and native MCP server.",
+  "repository": "https://github.com/BachDaThan/ViNext",
+  "protocols": {
+    "mcp": {
+      "transport": "stdio",
+      "command": "./vinext mcp",
+      "version": "2024-11-05",
+      "tools_count": 12
+    },
+    "proofgrid": {
+      "version": 2,
+      "signature": "SLH-DSA-SHAKE-128f",
+      "opt_in_only": true
+    }
   },
-  "capabilities": {
-    "tools": [
-      "compile_vinext",
-      "run_vinext",
-      "parse_multilingual",
-      "evolve_optimize",
-      "verify_diff_bound",
-      "hash_blake3"
-    ],
-    "resources": [
-      "genesis://llms.txt",
-      "genesis://agent-card.json",
-      "genesis://status.md",
-      "genesis://soar-gems.json"
-    ]
+  "capabilities": [
+    "compile-native-elf64-zero-libc",
+    "vwire-isomorphic-token-minified-syntax",
+    "delta-ast-slicer-80pct-reduction",
+    "gbnf-constrained-decoding-grammar",
+    "zero-token-local-auto-repair",
+    "dual-track-vericoding-smt",
+    "smocq-cov-binary-equivalence",
+    "heracles-cfg-self-healing",
+    "slh-dsa-hotpatch-sandbox",
+    "liquid-cpu-wasm-webgpu-dispatch",
+    "immortal-causal-actors-flashdb-v2",
+    "ape-polyglot-packaging-futamura-cogen"
+  ],
+  "surfaces": ["en", "vi", "ja", "ko", "v-wire"],
+  "artifacts": {
+    "llms_txt": "llms.txt",
+    "gbnf": "grammar/vinext.gbnf",
+    "dataset_exporter": "scripts/export_dataset.mjs",
+    "ape_bundle": "build/dist/pc/vinext.com"
   },
-  "repository": "https://github.com/BachDaThan/ViNext"
+  "signature_metadata": {
+    "scheme": "SLH-DSA-SHAKE-128f",
+    "detached_sig_file": "mcp/agent.json.slhsig",
+    "verify_cmd": "./build/vinext_v4_tool verify-file <pk_hex> mcp/agent.json mcp/agent.json.slhsig"
+  }
 }

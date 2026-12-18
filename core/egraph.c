@@ -1,4 +1,5 @@
 #include "egraph.h"
+#include "smt.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -123,8 +124,12 @@ int eg_saturate(egraph_t *eg, int max_iters) {
                 if (n.op == EN_MUL) push_u(pend, &np, 512, cid, eg_add_const(eg, (int64_t)(u0 * u1)));
                 if (n.op == EN_DIV && v1 != 0 && !(v0 == INT64_MIN && v1 == -1))
                     push_u(pend, &np, 512, cid, eg_add_const(eg, v0 / v1));
-                if (n.op == EN_SHL && v1 >= 0 && v1 < 63)
+                if (n.op == EN_SHL && v1 >= 0 && v1 < 64)
                     push_u(pend, &np, 512, cid, eg_add_const(eg, (int64_t)(u0 << v1)));
+                if (n.op == EN_SHR && v1 >= 0 && v1 < 64) {
+                    int64_t sr = (v0 < 0) ? (int64_t)(~((~u0) >> v1)) : (int64_t)(u0 >> v1);
+                    push_u(pend, &np, 512, cid, eg_add_const(eg, sr));
+                }
                 if (n.op == EN_AND) push_u(pend, &np, 512, cid, eg_add_const(eg, v0 & v1));
                 if (n.op == EN_OR)  push_u(pend, &np, 512, cid, eg_add_const(eg, v0 | v1));
                 if (n.op == EN_XOR) push_u(pend, &np, 512, cid, eg_add_const(eg, v0 ^ v1));
@@ -133,6 +138,8 @@ int eg_saturate(egraph_t *eg, int max_iters) {
             if (n.op == EN_ADD) {
                 if (h1 && v1 == 0) push_u(pend, &np, 512, cid, n.c0);
                 if (h0 && v0 == 0) push_u(pend, &np, 512, cid, n.c1);
+                if (eg_equiv(eg, n.c0, n.c1))
+                    push_u(pend, &np, 512, cid, eg_add(eg, EN_SHL, 0, n.c0, eg_add_const(eg, 1)));
                 push_u(pend, &np, 512, cid, eg_add(eg, EN_ADD, 0, n.c1, n.c0));
             }
             if (n.op == EN_SUB) {
@@ -161,8 +168,8 @@ int eg_saturate(egraph_t *eg, int max_iters) {
             if (n.op == EN_DIV) {
                 if (h1 && v1 == 1) push_u(pend, &np, 512, cid, n.c0);
                 if (h1 && v1 != 0 && eg_equiv(eg, n.c0, n.c1)) push_u(pend, &np, 512, cid, eg_add_const(eg, 1));
-                /* (a * c) / c -> a (exact integer arithmetic ignoring overflow) */
-                if (h1 && v1 != 0) {
+                /* (a * c) / c -> a (exact integer arithmetic; disabled in strict_modular mode) */
+                if (!eg->strict_modular && h1 && v1 != 0) {
                     int lc = eg_find(eg, n.c0);
                     for (int j = 0; j < snap_n; j++) {
                         enode_t m = eg->cur.nodes[j];
@@ -175,11 +182,25 @@ int eg_saturate(egraph_t *eg, int max_iters) {
             if (n.op == EN_XOR) {
                 if (eg_equiv(eg, n.c0, n.c1)) push_u(pend, &np, 512, cid, eg_add_const(eg, 0));
                 if (h1 && v1 == 0) push_u(pend, &np, 512, cid, n.c0);
+                if (h0 && v0 == 0) push_u(pend, &np, 512, cid, n.c1);
             }
-            if (n.op == EN_AND && ((h1 && v1 == 0) || (h0 && v0 == 0)))
-                push_u(pend, &np, 512, cid, eg_add_const(eg, 0));
-            if (n.op == EN_OR && h1 && v1 == 0) push_u(pend, &np, 512, cid, n.c0);
-            if (n.op == EN_SHL && h1 && v1 == 0) push_u(pend, &np, 512, cid, n.c0);
+            if (n.op == EN_AND) {
+                if ((h1 && v1 == 0) || (h0 && v0 == 0))
+                    push_u(pend, &np, 512, cid, eg_add_const(eg, 0));
+                if (h1 && v1 == -1) push_u(pend, &np, 512, cid, n.c0);
+                if (h0 && v0 == -1) push_u(pend, &np, 512, cid, n.c1);
+                if (eg_equiv(eg, n.c0, n.c1)) push_u(pend, &np, 512, cid, n.c0);
+            }
+            if (n.op == EN_OR) {
+                if (h1 && v1 == 0) push_u(pend, &np, 512, cid, n.c0);
+                if (h0 && v0 == 0) push_u(pend, &np, 512, cid, n.c1);
+                if (eg_equiv(eg, n.c0, n.c1)) push_u(pend, &np, 512, cid, n.c0);
+            }
+            if (n.op == EN_SHL) {
+                if (h1 && v1 == 0) push_u(pend, &np, 512, cid, n.c0);
+                if (h1 && v1 == 1) push_u(pend, &np, 512, cid, eg_add(eg, EN_ADD, 0, n.c0, n.c0));
+            }
+            if (n.op == EN_SHR && h1 && v1 == 0) push_u(pend, &np, 512, cid, n.c0);
         }
         int merges = 0;
         for (int i = 0; i < np; i++) {
@@ -218,6 +239,7 @@ static int op_cost(eop_t op) {
     case EN_SHL: case EN_SHR: case EN_NEG: return 2;
     case EN_MUL:   return 5;
     case EN_DIV:   return 12;
+    case EN_BOUNDS_CHK: return 8;
     default:       return 4;
     }
 }
@@ -285,6 +307,7 @@ static void fmt_rec(egraph_t *eg, int cid, const int best[EG_MAX_CLASSES], char 
     else if (n->op == EN_SHL) sym = "<<"; else if (n->op == EN_SHR) sym = ">>";
     else if (n->op == EN_AND) sym = "&"; else if (n->op == EN_OR) sym = "|";
     else if (n->op == EN_XOR) sym = "^";
+    else if (n->op == EN_BOUNDS_CHK) sym = "in_bounds";
     strncat(buf, "(", cap - strlen(buf) - 1);
     fmt_rec(eg, n->c0, best, buf, cap, depth + 1);
     strncat(buf, " ", cap - strlen(buf) - 1);
@@ -300,4 +323,136 @@ void eg_format_best(egraph_t *eg, int root_id, char *buf, size_t cap) {
     int cost[EG_MAX_CLASSES], best[EG_MAX_CLASSES];
     compute_costs(eg, cost, best);
     fmt_rec(eg, root_id, best, buf, cap, 0);
+}
+
+static int inv_rec(egraph_t *eg, int cid, const eg_loop_ctx_t *ctx, int depth) {
+    if (cid < 0 || depth > 24) return 0;
+    cid = eg_find(eg, cid);
+    /* An e-class is loop-invariant if ANY equivalent e-node avoids iv_var */
+    for (int i = 0; i < eg->cur.num_nodes; i++) {
+        enode_t *n = &eg->cur.nodes[i];
+        if (!n->alive || eg_find(eg, n->eclass) != cid) continue;
+        if (n->op == EN_CONST) return 1;
+        if (n->op == EN_VAR) {
+            if (!ctx || n->imm != ctx->iv_var) return 1;
+            continue;
+        }
+        int ok0 = (n->c0 < 0) || inv_rec(eg, n->c0, ctx, depth + 1);
+        int ok1 = (n->c1 < 0) || inv_rec(eg, n->c1, ctx, depth + 1);
+        if (ok0 && ok1) return 1;
+    }
+    return 0;
+}
+
+int eg_is_loop_invariant(egraph_t *eg, int cid, const eg_loop_ctx_t *ctx) {
+    if (!eg || !ctx) return 0;
+    return inv_rec(eg, cid, ctx, 0);
+}
+
+/* Match affine expression `v_k + offset` inside an e-class */
+static int match_affine(egraph_t *eg, int cid, int target_var, int64_t *off_out, int depth) {
+    if (cid < 0 || depth > 8) return 0;
+    cid = eg_find(eg, cid);
+    for (int i = 0; i < eg->cur.num_nodes; i++) {
+        enode_t *n = &eg->cur.nodes[i];
+        if (!n->alive || eg_find(eg, n->eclass) != cid) continue;
+        if (n->op == EN_VAR && n->imm == target_var) { *off_out = 0; return 1; }
+        if (n->op == EN_ADD || n->op == EN_SUB) {
+            int64_t c = 0, sub_off = 0;
+            if (n->c1 >= 0 && class_const(eg, n->c1, &c) &&
+                match_affine(eg, n->c0, target_var, &sub_off, depth + 1)) {
+                if (n->op == EN_SUB) {
+                    if (c == INT64_MIN) continue;
+                    c = -c;
+                }
+                if ((c > 0 && sub_off > INT64_MAX - c) || (c < 0 && sub_off < INT64_MIN - c)) continue;
+                *off_out = sub_off + c;
+                return 1;
+            }
+            if (n->op == EN_ADD && n->c0 >= 0 && class_const(eg, n->c0, &c) &&
+                match_affine(eg, n->c1, target_var, &sub_off, depth + 1)) {
+                if ((c > 0 && sub_off > INT64_MAX - c) || (c < 0 && sub_off < INT64_MIN - c)) continue;
+                *off_out = sub_off + c;
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+int eg_elide_bounds_checks(egraph_t *eg, const eg_loop_ctx_t *ctx, int *checked_out) {
+    if (checked_out) *checked_out = 0;
+    if (!eg || !ctx) return 0;
+    /* Optimistic equality saturation first (exposes canonical affine indices) */
+    eg_saturate(eg, 6);
+
+    /* Build difference-logic constraint system: var 1 = iv, var 2 = limit_var (if symbolic) */
+    dl_solver_t dl;
+    dl_init(&dl, 2);
+    if (ctx->step > 0) {
+        dl_add_ge(&dl, 1, ctx->init);
+        if (ctx->limit_var >= 0) {
+            dl_add_diff(&dl, 1, 2, ctx->strict_lt ? -1 : 0);
+        } else {
+            int64_t hi = ctx->strict_lt ? (ctx->limit_const > INT64_MIN ? ctx->limit_const - 1 : INT64_MIN)
+                                        : ctx->limit_const;
+            dl_add_le(&dl, 1, hi);
+        }
+    } else if (ctx->step < 0) {
+        dl_add_le(&dl, 1, ctx->init);
+        if (ctx->limit_var >= 0) {
+            dl_add_diff(&dl, 2, 1, ctx->strict_lt ? -1 : 0);
+        } else {
+            int64_t lo = ctx->strict_lt ? (ctx->limit_const < INT64_MAX ? ctx->limit_const + 1 : INT64_MAX)
+                                        : ctx->limit_const;
+            dl_add_ge(&dl, 1, lo);
+        }
+    }
+    int elided = 0, checked = 0;
+    int snap_n = eg->cur.num_nodes;
+    int one = eg_add_const(eg, 1);
+    for (int i = 0; i < snap_n; i++) {
+        enode_t n = eg->cur.nodes[i];
+        if (!n.alive || n.op != EN_BOUNDS_CHK) continue;
+        int cid = eg_find(eg, n.eclass);
+        if (one >= 0 && eg_equiv(eg, cid, one)) continue;
+        checked++;
+        int64_t len_const = -1;
+        int has_len_const = class_const(eg, n.c1, &len_const);
+        int len_is_limit = 0;
+        int64_t lim_off = 0;
+        if (ctx->limit_var >= 0 && match_affine(eg, n.c1, ctx->limit_var, &lim_off, 0) && lim_off >= 0) {
+            len_is_limit = 1;
+        }
+        int safe = 0;
+        int64_t idx_const = 0;
+        if (class_const(eg, n.c0, &idx_const)) {
+            if (has_len_const && idx_const >= 0 && idx_const < len_const) safe = 1;
+        } else {
+            int64_t off = 0;
+            if (match_affine(eg, n.c0, ctx->iv_var, &off, 0)) {
+                if (len_is_limit) {
+                    /* idx + off in [0, limit + lim_off) */
+                    if (off != INT64_MIN && dl_prove_diff(&dl, 0, 1, off)) {
+                        int64_t rhs = lim_off - 1; /* safe: lim_off >= 0 */
+                        int ok_sub = !((off > 0 && rhs < INT64_MIN + off) ||
+                                       (off < 0 && rhs > INT64_MAX + off));
+                        if (ok_sub && dl_prove_diff(&dl, 1, 2, rhs - off)) {
+                            safe = 1;
+                        }
+                    }
+                } else if (has_len_const) {
+                    safe = dl_prove_bounds(&dl, 1, 0, off, len_const);
+                }
+            }
+        }
+        if (safe && one >= 0) {
+            eg_union(eg, cid, one);
+            elided++;
+            eg->bounds_elided++;
+        }
+    }
+    if (elided > 0) eg_rebuild(eg);
+    if (checked_out) *checked_out = checked;
+    return elided;
 }

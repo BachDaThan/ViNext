@@ -70,6 +70,10 @@ fn mem_zero(dst: i64, n: i64) {
 
 fn mem_copy(dst: i64, src_p: i64, n: i64) {
     let i = 0;
+    while (i + 8 <= n) {
+        store64(dst + i, load64(src_p + i));
+        i += 8;
+    }
     while (i < n) {
         store8(dst + i, load8(src_p + i));
         i += 1;

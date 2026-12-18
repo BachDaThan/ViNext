@@ -84,7 +84,16 @@ int dl_add_diff(dl_solver_t *d, int u, int v, int64_t c) {
 }
 
 int dl_add_le(dl_solver_t *d, int x, int64_t c) { return dl_add_diff(d, x, 0, c); }
-int dl_add_ge(dl_solver_t *d, int x, int64_t c) { return dl_add_diff(d, 0, x, -c); }
+int dl_add_ge(dl_solver_t *d, int x, int64_t c) {
+    if (c == INT64_MIN) return 0; /* vacuous lower bound for int64_t */
+    return dl_add_diff(d, 0, x, -c);
+}
+
+static int64_t sat_add_i64(int64_t a, int64_t b, int *ovf) {
+    if (b > 0 && a > INT64_MAX - b) { if (ovf) *ovf = 1; return INT64_MAX; }
+    if (b < 0 && a < INT64_MIN - b) { if (ovf) *ovf = 1; return INT64_MIN; }
+    return a + b;
+}
 
 int dl_check_sat(dl_solver_t *d) {
     int n = d->num_vars + 1;
@@ -93,23 +102,64 @@ int dl_check_sat(dl_solver_t *d) {
         int changed = 0;
         for (int e = 0; e < d->num_edges; e++) {
             int from = d->edges[e].u, to = d->edges[e].v;
-            int64_t cand = d->model[from] + d->edges[e].c;
-            if (cand < d->model[to]) { d->model[to] = cand; changed = 1; }
+            int ovf = 0;
+            int64_t cand = sat_add_i64(d->model[from], d->edges[e].c, &ovf);
+            if (!ovf && cand < d->model[to]) { d->model[to] = cand; changed = 1; }
         }
         if (!changed) break;
     }
     for (int e = 0; e < d->num_edges; e++) {
-        if (d->model[d->edges[e].u] + d->edges[e].c < d->model[d->edges[e].v]) return 0; /* negative cycle */
+        int ovf = 0;
+        int64_t cand = sat_add_i64(d->model[d->edges[e].u], d->edges[e].c, &ovf);
+        if (ovf && d->edges[e].c < 0) return 0; /* underflowing negative weight cycle */
+        if (!ovf && cand < d->model[d->edges[e].v]) return 0; /* negative cycle */
     }
-    /* Normalize so x_0 == 0 */
+    /* Normalize so x_0 == 0 without signed overflow */
     int64_t z = d->model[0];
-    for (int i = 0; i < n; i++) d->model[i] -= z;
+    for (int i = 0; i < n; i++) {
+        if (z < 0 && d->model[i] > INT64_MAX + z) d->model[i] = INT64_MAX;
+        else if (z > 0 && d->model[i] < INT64_MIN + z) d->model[i] = INT64_MIN;
+        else d->model[i] -= z;
+    }
     return 1;
 }
 
 int dl_prove_diff(const dl_solver_t *d, int u, int v, int64_t c) {
-    /* Negation of (x_u - x_v <= c) over integers is (x_u - x_v >= c + 1) <=> (x_v - x_u <= -c - 1) */
+    /* Negation of (x_u - x_v <= c) over integers is (x_v - x_u <= -c - 1) */
+    if (c == INT64_MAX || c == INT64_MIN) return 0; /* conservative: avoid int64 overflow */
     dl_solver_t copy = *d;
-    if (dl_add_diff(&copy, v, u, -c - 1) != 0) return 0;
+    if (dl_add_diff(&copy, v, u, -(c + 1)) != 0) return 0;
     return dl_check_sat(&copy) == 0 ? 1 : 0;
+}
+
+int dl_prove_bounds(const dl_solver_t *d, int idx_var, int len_var, int64_t offset, int64_t known_len) {
+    if (!d || idx_var <= 0 || idx_var > d->num_vars) return 0;
+    if (offset == INT64_MIN) return 0;
+    /* Lower bound: idx + offset >= 0  <=>  0 - idx <= offset */
+    if (!dl_prove_diff(d, 0, idx_var, offset)) return 0;
+    /* Upper bound: idx + offset <= len - 1  <=>  idx - len <= -offset - 1 */
+    if (len_var > 0 && len_var <= d->num_vars) {
+        if (offset == INT64_MAX) return 0;
+        return dl_prove_diff(d, idx_var, len_var, -(offset + 1));
+    }
+    if (known_len > 0) {
+        if (offset > known_len - 1) return 0;
+        return dl_prove_diff(d, idx_var, 0, (known_len - 1) - offset);
+    }
+    return 0;
+}
+
+int dl_prove_loop_bounds(int64_t init, int64_t step, int64_t limit, int strict_lt, int64_t arr_len) {
+    if (arr_len <= 0) return 0;
+    if (step > 0) {
+        int64_t hi = strict_lt ? (limit == INT64_MIN ? INT64_MIN : limit - 1) : limit;
+        if (init > hi) return 1; /* empty loop: vacuously safe */
+        return (init >= 0 && hi < arr_len) ? 1 : 0;
+    }
+    if (step < 0) {
+        int64_t lo = strict_lt ? (limit == INT64_MAX ? INT64_MAX : limit + 1) : limit;
+        if (init < lo) return 1; /* empty loop */
+        return (lo >= 0 && init < arr_len) ? 1 : 0;
+    }
+    return 0;
 }

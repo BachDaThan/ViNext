@@ -1,8 +1,8 @@
-# INFINITE-GENESIS — ViNext v3.1 (Adversarial World Simulation & Conformal Self-Validation)
+# INFINITE-GENESIS — ViNext v4.0 (Living Formal Organism & AI-Native Token-Minified Language)
 
-Ngôn ngữ lập trình **tự biên dịch chính mình (self-hosted, 0 LLVM/libc)** kèm thư viện chuẩn `std.vn`, ngăn xếp mạng TCP/TLS/HTTPS + Gemini SSE streaming, giải mã âm thanh & TTS offline (tiếng Việt 6 thanh + tiếng Anh), ký ức HDC FlashDB v2, firmware hoàn chỉnh cho **ESP32 (ESP-IDF v5.x)** & **Phicomm R1 (Linux ARM)**, và **Bidirectional Live UI + 3D SDF Studio 60 FPS** (WebGL + WebAssembly 1.0).
+Ngôn ngữ lập trình **tự biên dịch chính mình (self-hosted, 0 LLVM/GCC/libc, `92,936 B < 150 KB`)** kèm backend TPDE 2-pass linear-scan regalloc, cú pháp hai bề mặt **V-Wire ↔ tiếng Việt/Anh đồng cấu SHA-256**, tự phục hồi **HERACLES (`try/recover`)**, nạp FFI ELF64 thuần ViNext không `libc`, kiểm chứng hình thức **Vericoding + Smocq-CoV**, **hot-patch sandbox ký hậu lượng tử `SLH-DSA-SHAKE-128f`**, điều phối **Liquid CPU / Wasm 1.0 / WebGPU (WGSL)**, **Immortal Causal Actors (`HFCL`)**, và **MCP server 12 công cụ**.
 
-Chi tiết đối chiếu trung thực từng trụ cột và giới hạn thực tế xem tại **[STATUS.md](STATUS.md)**.
+Chi tiết đối chiếu trung thực từng trụ cột, số liệu đo đạc thực tế và giới hạn sandbox xem tại **[STATUS.md](STATUS.md)** và **[llms.txt](llms.txt)**.
 
 ## Bắt đầu nhanh bằng 1 lệnh duy nhất
 
@@ -14,7 +14,13 @@ Chi tiết đối chiếu trung thực từng trụ cột và giới hạn thự
 ### Các lệnh sử dụng hằng ngày (`./vinext`)
 | Nhu cầu | 1 lệnh duy nhất |
 |---|---|
-| Chạy chương trình tiếng Việt v2.0 (`std.vn`, `cấu_trúc`, `lặp`, `Vec`, `Map`) | `./vinext run examples/v2_showcase_vi.vn` |
+| Chạy chương trình tiếng Việt / V-Wire (`std.vn`, `cấu_trúc`, `lặp`, `.vnw`) | `./vinext run examples/v2_showcase_vi.vn` |
+| Chuyển đổi hai chiều VI ↔ V-Wire (giữ nguyên SHA-256 ELF64) | `./vinext fmt --wire app.vn` / `--vi app.vnw` / `--check-iso app.vn` |
+| Mở **MCP Server 12 công cụ** (AST slicer `>80%`, GBNF, auto-repair, bench C) | `./vinext mcp` |
+| Kiểm chứng **Vericoding** (`@intent`/`@require`/`@ensure` + SMT) | `./vinext verify app.vn` |
+| Xuất bộ dữ liệu **LoRA JSONL** đã biên dịch & chạy kiểm chứng | `./vinext export-dataset --out build/vinext_v4_dataset.jsonl` |
+| Chạy benchmark **Multi-Oracle CPU-Cycle** so với `gcc -O3` | `./vinext oracle` |
+| Chạy test vi phân thư viện thuần ViNext (`lz_codec.vn`, `kv_store.vn`) | `./vinext assimilate` |
 | Biên dịch ra file thực thi ELF64 độc lập (0 libc) | `./vinext build app.vn app` |
 | Mở **Live UI + 3D SDF Studio 60 FPS** (chuột/cảm ứng, `:4173`) | `./vinext studio` |
 | Mở **Cổng cấu hình Wi-Fi / Gemini / TTS** (Phicomm R1 daemon, `:8080`) | `./vinext portal` |
@@ -40,6 +46,27 @@ Chi tiết đối chiếu trung thực từng trụ cột và giới hạn thự
 5. **Tự động hóa CI/CD (`/.github/workflows/`):**
    - `ci.yml` — **Genesis Guardian Bot**: build `-Wall -Wextra -Werror`, bootstrap SHA-256, test 9 thư mục + v2.0 + TLS Gemini + R1 portal + ESP32 syntax + Wasm 1.0, **biên dịch chéo Phicomm R1 ARMv7 (`gcc-arm-linux-gnueabihf`)**, chạy ASan/UBSan và bình luận báo cáo sticky lên PR.
    - `pure-evolution.yml` — **Pure Evolution Bot v3.0**: tự chạy **mỗi 1 giờ (`0 * * * *`)** — gom & kiểm chứng biên lai `SLH-DSA-SHAKE-128f` từ `/receipts_inbox`, chạy Differential Fuzzing + E-Graph + STOKE + Novelty Search, cổng kiểm tra đầy đủ `make test && make asan` rồi merge vào `main`, và đồng bộ mã nguồn lên Hugging Face Space (kèm wake nếu `SLEEPING`).
+
+## Mới trong ViNext v4.0 — Living Formal Organism (LFO) & AI-Native Token-Minified Language (5 Giai đoạn / 14 Hạng mục)
+1. **Giai đoạn 1 — Tốc độ & Hệ sinh thái:**
+   - **TPDE 2-pass & linear-scan regalloc (`0.4.0-vinext`):** `genesis_stage2` **92,936 B** (`< 150 KB`, `MemSiz = 944,904 B < 1 MB`, `Stage 1 == Stage 2 == Stage 3` SHA-256 `7f1e2a91...417c`), cấp phát thanh ghi cho **230/270 (85.2%)** biến cục bộ, bảng `--regmap` cho `x86_64`/`arm64`/`armv7` (+ `emit_get_regmap`). `abs_i64(-42)` sau DCE còn **440 B**; `v2_showcase_vi.vn` giảm `12,472 B` → **8,776 B** (`-29.6%`).
+   - **Zero-libc FFI & Third Futamura Projection:** `core/ffi_loader.vn` nạp `.so` ELF64 `ET_DYN` thuần ViNext (`examples/ffi_demo.vn` **8,232 B** tĩnh, `0 libc`); `core/ffi_runtime.{h,c}` cầu nối `dlopen`/`LoadLibraryA`; `pe_futamura_third_cogen` rút gọn nhánh tĩnh (`10 → 5` nút) khi chạy `./vinext pack`.
+2. **Giai đoạn 2 — Tiến hóa theo chu kỳ CPU & Hấp thụ thư viện:**
+   - **Optimistic E-Graph & CASCADE (`core/egraph.{h,c}`, `core/smt.{h,c}`):** sửa UB tràn số Bellman-Ford, thêm `strict_modular`, nâng bất biến vòng lặp và lược bỏ `EN_BOUNDS_CHK` đã chứng minh an toàn (`2/3`).
+   - **Multi-Oracle CPU-Cycle Gradient (`scripts/oracle_gradient.mjs`):** so sánh `core/std.vn` với `gcc -O3` (`400 × 64 KB`): `mem_copy` `byte` `38.491 ms` → `u64` **`5.936 ms` (`6.48×`)** → `u64_unroll4` **`4.272 ms` (`9.01×`, `1.63×` so với `gcc -O3`, ELF `1,392 B`)**.
+   - **ExpEvolve & Autonomous Library Assimilator (`scripts/assimilate_lib.mjs`):** lưu Idea Sketches & Proof Patterns vào HDC FlashDB v2 (`--hdc-db`); đồng hóa `core/libs/lz_codec.vn` (**40/40** test vi phân, tỷ lệ `0.0379`, `0 libc`) và `core/libs/kv_store.vn` (**64** phép toán + snapshot FNV-1a + `fsync`, `0 libc`).
+3. **Giai đoạn 3 — Tự chữa lành & Runtime độc quyền:**
+   - **HERACLES (`try/bảo_vệ ... recover/phục_hồi`, `security/heracles.{h,c}`):** khôi phục lỗi `div/mod 0` & `require` (`fault_code()`, `Stage 0 == Stage 2` khớp bit-identical) kèm kiểm chứng CFG Healing Preservation & checkpoint `HFCL`.
+   - **Hot-Patch Sandbox & Liquid CPU/WebGPU (`security/hotpatch.{h,c}`, `graphics_physics/liquid_gpu.{h,c}`):** ký **SLH-DSA-SHAKE-128f**, validator x86-64 chặn `syscall`/nhảy ngược/nhảy lệch biên lệnh/ghi callee-saved, sandbox `fork()`, `W^X` `mprotect`, tráo nguyên tử + rollback; `liquid_gpu.c` sinh **WGSL (`336 B`)** + **Wasm 1.0 (`45 B`)** hoặc fallback CPU khi có `EFF_IO`.
+   - **Safe Self-Modifying Harness (`hf_space/daemon.mjs`):** tự tinh chỉnh tham số tìm kiếm kèm snapshot JSON kiểm chứng SHA-256 trên đĩa, rollback tức thì khi `hardFail` (`/api/harness`).
+4. **Giai đoạn 4 — Vericoding, Lá chắn nhị phân & Causal Actors:**
+   - **Dual-Track Vericoding (`core/vericode.{h,c}`, `./vinext verify`):** phân tích `@intent`/`@require`/`@ensure` (VI/EN) → SMT (`PROVED`/`REFUTED` + phản ví dụ/`GUARDED`).
+   - **Smocq-CoV (`core/smocq_cov.{h,c}`, `./vinext cov`):** kiểm chứng tương đương ký hiệu mã máy x86-64 vào e-graph + chèn guard wrapper cho nhánh chưa chứng minh.
+   - **Immortal Causal Actors (`ai_train/hdc_memory.{h,c}`):** nhật ký `HFCL` chuỗi băm 256-bit ARX + CRC32 + `fsync`, bỏ qua đuôi ghi dở và hợp nhất đa thiết bị lũy đẳng.
+5. **Giai đoạn 5 — Cú pháp nén token & Hệ sinh thái tự lan tỏa:**
+   - **V-Wire đồng cấu (`grammar/vwire.mjs`, `./vinext fmt`):** thụt lề 1-token BPE (`fn, let, mut, if, el, for, ret, and, or`), **khớp SHA-256 ELF64 tuyệt đối** với mã tiếng Việt, giảm **46.2%** ước lượng token.
+   - **MCP Server 12 công cụ (`mcp/server.mjs`, `grammar/vinext.gbnf`, `./vinext mcp`):** `vinext_ast_slice` giảm **98.6%** token (`core/std.vn`) / **94.9%** (`genesis.vn`), xuất GBNF cho `llama.cpp`, `vinext_auto_repair` sửa lỗi cục bộ 0 token, `vinext_bench_c` (`48 tok` V-Wire vs `66 tok` C, ELF `488 B`).
+   - **Dataset Exporter, A2A Agent Card & APE Bundle:** `scripts/export_dataset.mjs` (**61 dòng JSONL** đã biên dịch & chạy kiểm chứng); `mcp/agent.json` (+ `agent-card.json`) ký **SLH-DSA-SHAKE-128f** (`mcp/agent.json.slhsig`, `mcp/agent.json.pk`); `pc/vinext.com` (**266,181 B**, `13` mục ZIP) gom Compiler (`--compile`), 3D SDF Studio, VI TTS, FFI, `lz_codec`, `kv_store`, GBNF & `futamura_cogen.vn`.
 
 ## Mới trong ViNext v3.1 — Mô phỏng Thế giới Đối kháng & Tự kiểm chứng Conformal
 1. **Đóng gói Đa nền tảng (`./vinext pack`, `targets/ape_packer.{h,c}`, `targets/vinext_pack.c`):** Xuất đồng bộ **PC APE Polyglot** (`vinext.com`: `MZ` + `PE32+` di dời tại `0x400` + PKZIP CRC32 + chạy trực tiếp trên POSIX `sh`/`bash`/`./vinext.com`), **Mobile** (Android JNI/Kotlin/CMake + iOS SwiftPM/C-ABI + Wasm 1.0), **Smart TV / Web** (PWA 60 FPS WebAssembly 1.0 kèm điều khiển D-pad/remote webOS/Tizen/Android TV), và **Embedded/Robotics** (RV64I/AArch64 ELF64, Verilog-2001 ALU, `renode_esp32.resc`, Phicomm R1 ARMv7) cùng `build-manifest.json` SHA3-256.

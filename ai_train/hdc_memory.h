@@ -5,8 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define HDCMEM_MAGIC    0x42444648u /* "HFDB" */
-#define HDCMEM_MAX_TEXT 512
+#define HDCMEM_MAGIC       0x42444648u /* "HFDB" — semantic vector record */
+#define HDCMEM_CAUSAL_MAGIC 0x4c434648u /* "HFCL" — causal actor log record */
+#define HDCMEM_MAX_TEXT    512
+#define HDCMEM_MAX_PAYLOAD 512
 
 typedef enum {
     MEM_FACT = 1,
@@ -50,5 +52,52 @@ int    hdcmem_forget(hdcmem_db_t *db, uint32_t id);
 size_t hdcmem_recall(const hdcmem_db_t *db, const char *query, size_t top_k, hdcmem_hit_t *hits);
 int    hdcmem_compact(hdcmem_db_t *db);
 size_t hdcmem_format_context(const hdcmem_db_t *db, const char *query, size_t top_k, char *out, size_t cap);
+
+/* ViNext v4.0 — Immortal Causal Actors (HFCL append-only log in HDC FlashDB v2) */
+typedef enum {
+    ACT_SPAWN      = 1,
+    ACT_MSG        = 2,
+    ACT_STATE      = 3,
+    ACT_CHECKPOINT = 4,
+    ACT_HEAL       = 5,
+    ACT_SYNC       = 6
+} vn_actor_ev_kind_t;
+
+typedef struct {
+    uint8_t  actor_id[16];
+    uint8_t  device_id[16];
+    uint64_t seq;
+    uint64_t lamport;
+    uint8_t  parent_hash[32];
+    uint8_t  event_hash[32];
+    uint8_t  kind;
+    uint16_t payload_len;
+    uint8_t  payload[HDCMEM_MAX_PAYLOAD];
+} vn_causal_event_t;
+
+typedef struct {
+    char               path[512];
+    vn_causal_event_t *events;
+    size_t             count;
+    size_t             cap;
+    uint64_t           max_lamport;
+    size_t             corrupt_tail_skipped;
+} vn_causal_log_t;
+
+void hdcmem_derive_id16(const char *seed, uint8_t out_id[16]);
+int  hdcmem_causal_open(vn_causal_log_t *log, const char *path);
+void hdcmem_causal_close(vn_causal_log_t *log);
+int  hdcmem_causal_append(vn_causal_log_t *log, const uint8_t actor_id[16],
+                          const uint8_t device_id[16], uint8_t kind,
+                          const void *payload, uint16_t payload_len,
+                          vn_causal_event_t *ev_out);
+int  hdcmem_causal_verify_chain(const vn_causal_log_t *log, size_t *bad_idx_out);
+/* Replay latest valid state (or from_checkpoint=1 -> latest ACT_CHECKPOINT) */
+int  hdcmem_causal_replay(const vn_causal_log_t *log, const uint8_t actor_id[16],
+                          int from_checkpoint, uint8_t *out_payload, uint16_t cap,
+                          uint16_t *len_out, uint64_t *lamport_out);
+/* Idempotent multi-device merge ordered by (lamport, actor_id, seq) */
+int  hdcmem_causal_merge_sync(vn_causal_log_t *dst, const vn_causal_log_t *remote,
+                              size_t *added_out);
 
 #endif

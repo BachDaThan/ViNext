@@ -1,0 +1,32 @@
+// ViNext v4.0 — Zero-Libc Self-Hosted C-ABI FFI Demo
+// Loads a compiled ELF64 .so directly via Linux syscalls + call_abi (no libc/libdl/gcc at runtime).
+// Compile: ./build/genesis_compiler examples/ffi_demo.vn -o build/ffi_demo
+// Run:     ./build/ffi_demo build/libffi_sample.so
+
+import "../core/ffi_loader.vn";
+
+fn main() {
+    let path = "build/libffi_sample.so";
+    if (argc() >= 2) {
+        path = load64(argv() + 8);
+    }
+    let h = ffi_open(path);
+    require(h != 0);
+
+    let f_add3 = ffi_sym(h, "vinext_add3");
+    let f_fma  = ffi_sym(h, "vinext_biased_fma");
+    let f_sum6 = ffi_sym(h, "vinext_sum6");
+    let f_none = ffi_sym(h, "does_not_exist");
+    require(f_add3 != 0 && f_fma != 0 && f_sum6 != 0 && f_none == 0);
+
+    let r1 = ffi_call3(f_add3, 10, 20, 12);
+    let r2 = ffi_call3(f_fma, 6, 7, 3);
+    let r3 = ffi_call6(f_sum6, 1, 2, 3, 4, 5, 6);
+    require(r1 == 42);
+    require(r2 == 145);
+    require(r3 == 91);
+
+    print_str("[ffi_demo] zero-libc ELF64 .so FFI PASS: add3=42 fma=145 sum6=91\n");
+    ffi_close(h);
+    return 0;
+}

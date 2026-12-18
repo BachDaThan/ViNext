@@ -1,19 +1,43 @@
-# INFINITE-GENESIS (ViNext)
+# ViNext v4.0 (INFINITE-GENESIS) — Machine-Readable Agent Index (`llms.txt`)
 
-> Compact, working, self-hosted compiler prototype (`core/selfhost/genesis.vn`) and verified reference implementations across all 9 repository directories.
-
-## Key Files
-- [ARCHITECTURE_MASTER.md](ARCHITECTURE_MASTER.md): Original 23-pillar design vision.
-- [AGENTS.md](AGENTS.md): Repository conventions and 9-directory layout.
-- [STATUS.md](STATUS.md): Honest engineering matrix mapping all 23 pillars to implemented algorithms, tests, and real-world limits.
-- [Makefile](Makefile): Build, Stage 0 -> 1 -> 2 -> 3 bootstrap, tests, ASan/UBSan, and `evolve_engine`.
-- [mcp/server.mjs](mcp/server.mjs) & [mcp/agent-card.json](mcp/agent-card.json): Zero-dependency MCP JSON-RPC 2.0 server exposing `compile_vinext`, `run_vinext`, `parse_multilingual`, `evolve_optimize`, `verify_diff_bound`, and `hash_blake3`.
+> Living Formal Organism (LFO) & AI-Native Token-Minified Language.
+> Zero LLVM, zero GCC, zero external libc in the self-hosted core runtime.
 
 ## Quick Start
-```bash
-make all          # Build Stage 0, bootstrap Stage 1/2/3 (SHA-256 identical), build tests & CLI
-make test         # Run full verification across all 9 directories
-make asan         # Run C test suites under AddressSanitizer + UndefinedBehaviorSanitizer
-make evolve       # Run Zero-API E-Graph + STOKE + Anti-Bloat -> core/soar_gems.json
-node mcp/server.mjs
-```
+- Build & test all 9 directories: `./vinext setup` (or `make all test`)
+- Compile & run native ELF64: `./vinext run examples/hello_vi.vn`
+- Compile & run V-Wire (`.vnw` / `// @wire`): `./vinext run prog.vnw`
+- Format losslessly (same ELF64 SHA-256): `./vinext fmt --wire a.vn` / `--vi a.vnw` / `--check-iso a.vn`
+- Start native MCP server (12 tools, stdio JSON-RPC 2.0): `./vinext mcp`
+- Package APE polyglot bundle (`vinext.com`): `./vinext pack --all --out build/dist`
+- Export compile-verified LoRA JSONL dataset: `./vinext export-dataset --out build/vinext_v4_dataset.jsonl`
+
+## Compiler & Core Runtime (`/core`, `/security`, `/graphics_physics`, `/ai_train`)
+- `core/selfhost/genesis.vn` — Self-hosted `0.4.0-vinext` compiler (`Stage 1 == Stage 2 == Stage 3` SHA-256, `< 150 KB`, `PT_LOAD MemSiz < 1 MB`, W^X ELF64, DCE, TPDE 2-pass linear-scan regalloc, HERACLES `try/recover`, `call_abi`, V-Wire `--wire`, `--regmap`).
+- `core/stage0/genesis0.c` — C11 bootstrap compiler matching `genesis.vn` bit-identically (`--stats`).
+- `core/ffi_loader.vn` & `examples/ffi_demo.vn` — Pure-ViNext zero-libc ELF64 `ET_DYN` `.so` loader (`DT_GNU_HASH`/`DT_HASH`, W^X, `ffi_open`/`ffi_sym`/`ffi_call0..6`).
+- `core/ffi_runtime.{h,c}` — Host POSIX `dlopen` / Windows `LoadLibraryA` FFI bridge & `extern "C" fn` parser.
+- `core/smt.{h,c}` & `core/egraph.{h,c}` — Overflow-safe DPLL + Bellman-Ford difference logic; optimistic e-graph with loop-invariant hoisting & proof-driven `EN_BOUNDS_CHK` elision + `strict_modular` mode.
+- `core/type_effects.{h,c}` — Gradual typing, algebraic effects (`EFF_PAR_*`, `EFF_MATMUL`, `EFF_HEAL`), Third Futamura Projection (`pe_futamura_third_cogen`).
+- `core/vericode.{h,c}` — Dual-track vericoding (`@intent`/`@require`/`@ensure` VI/EN → SMT + `require()` guards).
+- `core/smocq_cov.{h,c}` — Machine-instruction x86-64 symbolic equivalence checker + guard wrapper emission.
+- `core/evolve_engine.c` — ExpEvolve (HDC FlashDB v2 sketch persistence) + CASCADE bounds elision + STOKE/MAP-Elites (14 SOAR tasks) + 3-scale Novelty Search + Re-Pair distillation + 3-way differential fuzzing.
+- `core/libs/{lz_codec,kv_store}.vn` — Pure-ViNext assimilated zero-libc LZ77/LZSS codec (Adler-32) & slotted KV store (FNV-1a snapshot), differential-tested via `scripts/assimilate_lib.mjs`.
+- `security/heracles.{h,c}` — CFG Healing Preservation verifier + HFCL checkpoint/recovery.
+- `security/hotpatch.{h,c}` — Runtime hot-patch sandbox (SLH-DSA-SHAKE-128f, x86-64 static validator, `fork()` probe, W^X `mprotect`, atomic swap & rollback).
+- `graphics_physics/liquid_gpu.{h,c}` — Effect-driven dispatcher emitting WGSL (WebGPU) + Wasm 1.0 kernels with sequential CPU fallback.
+- `ai_train/hdc_memory.{h,c}` — HDC FlashDB v2 (`HFDB`) + Immortal Causal Actors (`HFCL`, SHA-256-free 256-bit ARX hash chain, CRC32, crash-tail recovery, idempotent multi-device sync).
+
+## V-Wire & AI-Native MCP (`/grammar`, `/mcp`, `/scripts`)
+- `grammar/vwire.mjs` — Lossless bidirectional VI/EN ↔ V-Wire formatter (`fn, let, mut, if, el, for, ret, and, or`).
+- `grammar/vinext.gbnf` — llama.cpp-compatible GBNF constrained-decoding grammar.
+- `mcp/server.mjs` — 12 MCP tools incl. `vinext_ast_slice` (`>80%` token reduction), `vinext_export_gbnf`, `vinext_auto_repair`, `vinext_fmt_wire`, `vinext_vericode_check`, `vinext_bench_c`.
+- `mcp/agent.json` & `mcp/agent.json.slhsig` — SLH-DSA-SHAKE-128f signed A2A Agent Card (`mcp/agent.json.pk` holds public key hex).
+- `scripts/oracle_gradient.mjs` — Multi-oracle (`gcc`/`clang`/`rustc`/`zig`) CPU-cycle evolution benchmark.
+- `scripts/conformal_gate.mjs` — Conformal Risk Control (`R_hat_CRC <= 0.01`) + Clopper-Pearson gate.
+- `hf_space/daemon.mjs` — 24/7 autonomous daemon with `SelfModifyingHarness` (SHA-256 reversible snapshots) & `HF_TOKEN` bearer auth.
+
+## Honest Sandbox / Mathematical Limits
+- Local sandbox lacks `rustc`, `zig`, `clang`, `docker`, `qemu-*`, `renode`, `idf.py`, `mingw`, and WebGPU hardware (Docker/QEMU/MinGW are validated on GitHub Actions `ubuntu-latest`).
+- Verification uses bounded SMT (Bellman-Ford difference logic) and straight-line x86-64 e-graph equivalence (not full Coq/Lean 4).
+- CRC bounds `E[L_{n+1}] <= alpha` under exchangeability; SLH-DSA-SHAKE-128f is pure C11 reference (not constant-time audited).

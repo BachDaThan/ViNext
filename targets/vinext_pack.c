@@ -9,6 +9,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "ape_packer.h"
 #include "targets.h"
+#include "../core/type_effects.h"
 #include "../graphics_physics/gp.h"
 #include "../security/security.h"
 #include <errno.h>
@@ -38,8 +39,14 @@ static int copy_file(const char *src, const char *dst, int exec) {
     if (!out) { fclose(in); return -1; }
     uint8_t buf[8192];
     size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) fwrite(buf, 1, n, out);
-    fclose(in); fclose(out);
+    int err = 0;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) { err = 1; break; }
+    }
+    if (ferror(in)) err = 1;
+    fclose(in);
+    if (fclose(out) != 0) err = 1;
+    if (err) { remove(dst); return -1; }
     if (exec) chmod(dst, 0755);
     return 0;
 }
@@ -63,7 +70,11 @@ static int hash_file_hex(const char *path, char hex[65], size_t *sz_out) {
 
 static void write_buf(const char *path, const void *buf, size_t len) {
     FILE *f = fopen(path, "wb");
-    if (f) { fwrite(buf, 1, len, f); fclose(f); }
+    if (f) {
+        size_t w = fwrite(buf, 1, len, f);
+        if (w != len) fprintf(stderr, "[pack] short write: %s\n", path);
+        fclose(f);
+    }
 }
 
 int main(int argc, char **argv) {
@@ -115,11 +126,60 @@ int main(int argc, char **argv) {
     write_buf(kern_path, kern_wasm, kern_len);
     spec.wasm_mod = sdf_path;
 
+    /* Run Third Futamura Projection (cogen) for a static-config dispatcher & emit into bundle */
+    char cogen_path[560];
+    snprintf(cogen_path, sizeof(cogen_path), "%s/futamura_cogen.vn", out_dir);
+    pe_cogen_report_t cogen_rep;
+    memset(&cogen_rep, 0, sizeof(cogen_rep));
+    {
+        pe_pool_t p; pe_init(&p);
+        int mode = pe_add(&p, PE_VAR, 0, -1, -1, -1);
+        int x    = pe_add(&p, PE_VAR, 1, -1, -1, -1);
+        int gain = pe_add(&p, PE_VAR, 2, -1, -1, -1);
+        int bias = pe_add(&p, PE_VAR, 3, -1, -1, -1);
+        int br0  = pe_add(&p, PE_ADD, 0, pe_add(&p, PE_MUL, 0, x, gain, -1), bias, -1);
+        int br1  = pe_add(&p, PE_SUB, 0, x, bias, -1);
+        int root = pe_add(&p, PE_IFZ, 0, mode, br0, br1);
+        pe_env_t env; memset(&env, 0, sizeof(env));
+        env.known[0] = 1; env.val[0] = 0; /* mode=0 (affine filter) */
+        env.known[2] = 1; env.val[2] = 3; /* gain=3 */
+        env.known[3] = 1; env.val[3] = 7; /* bias=7 */
+        char cogen_src[2048];
+        if (pe_futamura_third_cogen("pack_dsp", &p, root, &env, cogen_src, sizeof(cogen_src), &cogen_rep) == 0) {
+            write_buf(cogen_path, cogen_src, strlen(cogen_src));
+        }
+    }
+
+    /* Populate one-click v4.0 APE bundle extras (Compiler + SDF Studio + FFI + Libs + GBNF + Cogen) */
+    struct { const char *src; const char *zip; int exec; } v4_extras[] = {
+        { "build/genesis_compiler",     "bin/linux-x86_64/genesis_compiler", 1 },
+        { "grammar/ui_studio.html",     "studio/sdf_studio.html",            0 },
+        { "targets/web_tv/index.html",  "studio/web_tv_index.html",          0 },
+        { "core/ffi_loader.vn",         "ffi/ffi_loader.vn",                 0 },
+        { "examples/ffi_demo.vn",       "ffi/ffi_demo.vn",                   0 },
+        { "core/std.vn",                "lib/std.vn",                        0 },
+        { "core/libs/lz_codec.vn",      "lib/lz_codec.vn",                   0 },
+        { "core/libs/kv_store.vn",      "lib/kv_store.vn",                   0 },
+        { "grammar/vinext.gbnf",        "grammar/vinext.gbnf",               0 },
+        { cogen_path,                   "pe/futamura_cogen.vn",              0 },
+    };
+    for (size_t i = 0; i < sizeof(v4_extras) / sizeof(v4_extras[0]); i++) {
+        if (spec.nextras < APE_MAX_EXTRAS && file_exists(v4_extras[i].src)) {
+            spec.extras[spec.nextras].src_path = v4_extras[i].src;
+            spec.extras[spec.nextras].zip_path = v4_extras[i].zip;
+            spec.extras[spec.nextras].executable = v4_extras[i].exec;
+            spec.nextras++;
+        }
+    }
+
     char mf_path[560];
     snprintf(mf_path, sizeof(mf_path), "%s/build-manifest.json", out_dir);
     FILE *mf = fopen(mf_path, "wb");
     if (!mf) { perror("manifest"); return 1; }
-    fprintf(mf, "{\n  \"version\": \"3.1.0-vinext\",\n  \"artifacts\": [\n");
+    fprintf(mf, "{\n  \"version\": \"4.0.0-vinext\",\n"
+                "  \"futamura_cogen\": {\"name\":\"%s\",\"nodes_before\":%d,\"nodes_after\":%d,\"folded_branches\":%d},\n"
+                "  \"artifacts\": [\n",
+                cogen_rep.name, cogen_rep.nodes_before, cogen_rep.nodes_after, cogen_rep.folded_branches);
     int first = 1;
 
     if (do_pc) {

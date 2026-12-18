@@ -48,7 +48,7 @@ try {
   const res = await rpc('resources/read', { uri: 'genesis://agent-card.json' });
   assert.equal(JSON.parse(res.result.contents[0].text).name, 'INFINITE-GENESIS');
 
-  console.log(`[mcp] JSON-RPC 2.0 server PASS (6 tools, run_vinext -> ${rj.stdout.trim()} in ${rj.compile_ms} ms, ${rj.bytes} B)`);
+  console.log(`[mcp] JSON-RPC 2.0 server PASS (${list.result.tools.length} tools, run_vinext -> ${rj.stdout.trim()} in ${rj.compile_ms} ms, ${rj.bytes} B)`);
 } finally {
   proc.kill();
 }
