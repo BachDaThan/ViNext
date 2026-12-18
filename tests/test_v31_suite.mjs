@@ -98,6 +98,71 @@ async function testPackaging() {
   ]);
   console.log('[v3.1] PASS Mobile Android JNI & iOS C-ABI (0 errors, 0 warnings)');
 
+  /* 1c.1 Packaged Edition 2 bridges must resolve against their shipped shared source tree. */
+  for (const platformRoot of [path.join(DIST, 'mobile'), path.join(DIST, 'launcher')]) {
+    const androidRoot = path.join(platformRoot, 'android');
+    const iosRoot = path.join(platformRoot, 'ios');
+    const sharedRoot = path.join(platformRoot, 'shared');
+    assert.ok(fs.existsSync(path.join(sharedRoot, 'targets', 'phantom_reality.h')));
+    assert.ok(fs.existsSync(path.join(sharedRoot, 'targets', 'phantom_language.c')));
+    const cmakeText = fs.readFileSync(path.join(androidRoot, 'CMakeLists.txt'), 'utf8');
+    assert.match(cmakeText, /target_link_libraries\(vinext m dl\)/);
+    for (const [, source] of cmakeText.matchAll(/\$\{VINEXT_ROOT\}\/([^\s)"]+)/g)) {
+      assert.ok(fs.existsSync(path.join(sharedRoot, source)), `missing packaged Android CMake source: ${source}`);
+    }
+    const packageText = fs.readFileSync(path.join(iosRoot, 'Package.swift'), 'utf8');
+    for (const [, source] of packageText.matchAll(/"(ios_[^"]+\.c)"/g)) {
+      assert.ok(fs.existsSync(path.join(iosRoot, source)), `missing packaged iOS SwiftPM source: ${source}`);
+    }
+    await execFileAsync('gcc', [
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-fsyntax-only',
+      '-I', path.join(ROOT, 'tests', 'mobile_stubs'),
+      path.join(androidRoot, 'vinext_jni.c'),
+    ]);
+    await execFileAsync('gcc', [
+      '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-fsyntax-only',
+      path.join(iosRoot, 'vinext_ios.c'),
+    ]);
+    for (const name of fs.readdirSync(iosRoot).filter((n) => /^ios_.*\.c$/.test(n))) {
+      await execFileAsync('gcc', [
+        '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-fsyntax-only',
+        path.join(iosRoot, name),
+      ]);
+    }
+  }
+  const launcherRoot = path.join(DIST, 'launcher');
+  const launcherAndroidRoot = path.join(launcherRoot, 'android');
+  const launcherIOSRoot = path.join(launcherRoot, 'ios');
+  const launcherSharedRoot = path.join(launcherRoot, 'shared');
+  const launcherCmake = fs.readFileSync(path.join(launcherAndroidRoot, 'CMakeLists.txt'), 'utf8');
+  const androidSources = [...launcherCmake.matchAll(/\$\{VINEXT_ROOT\}\/([^\s)"]+\.c)/g)]
+    .map(([, source]) => path.join(launcherSharedRoot, source));
+  assert.ok(androidSources.length > 0, 'packaged Android CMake source list must not be empty');
+  await execFileAsync('gcc', [
+    '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-fPIC', '-shared', '-Wl,--no-undefined',
+    '-I', path.join(ROOT, 'tests', 'mobile_stubs'), '-I', launcherSharedRoot,
+    path.join(launcherAndroidRoot, 'vinext_jni.c'), ...androidSources,
+    '-lm', '-ldl', '-o', path.join(BUILD, 'test_v31_android_package.so'),
+  ]);
+  const launcherPackage = fs.readFileSync(path.join(launcherIOSRoot, 'Package.swift'), 'utf8');
+  const iosSources = [...launcherPackage.matchAll(/"(ios_[^"]+\.c)"/g)]
+    .map(([, source]) => path.join(launcherIOSRoot, source));
+  assert.ok(iosSources.length > 0, 'packaged iOS SwiftPM source list must not be empty');
+  await execFileAsync('gcc', [
+    '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-fPIC', '-shared', '-Wl,--no-undefined',
+    path.join(launcherIOSRoot, 'vinext_ios.c'), ...iosSources,
+    '-lm', '-ldl', '-o', path.join(BUILD, 'test_v31_ios_package.so'),
+  ]);
+  const launcherConfig = JSON.parse(fs.readFileSync(path.join(DIST, 'launcher', 'pc', 'launcher.json'), 'utf8'));
+  assert.equal(launcherConfig.edition, 2);
+  assert.equal(launcherConfig.os_edition, 1);
+  assert.equal(launcherConfig.edition_abi, '0x02010001');
+  assert.equal(launcherConfig.feature_mask, '0x1f');
+  const launcherArtifact = mf.artifacts.find((a) => a.platform === 'phantom-launcher');
+  assert.equal(launcherArtifact.edition_abi, '0x02010001');
+  assert.equal(launcherArtifact.feature_mask, '0x1f');
+  console.log('[v3.1] PASS packaged mobile shared-source trees, Edition ABI manifests, and Android/iOS syntax+link checks');
+
   /* 1d. Embedded/Robotics artifacts */
   const embDir = path.join(DIST, 'embedded');
   const rv = fs.readFileSync(path.join(embDir, 'kernel_rv64.elf'));

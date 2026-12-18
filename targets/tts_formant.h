@@ -6,9 +6,15 @@
 
 typedef struct {
     uint32_t sample_rate; /* default 16000 Hz */
-    float    base_f0_hz;  /* default 135 Hz (male) / 210 Hz (female) */
+    float    base_f0_hz;  /* default 138 Hz */
     float    speed;       /* 1.0 = normal, 1.3 = faster */
     float    volume;      /* 0.0..1.0, default 0.8 */
+    float    formant_scale; /* persona timbre, clamped to [0.90, 1.10] */
+    float    breathiness;   /* aspiration mix [0, 0.15] */
+    float    emotion_contour; /* signed expressive pitch/energy contour [-1, 1] */
+    uint16_t pause_comma_ms;
+    uint16_t pause_sentence_ms;
+    uint16_t breath_pause_ms;
 } tts_cfg_t;
 
 typedef int (*tts_pcm_cb)(const int16_t *samples, size_t count, void *ctx);

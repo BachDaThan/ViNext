@@ -50,7 +50,10 @@ try {
   // 2. Freestanding OS kernel & bootable disk images (ISO 9660/El Torito, MB2 ELF64, ARM64 Image)
   const osk = JSON.parse(run(V8, ['os-check']));
   assert.equal(osk.ok, true);
-  assert.equal(osk.mask, '0x3f');
+  assert.equal(osk.mask, '0x7f');
+  assert.equal(osk.edition_abi, '0x02010001');
+  assert.equal(osk.launcher_edition, 2);
+  assert.equal(osk.feature_contract, '0x1f');
   assert.ok(osk.wx_blocked >= 1 && osk.pi_boosts >= 1 && osk.fdt_nodes >= 4 && osk.drivers === 5);
 
   const isoPath = path.join(BIN, 'os', 'ViNext-OS-x64.iso');
@@ -77,7 +80,7 @@ try {
   assert.ok(mb2Off >= 0 && mb2Off < 32768 && mb2Off % 8 === 0);
   const rd = spawnSync('readelf', ['-d', elfPath], { encoding: 'utf8' });
   assert.ok(!rd.stdout.includes('NEEDED'), 'OS kernel ELF must have 0 shared library deps');
-  ok(`ViNext-OS kernel (0x3f) + x64 ISO (${iso.length} B) + MB2 ELF (${elf.length} B, 0 libc) + ARM64 IMG (${arm.length} B)`);
+  ok(`ViNext-OS kernel (0x7f, shared Phantom ABI) + x64 ISO (${iso.length} B) + MB2 ELF (${elf.length} B, 0 libc) + ARM64 IMG (${arm.length} B)`);
 
   // 3. HERACLES Driver Isolation (<1 ms restart, MMIO/DMA bounds, breaker, HFCL chain)
   const hd = JSON.parse(run(V8, ['heracles-drv-test']));

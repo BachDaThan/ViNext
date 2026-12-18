@@ -3,6 +3,7 @@
 
 #include "../core/mem_defrag.h"
 #include "../ai_train/hdc_memory.h"
+#include "phantom_edition.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -28,6 +29,9 @@
  *      - 3-tier static RAM partition backed by HERACLES/HFCL checkpoint
  *  (e) Hybrid Swarm Display Offload helper (delta-tile compress for ProofGrid)
  */
+
+/* Edition 1 and Edition 2 expose the same explicit ABI/feature manifest. */
+vn_phantom_edition_contract_t vn_phantom_launcher_contract(void);
 
 /* (a) Optical Temporal Frame-Booster & Super-Resolution */
 typedef struct {

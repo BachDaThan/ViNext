@@ -103,14 +103,23 @@ static int run_os_check(int verbose) {
     g_serial_pos = 0; g_serial_buf[0] = '\0';
     int rc = vinos_kernel_init(ks, &plat, pool, VINOS_MAX_PT_PAGES);
     vinos_phantom_render(ks);
-    int ok = (rc == 0 && ks->ready == 1u && ks->self_check_mask == 0x3Fu &&
+    int ok = (rc == 0 && ks->ready == 1u && ks->self_check_mask == 0x7Fu &&
+              ks->phantom_edition_abi == VN_PHANTOM_EDITION_ABI &&
+              ks->phantom_launcher_edition == VN_PHANTOM_LAUNCHER_EDITION &&
+              ks->phantom_feature_contract == VN_PHANTOM_FEATURE_MASK &&
               ks->fdt.valid && ks->fdt.mem_base == 0x40000000ULL &&
               ks->fdt.has_pl011 && ks->fdt.has_virtio_mmio &&
+              strstr(g_serial_buf, "Phantom Shell (Edition 1; Edition 2 ABI marker only)") != NULL &&
+              strstr(g_serial_buf, "[edition] os=1 launcher=2 abi=0x2010001 feature_contract=0x1f") != NULL &&
+              strstr(g_serial_buf, "shell=phantom_shell libc=0") != NULL &&
               strstr(g_serial_buf, "VINEXT_OS_BOOT_READY") != NULL);
     if (verbose) {
-        printf("{\"ok\":%s,\"mask\":\"0x%x\",\"mapped_pages\":%u,\"wx_blocked\":%u,"
-               "\"pi_boosts\":%u,\"fdt_nodes\":%u,\"drivers\":%u,\"boot_us\":%llu}\n",
-               ok ? "true" : "false", ks->self_check_mask, ks->mmu.mapped_pages,
+        printf("{\"ok\":%s,\"mask\":\"0x%x\",\"edition_abi\":\"0x%08x\","
+               "\"launcher_edition\":%u,\"feature_contract\":\"0x%x\","
+               "\"mapped_pages\":%u,\"wx_blocked\":%u,\"pi_boosts\":%u,"
+               "\"fdt_nodes\":%u,\"drivers\":%u,\"boot_us\":%llu}\n",
+               ok ? "true" : "false", ks->self_check_mask, ks->phantom_edition_abi,
+               ks->phantom_launcher_edition, ks->phantom_feature_contract, ks->mmu.mapped_pages,
                ks->mmu.wx_violations, ks->sched.pi_boosts, ks->fdt.node_count,
                ks->driver_count, (unsigned long long)(ks->boot_ready_us - ks->boot_start_us));
     }

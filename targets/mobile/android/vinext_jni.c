@@ -5,17 +5,105 @@
  */
 #include <jni.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../../../targets/tts_formant.h"
-#include "../../../ai_train/hdc_memory.h"
-#include "../../../graphics_physics/gp.h"
-#include "../../../security/crash_telemetry.h"
+#if defined(__has_include)
+#  if __has_include("../../../targets/phantom_reality.h")
+#    include "../../../targets/tts_formant.h"
+#    include "../../../targets/phantom_reality.h"
+#    include "../../../ai_train/hdc_memory.h"
+#    include "../../../graphics_physics/gp.h"
+#    include "../../../security/crash_telemetry.h"
+#  else
+#    include "../shared/targets/tts_formant.h"
+#    include "../shared/targets/phantom_reality.h"
+#    include "../shared/ai_train/hdc_memory.h"
+#    include "../shared/graphics_physics/gp.h"
+#    include "../shared/security/crash_telemetry.h"
+#  endif
+#else
+#  include "../../../targets/tts_formant.h"
+#  include "../../../targets/phantom_reality.h"
+#  include "../../../ai_train/hdc_memory.h"
+#  include "../../../graphics_physics/gp.h"
+#  include "../../../security/crash_telemetry.h"
+#endif
 
 JNIEXPORT jstring JNICALL
 Java_ai_vinext_ViNextBridge_nativeVersion(JNIEnv *env, jclass cls) {
     (void)cls;
     return (*env)->NewStringUTF(env, "8.0.0-vinext-android");
+}
+
+JNIEXPORT jstring JNICALL
+Java_ai_vinext_ViNextBridge_nativePhantomContract(JNIEnv *env, jclass cls) {
+    (void)cls;
+    vn_phantom_edition_contract_t contract = vn_phantom_launcher_contract();
+    char json[160];
+    int n = snprintf(json, sizeof(json),
+                     "{\"abi\":\"0x%08x\",\"osEdition\":%u,\"launcherEdition\":%u,\"features\":%u}",
+                     contract.abi_version, contract.os_edition,
+                     contract.launcher_edition, contract.launcher_feature_mask);
+    if (n <= 0 || (size_t)n >= sizeof(json)) return NULL;
+    return (*env)->NewStringUTF(env, json);
+}
+
+JNIEXPORT jintArray JNICALL
+Java_ai_vinext_ViNextBridge_nativeDeviceProfile(JNIEnv *env, jclass cls,
+                                                jint device, jint width, jint height) {
+    (void)cls;
+    if (device < 0 || device >= VN_DEVICE_CLASS_COUNT || width <= 0 || width > UINT16_MAX ||
+        height <= 0 || height > UINT16_MAX) return NULL;
+    vn_device_profile_t profile;
+    if (vn_device_profile((vn_device_class_t)device, (uint16_t)width,
+                          (uint16_t)height, &profile) != 0) return NULL;
+    jint values[7] = { (jint)profile.grid_columns, (jint)profile.minimum_target_px,
+                       (jint)profile.safe_inset_x, (jint)profile.safe_inset_y,
+                       (jint)profile.prefer_grid, (jint)profile.prefer_dpad_focus,
+                       (jint)profile.input_mask };
+    jintArray result = (*env)->NewIntArray(env, 7);
+    if (result) (*env)->SetIntArrayRegion(env, result, 0, 7, values);
+    return result;
+}
+
+JNIEXPORT jintArray JNICALL
+Java_ai_vinext_ViNextBridge_nativeRouteInput(JNIEnv *env, jclass cls,
+                                              jint device, jint input, jint action, jint code,
+                                              jint x, jint y, jint axisX, jint axisY) {
+    (void)cls;
+    if (device < 0 || device >= VN_DEVICE_CLASS_COUNT || input < 0 || input > VN_INPUT_GAMEPAD ||
+        action < 0 || action > VN_ACTION_AXIS || code < 0 || code > UINT16_MAX ||
+        x < INT16_MIN || x > INT16_MAX || y < INT16_MIN || y > INT16_MAX ||
+        axisX < INT8_MIN || axisX > INT8_MAX || axisY < INT8_MIN || axisY > INT8_MAX) return NULL;
+    vn_ui_event_t event;
+    int rc = vn_input_route((vn_device_class_t)device, (vn_input_type_t)input,
+                            (vn_input_action_t)action, (uint16_t)code,
+                            (int16_t)x, (int16_t)y, (int8_t)axisX, (int8_t)axisY, &event);
+    if (rc < 0) return NULL;
+    jint values[7] = { (jint)rc, (jint)event.type, (jint)event.x, (jint)event.y,
+                       (jint)event.axis_x, (jint)event.axis_y, (jint)event.consumed };
+    jintArray result = (*env)->NewIntArray(env, 7);
+    if (result) (*env)->SetIntArrayRegion(env, result, 0, 7, values);
+    return result;
+}
+
+JNIEXPORT jintArray JNICALL
+Java_ai_vinext_ViNextBridge_nativeLanguageRoute(JNIEnv *env, jclass cls, jstring jtext) {
+    (void)cls;
+    if (!jtext) return NULL;
+    const char *text = (*env)->GetStringUTFChars(env, jtext, NULL);
+    if (!text) return NULL;
+    vn_language_route_t route;
+    int rc = vn_language_route(NULL, text, &route);
+    (*env)->ReleaseStringUTFChars(env, jtext, text);
+    if (rc != 0) return NULL;
+    jint values[4] = { (jint)route.language, (jint)lrintf(route.confidence * 1000000.0f),
+                       (jint)route.codepoints, (jint)route.decisive_script_codepoints };
+    jintArray result = (*env)->NewIntArray(env, 4);
+    if (result) (*env)->SetIntArrayRegion(env, result, 0, 4, values);
+    return result;
 }
 
 JNIEXPORT jshortArray JNICALL

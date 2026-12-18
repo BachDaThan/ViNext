@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "../../targets/phantom_edition.h"
 
 #define VINOS_VERSION       "8.0.0-vinext-os"
 #define VINOS_TICK_HZ       10000u  /* 10 kHz real-time scheduler (100 us quantum) */
@@ -199,6 +200,9 @@ typedef struct {
     uint32_t     syscalls_ok;
     uint32_t     syscalls_denied;
     uint32_t     self_check_mask;
+    uint32_t     phantom_edition_abi;
+    uint32_t     phantom_launcher_edition;
+    uint32_t     phantom_feature_contract;
     uint32_t     ready;
 } kstate_t;
 
@@ -249,7 +253,7 @@ int kfdt_parse(const void *dtb, kfdt_info_t *out);
 int64_t ksyscall_dispatch(kstate_t *ks, uint64_t num, uint64_t a0, uint64_t a1,
                           uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5);
 
-/* Phantom Launcher Bare-Metal Shell & Main Entry (phantom_shell.c, kernel.c) */
+/* Phantom Shell contract reporter & main entry (phantom_shell.c, kernel.c) */
 void vinos_phantom_render(const kstate_t *ks);
 int  vinos_kernel_init(kstate_t *ks, const kplatform_t *plat, kpt_page_t *pt_pool, uint32_t pt_cap);
 void vinos_kernel_main(const kplatform_t *plat, kpt_page_t *pt_pool, uint32_t pt_cap);

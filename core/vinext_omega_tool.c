@@ -28,6 +28,7 @@
 #include "../security/hotpatch.h"
 #include "../security/security.h"
 #include "../targets/phantom_launcher.h"
+#include "../targets/phantom_reality.h"
 #include "../targets/proofgrid_proto.h"
 #include <math.h>
 #include <stdio.h>
@@ -596,7 +597,7 @@ static int cmd_selftest(void) {
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "Usage: vinext_omega <selftest|dgm|seal-distill|seal-query|pager-demo|"
-                        "spec-moe|holo|delta-encode|delta-apply>\n");
+                        "spec-moe|holo|launcher-demo|health-demo|delta-encode|delta-apply>\n");
         return 2;
     }
     if (strcmp(argv[1], "selftest") == 0) return cmd_selftest();
@@ -618,10 +619,20 @@ int main(int argc, char **argv) {
             ph_modem_enqueue(&mc, &pkt);
         }
         ph_modem_flush(&mc, 6000);
-        printf("{\"invasive_memory_access\":false,\"anti_cheat_safe\":true,\"freq_scale\":%.3f,"
-               "\"fps_cap\":%.1f,\"raw_writes\":%u,\"coalesced_flushes\":%d,\"flash_bytes_saved\":%llu,"
+        vn_phantom_edition_contract_t contract = vn_phantom_launcher_contract();
+        vn_device_profile_t tv_profile;
+        if (contract.abi_version != VN_PHANTOM_EDITION_ABI ||
+            contract.launcher_feature_mask != VN_PHANTOM_FEATURE_MASK ||
+            vn_device_profile(VN_DEVICE_SMART_TV, 1920u, 1080u, &tv_profile) != 0) return 104;
+        printf("{\"invasive_memory_access\":false,\"anti_cheat_safe\":true,"
+               "\"edition_abi\":\"0x%08x\",\"os_edition\":%u,\"launcher_edition\":%u,"
+               "\"feature_mask\":\"0x%x\",\"voice_personas\":%zu,\"language_seed_count\":%u,"
+               "\"tv_grid_columns\":%u,\"freq_scale\":%.3f,\"fps_cap\":%.1f,"
+               "\"raw_writes\":%u,\"coalesced_flushes\":%d,\"flash_bytes_saved\":%llu,"
                "\"modem_wake_reduction_pct\":%.1f,\"ram_tiers\":3}\n",
-               g.freq_scale, g.fps_cap, g.raw_writes_in, fl,
+               contract.abi_version, contract.os_edition, contract.launcher_edition,
+               contract.launcher_feature_mask, vn_voice_seed_count(), VN_LANGUAGE_COUNT,
+               (unsigned)tv_profile.grid_columns, g.freq_scale, g.fps_cap, g.raw_writes_in, fl,
                (unsigned long long)g.flash_bytes_saved, ph_modem_wake_reduction_pct(&mc));
         return 0;
     }

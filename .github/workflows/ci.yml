@@ -172,8 +172,8 @@ jobs:
             if [ -f build/vinext-r1-armhf ]; then
               echo "- **Phicomm R1 ARMv7 Firmware**: $(wc -c < build/vinext-r1-armhf) bytes (cross-compiled with \`-Wall -Wextra -Werror\`)"
             fi
-            if grep -q 'ALL 7 ESP32 FIRMWARE' build/ci_report.txt 2>/dev/null; then
-              echo "- **ESP32 (ESP-IDF v5) Syntax Check**: PASS (7/7 translation units, 0 errors, 0 warnings)"
+            if grep -q 'ESP32+Phantom FIRMWARE TRANSLATION UNITS PASSED' build/ci_report.txt 2>/dev/null; then
+              echo "- **ESP32 + Phantom (ESP-IDF v5) Syntax Check**: PASS (25/25 translation units, 0 errors, 0 warnings)"
             fi
             echo ""
             echo "<details><summary>Full test output</summary>"

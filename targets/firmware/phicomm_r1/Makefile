@@ -17,9 +17,16 @@ LDFLAGS := -lm -ldl -pthread
 OUT ?= vinext-r1
 
 SRCS := r1_daemon.c r1_config.c r1_audio.c \
-        ../../net_tls.c ../../json_gemini.c ../../audio_codec.c \
+        ../../net_url.c ../../net_tls.c ../../json_gemini.c ../../audio_codec.c \
         ../../tts_formant.c ../../emit_backends.c \
-        ../../../ai_train/hdc.c ../../../ai_train/hdc_memory.c
+        ../../../ai_train/hdc.c ../../../ai_train/hdc_memory.c \
+        ../../../ai_train/kolmogorov_pager.c ../../../ai_train/seal_bitnet.c \
+        ../../../compression/bitnet.c ../../../compression/entropy.c \
+        ../../../core/mem_defrag.c ../../../grammar/layout_flex.c \
+        ../../../graphics_physics/ntc.c ../../../graphics_physics/pino.c \
+        ../../../security/mfotl_media.c ../../../security/sha3.c \
+        ../../phantom_launcher.c ../../phantom_voice.c ../../phantom_media.c \
+        ../../phantom_device.c ../../phantom_language.c
 
 all: $(OUT)
 

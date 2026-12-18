@@ -9,6 +9,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "ape_packer.h"
 #include "targets.h"
+#include "phantom_edition.h"
 #include "../core/type_effects.h"
 #include "../graphics_physics/gp.h"
 #include "../security/security.h"
@@ -48,6 +49,45 @@ static int copy_file(const char *src, const char *dst, int exec) {
     if (fclose(out) != 0) err = 1;
     if (err) { remove(dst); return -1; }
     if (exec) chmod(dst, 0755);
+    return 0;
+}
+
+static const char *const PHANTOM_SHARED_FILES[] = {
+    "targets/phantom_edition.h", "targets/phantom_launcher.h", "targets/phantom_launcher.c",
+    "targets/phantom_reality.h", "targets/phantom_voice.c", "targets/phantom_media.c",
+    "targets/phantom_device.c", "targets/phantom_language.c",
+    "targets/tts_formant.h", "targets/tts_formant.c", "targets/audio_codec.h", "targets/audio_codec.c",
+    "targets/net_tls.h", "targets/net_url.c", "targets/net_tls.c", "targets/targets.h", "targets/emit_backends.c",
+    "core/mem_defrag.h", "core/mem_defrag.c",
+    "ai_train/ai_train.h", "ai_train/hdc.c", "ai_train/hdc_memory.h", "ai_train/hdc_memory.c",
+    "ai_train/kolmogorov_pager.h", "ai_train/kolmogorov_pager.c",
+    "ai_train/seal_bitnet.h", "ai_train/seal_bitnet.c",
+    "compression/compression.h", "compression/bitnet.c", "compression/entropy.c",
+    "grammar/layout_flex.h", "grammar/layout_flex.c",
+    "graphics_physics/gp.h", "graphics_physics/ntc.c", "graphics_physics/pino.c",
+    "graphics_physics/sdf.c", "graphics_physics/sdf_wasm.c",
+    "security/security.h", "security/ct.h", "security/sha3.c", "security/caps_mtd_mfotl_tt.c",
+    "security/mfotl_media.c", "security/crash_telemetry.h", "security/crash_telemetry.c"
+};
+
+static int copy_phantom_shared(const char *bundle_root) {
+    if (!bundle_root || !bundle_root[0]) return -1;
+    for (size_t i = 0; i < sizeof(PHANTOM_SHARED_FILES) / sizeof(PHANTOM_SHARED_FILES[0]); i++) {
+        const char *rel = PHANTOM_SHARED_FILES[i];
+        char src[512], dst[1024], parent[1024];
+        int sn = snprintf(src, sizeof(src), "%s", rel);
+        int dn = snprintf(dst, sizeof(dst), "%s/shared/%s", bundle_root, rel);
+        if (sn < 0 || (size_t)sn >= sizeof(src) || dn < 0 || (size_t)dn >= sizeof(dst)) return -1;
+        memcpy(parent, dst, (size_t)dn + 1u);
+        char *slash = strrchr(parent, '/');
+        if (!slash) return -1;
+        *slash = '\0';
+        mkdir_p(parent);
+        if (copy_file(src, dst, 0) != 0) {
+            fprintf(stderr, "[pack] required Phantom shared source missing/copy failed: %s\n", rel);
+            return -1;
+        }
+    }
     return 0;
 }
 
@@ -252,10 +292,12 @@ int main(int argc, char **argv) {
     }
 
     if (do_mobile) {
-        char and_dir[540], ios_dir[540], dst[600];
-        snprintf(and_dir, sizeof(and_dir), "%s/mobile/android", out_dir);
-        snprintf(ios_dir, sizeof(ios_dir), "%s/mobile/ios", out_dir);
+        char mobile_dir[540], and_dir[600], ios_dir[600], dst[1200];
+        snprintf(mobile_dir, sizeof(mobile_dir), "%s/mobile", out_dir);
+        snprintf(and_dir, sizeof(and_dir), "%s/android", mobile_dir);
+        snprintf(ios_dir, sizeof(ios_dir), "%s/ios", mobile_dir);
         mkdir_p(and_dir); mkdir_p(ios_dir);
+        if (copy_phantom_shared(mobile_dir) != 0) { fclose(mf); return 1; }
         const char *af[] = { "CMakeLists.txt", "vinext_jni.c", "ViNextBridge.kt" };
         for (size_t i = 0; i < 3; i++) {
             char src[540];
@@ -265,8 +307,16 @@ int main(int argc, char **argv) {
         }
         snprintf(dst, sizeof(dst), "%s/sdf_engine.wasm", and_dir);
         copy_file(sdf_path, dst, 0);
-        const char *i_f[] = { "Package.swift", "vinext_ios.h", "vinext_ios.c", "ViNextKit.swift" };
-        for (size_t i = 0; i < 4; i++) {
+        const char *i_f[] = {
+            "Package.swift", "vinext_ios.h", "vinext_ios.c", "ViNextKit.swift", "PhantomLauncher.swift",
+            "ios_tts_formant.c", "ios_audio_codec.c", "ios_net_url.c", "ios_net_tls.c", "ios_emit_backends.c",
+            "ios_phantom_launcher.c", "ios_phantom_voice.c", "ios_phantom_media.c",
+            "ios_phantom_device.c", "ios_phantom_language.c", "ios_mem_defrag.c",
+            "ios_hdc.c", "ios_hdc_memory.c", "ios_kolmogorov_pager.c", "ios_seal_bitnet.c",
+            "ios_bitnet.c", "ios_entropy.c", "ios_layout_flex.c", "ios_ntc.c", "ios_pino.c", "ios_sdf.c", "ios_sdf_wasm.c",
+            "ios_sha3.c", "ios_caps_mtd_mfotl_tt.c", "ios_mfotl_media.c", "ios_crash_telemetry.c"
+        };
+        for (size_t i = 0; i < sizeof(i_f) / sizeof(i_f[0]); i++) {
             char src[540];
             snprintf(src, sizeof(src), "targets/mobile/ios/%s", i_f[i]);
             snprintf(dst, sizeof(dst), "%s/%s", ios_dir, i_f[i]);
@@ -274,10 +324,16 @@ int main(int argc, char **argv) {
         }
         snprintf(dst, sizeof(dst), "%s/sdf_engine.wasm", ios_dir);
         copy_file(sdf_path, dst, 0);
-        fprintf(mf, "%s    {\"platform\":\"mobile-android\",\"dir\":\"mobile/android\",\"verification\":\"jni_c11_syntax_checked\"}",
-                first ? "" : ",\n");
+        fprintf(mf, "%s    {\"platform\":\"mobile-android\",\"dir\":\"mobile/android\","
+                    "\"edition_abi\":\"0x%08x\",\"feature_mask\":\"0x%x\",\"shared_sources\":%zu,"
+                    "\"verification\":\"jni_c11_syntax_checked\"}",
+                first ? "" : ",\n", VN_PHANTOM_EDITION_ABI, VN_PHANTOM_FEATURE_MASK,
+                sizeof(PHANTOM_SHARED_FILES) / sizeof(PHANTOM_SHARED_FILES[0]));
         first = 0;
-        fprintf(mf, ",\n    {\"platform\":\"mobile-ios\",\"dir\":\"mobile/ios\",\"verification\":\"cabi_c11_syntax_checked\"}");
+        fprintf(mf, ",\n    {\"platform\":\"mobile-ios\",\"dir\":\"mobile/ios\","
+                    "\"edition_abi\":\"0x%08x\",\"feature_mask\":\"0x%x\","
+                    "\"verification\":\"cabi_c11_syntax_checked\"}",
+                VN_PHANTOM_EDITION_ABI, VN_PHANTOM_FEATURE_MASK);
         printf("[pack] Mobile wrappers: %s/mobile/{android,ios}/\n", out_dir);
     }
 
@@ -315,11 +371,13 @@ int main(int argc, char **argv) {
     }
 
     if (do_launcher) {
-        char ld_and[540], ld_ios[540], ld_pc[540], dst[600], src[540];
-        snprintf(ld_and, sizeof(ld_and), "%s/launcher/android", out_dir);
-        snprintf(ld_ios, sizeof(ld_ios), "%s/launcher/ios", out_dir);
-        snprintf(ld_pc, sizeof(ld_pc), "%s/launcher/pc", out_dir);
+        char launcher_dir[540], ld_and[600], ld_ios[600], ld_pc[600], dst[1200], src[540];
+        snprintf(launcher_dir, sizeof(launcher_dir), "%s/launcher", out_dir);
+        snprintf(ld_and, sizeof(ld_and), "%s/android", launcher_dir);
+        snprintf(ld_ios, sizeof(ld_ios), "%s/ios", launcher_dir);
+        snprintf(ld_pc, sizeof(ld_pc), "%s/pc", launcher_dir);
         mkdir_p(ld_and); mkdir_p(ld_ios); mkdir_p(ld_pc);
+        if (copy_phantom_shared(launcher_dir) != 0) { fclose(mf); return 1; }
         const char *laf[] = {
             "CMakeLists.txt", "vinext_jni.c", "ViNextBridge.kt",
             "PhantomLauncherActivity.kt", "AndroidManifest.xml",
@@ -331,35 +389,59 @@ int main(int argc, char **argv) {
             copy_file(src, dst, 0);
         }
         const char *lif[] = {
-            "Package.swift", "vinext_ios.h", "vinext_ios.c", "ViNextKit.swift", "PhantomLauncher.swift"
+            "Package.swift", "vinext_ios.h", "vinext_ios.c", "ViNextKit.swift", "PhantomLauncher.swift",
+            "ios_tts_formant.c", "ios_audio_codec.c", "ios_net_url.c", "ios_net_tls.c", "ios_emit_backends.c",
+            "ios_phantom_launcher.c", "ios_phantom_voice.c", "ios_phantom_media.c",
+            "ios_phantom_device.c", "ios_phantom_language.c", "ios_mem_defrag.c",
+            "ios_hdc.c", "ios_hdc_memory.c", "ios_kolmogorov_pager.c", "ios_seal_bitnet.c",
+            "ios_bitnet.c", "ios_entropy.c", "ios_layout_flex.c", "ios_ntc.c", "ios_pino.c", "ios_sdf.c", "ios_sdf_wasm.c",
+            "ios_sha3.c", "ios_caps_mtd_mfotl_tt.c", "ios_mfotl_media.c", "ios_crash_telemetry.c"
         };
         for (size_t i = 0; i < sizeof(lif) / sizeof(lif[0]); i++) {
             snprintf(src, sizeof(src), "targets/mobile/ios/%s", lif[i]);
             snprintf(dst, sizeof(dst), "%s/%s", ld_ios, lif[i]);
             copy_file(src, dst, 0);
         }
-        const char *pc_cfg =
+        char pc_cfg[2048];
+        int pc_cfg_len = snprintf(pc_cfg, sizeof(pc_cfg),
             "{\n"
             "  \"product\": \"ViNext Phantom Launcher\",\n"
-            "  \"edition\": 2,\n"
+            "  \"edition\": %u,\n"
+            "  \"os_edition\": %u,\n"
+            "  \"edition_abi\": \"0x%08x\",\n"
+            "  \"feature_mask\": \"0x%x\",\n"
             "  \"version\": \"8.0.0-vinext\",\n"
             "  \"invasive_memory_access\": false,\n"
             "  \"anti_cheat_safe\": true,\n"
             "  \"modules\": [\n"
             "    \"optical_temporal_frame_booster_and_sr\",\n"
             "    \"predictive_pid_thermal_battery_flash_governor\",\n"
-            "    \"universal_media_bitnet_denoiser_vi_tts\",\n"
+            "    \"voice_personas_contextual_tts_and_seal_adaptation\",\n"
+            "    \"mfotl_privacy_media_restoration_and_bitnet_audio\",\n"
+            "    \"ntc_wallpaper_lifecycle_audio_policy\",\n"
+            "    \"adaptive_device_layout_and_input_router\",\n"
+            "    \"on_demand_language_route_and_phrasebook_dubbing\",\n"
             "    \"tri_task_outdoor_modem_dr_ducker_3tier_ram\",\n"
             "    \"hybrid_swarm_display_offload\"\n"
             "  ],\n"
             "  \"launch_method\": \"standard_os_intent_or_exec_no_ptrace\"\n"
-            "}\n";
+            "}\n",
+            (unsigned)VN_PHANTOM_LAUNCHER_EDITION, (unsigned)VN_PHANTOM_OS_EDITION,
+            VN_PHANTOM_EDITION_ABI, (unsigned)VN_PHANTOM_FEATURE_MASK);
+        if (pc_cfg_len < 0 || (size_t)pc_cfg_len >= sizeof(pc_cfg)) {
+            fclose(mf); return 1;
+        }
         snprintf(dst, sizeof(dst), "%s/launcher.json", ld_pc);
-        write_buf(dst, pc_cfg, strlen(pc_cfg));
+        write_buf(dst, pc_cfg, (size_t)pc_cfg_len);
         fprintf(mf, "%s    {\"platform\":\"phantom-launcher\",\"dir\":\"launcher\","
+                    "\"edition\":%u,\"os_edition\":%u,\"edition_abi\":\"0x%08x\","
+                    "\"feature_mask\":\"0x%x\",\"shared_sources\":%zu,"
                     "\"invasive_memory_access\":false,\"anti_cheat_safe\":true,"
                     "\"targets\":[\"android-gradle\",\"ios-swiftpm\",\"pc-ape\"]}",
-                first ? "" : ",\n");
+                first ? "" : ",\n", (unsigned)VN_PHANTOM_LAUNCHER_EDITION,
+                (unsigned)VN_PHANTOM_OS_EDITION, VN_PHANTOM_EDITION_ABI,
+                (unsigned)VN_PHANTOM_FEATURE_MASK,
+                sizeof(PHANTOM_SHARED_FILES) / sizeof(PHANTOM_SHARED_FILES[0]));
         first = 0;
         printf("[pack] Non-invasive Phantom Launcher: %s/launcher/{android,ios,pc}/\n", out_dir);
     }

@@ -20,6 +20,16 @@ static int clamp_i(int v, int lo, int hi) {
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
+vn_phantom_edition_contract_t vn_phantom_launcher_contract(void) {
+    vn_phantom_edition_contract_t contract = {
+        VN_PHANTOM_EDITION_ABI,
+        VN_PHANTOM_OS_EDITION,
+        VN_PHANTOM_LAUNCHER_EDITION,
+        VN_PHANTOM_FEATURE_MASK
+    };
+    return contract;
+}
+
 /* (a) Optical Temporal Frame-Booster & 2x Super-Resolution */
 void ph_estimate_motion(const uint8_t *prev, const uint8_t *cur, int w, int h,
                         int block_sz, int search_range, ph_mv_t *mvs_out, int *num_mvs_out) {
