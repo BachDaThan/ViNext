@@ -1,0 +1,290 @@
+// ViNext v4.0 — Self-Hosted Zero-Libc ELF64 Shared-Object (.so) FFI Loader
+// Uses raw Linux x86-64 syscalls + `call_abi` only (0 libc, 0 libdl, 0 runtime GCC).
+// Loads self-contained PIC ELF64 ET_DYN libraries (DT_GNU_HASH, DT_HASH, R_X86_64_RELATIVE)
+// with strict W^X segment permissions via mprotect.
+
+const FFI_SYS_READ = 0;
+const FFI_SYS_CLOSE = 3;
+const FFI_SYS_LSEEK = 8;
+const FFI_SYS_MMAP = 9;
+const FFI_SYS_MPROTECT = 10;
+const FFI_SYS_MUNMAP = 11;
+const FFI_SYS_OPENAT = 257;
+
+const FFI_PROT_READ = 1;
+const FFI_PROT_WRITE = 2;
+const FFI_PROT_EXEC = 4;
+const FFI_MAP_PRIV_ANON = 34;
+
+// Handle layout (8 * 8 = 64 bytes):
+// [0] base, [8] span, [16] bias, [24] strtab, [32] symtab, [40] gnu_hash, [48] sysv_hash, [56] relas
+
+fn ffi_u16(p) {
+    return load8(p) | (load8(p + 1) << 8);
+}
+
+fn ffi_u32(p) {
+    return load8(p) | (load8(p + 1) << 8) | (load8(p + 2) << 16) | (load8(p + 3) << 24);
+}
+
+fn ffi_streq(a, b) {
+    let i = 0;
+    while (1) {
+        let ca = load8(a + i);
+        let cb = load8(b + i);
+        if (ca != cb) { return 0; }
+        if (ca == 0) { return 1; }
+        i += 1;
+    }
+    return 0;
+}
+
+fn ffi_memcpy(dst, src, n) {
+    let i = 0;
+    while (i + 8 <= n) {
+        store64(dst + i, load64(src + i));
+        i += 8;
+    }
+    while (i < n) {
+        store8(dst + i, load8(src + i));
+        i += 1;
+    }
+}
+
+fn ffi_gnu_hash(s) {
+    let h = 5381;
+    let i = 0;
+    while (load8(s + i) != 0) {
+        h = ((h << 5) + h + load8(s + i)) & 0xffffffff;
+        i += 1;
+    }
+    return h;
+}
+
+fn ffi_elf_hash(s) {
+    let h = 0;
+    let i = 0;
+    while (load8(s + i) != 0) {
+        h = ((h << 4) + load8(s + i)) & 0xffffffff;
+        let g = h & 0xf0000000;
+        if (g != 0) { h = h ^ (g >> 24); }
+        h = h & (~g) & 0xffffffff;
+        i += 1;
+    }
+    return h;
+}
+
+fn ffi_open(path) {
+    let fd = syscall4(FFI_SYS_OPENAT, -100, path, 0, 0);
+    if (fd < 0) { return 0; }
+    let fsz = syscall3(FFI_SYS_LSEEK, fd, 0, 2);
+    if (fsz < 64 || fsz > 16777216) {
+        syscall1(FFI_SYS_CLOSE, fd);
+        return 0;
+    }
+    syscall3(FFI_SYS_LSEEK, fd, 0, 0);
+    let fbuf_sz = (fsz + 4095) & (~4095);
+    let fbuf = syscall6(FFI_SYS_MMAP, 0, fbuf_sz, FFI_PROT_READ | FFI_PROT_WRITE, FFI_MAP_PRIV_ANON, -1, 0);
+    if (fbuf < 0) {
+        syscall1(FFI_SYS_CLOSE, fd);
+        return 0;
+    }
+    let got = 0;
+    while (got < fsz) {
+        let r = syscall3(FFI_SYS_READ, fd, fbuf + got, fsz - got);
+        if (r <= 0) { break; }
+        got += r;
+    }
+    syscall1(FFI_SYS_CLOSE, fd);
+    if (got != fsz || load8(fbuf) != 0x7f || load8(fbuf + 1) != 'E' ||
+        load8(fbuf + 2) != 'L' || load8(fbuf + 3) != 'F' ||
+        load8(fbuf + 4) != 2 || ffi_u16(fbuf + 16) != 3) {
+        syscall2(FFI_SYS_MUNMAP, fbuf, fbuf_sz);
+        return 0;
+    }
+
+    let phoff = load64(fbuf + 32);
+    let phent = ffi_u16(fbuf + 54);
+    let phnum = ffi_u16(fbuf + 56);
+    let min_va = 0x7fffffffffffffff;
+    let max_va = 0;
+    let dyn_va = 0;
+    let i = 0;
+    while (i < phnum) {
+        let ph = fbuf + phoff + i * phent;
+        let pt = ffi_u32(ph);
+        let pva = load64(ph + 16);
+        let pms = load64(ph + 40);
+        if (pt == 1) {
+            let lo = pva & (~4095);
+            let hi = (pva + pms + 4095) & (~4095);
+            if (lo < min_va) { min_va = lo; }
+            if (hi > max_va) { max_va = hi; }
+        } else if (pt == 2) {
+            dyn_va = pva;
+        }
+        i += 1;
+    }
+    if (max_va <= min_va || dyn_va == 0) {
+        syscall2(FFI_SYS_MUNMAP, fbuf, fbuf_sz);
+        return 0;
+    }
+    let span = max_va - min_va;
+    let base = syscall6(FFI_SYS_MMAP, 0, span, FFI_PROT_READ | FFI_PROT_WRITE, FFI_MAP_PRIV_ANON, -1, 0);
+    if (base < 0) {
+        syscall2(FFI_SYS_MUNMAP, fbuf, fbuf_sz);
+        return 0;
+    }
+    let bias = base - min_va;
+
+    // Copy PT_LOAD segments
+    i = 0;
+    while (i < phnum) {
+        let ph = fbuf + phoff + i * phent;
+        if (ffi_u32(ph) == 1) {
+            let poff = load64(ph + 8);
+            let pva = load64(ph + 16);
+            let pfs = load64(ph + 32);
+            if (pfs > 0) { ffi_memcpy(bias + pva, fbuf + poff, pfs); }
+        }
+        i += 1;
+    }
+
+    // Parse PT_DYNAMIC
+    let strtab = 0; let symtab = 0; let rela = 0; let relasz = 0; let relaent = 24;
+    let gnu_hash = 0; let sysv_hash = 0;
+    let dp = bias + dyn_va;
+    while (1) {
+        let tag = load64(dp);
+        let val = load64(dp + 8);
+        if (tag == 0) { break; }
+        if (tag == 4) { sysv_hash = bias + val; }
+        else if (tag == 5) { strtab = bias + val; }
+        else if (tag == 6) { symtab = bias + val; }
+        else if (tag == 7) { rela = bias + val; }
+        else if (tag == 8) { relasz = val; }
+        else if (tag == 9 && val > 0) { relaent = val; }
+        else if (tag == 0x6ffffef5) { gnu_hash = bias + val; }
+        dp += 16;
+    }
+
+    // Apply R_X86_64_RELATIVE (type 8) relocations
+    let nrelas = 0;
+    if (rela != 0 && relasz > 0) {
+        let off = 0;
+        while (off < relasz) {
+            let ro = load64(rela + off);
+            let ri = load64(rela + off + 8) & 0xffffffff;
+            let ra = load64(rela + off + 16);
+            if (ri == 8) {
+                store64(bias + ro, bias + ra);
+                nrelas += 1;
+            }
+            off += relaent;
+        }
+    }
+
+    // Enforce W^X segment permissions
+    i = 0;
+    while (i < phnum) {
+        let ph = fbuf + phoff + i * phent;
+        if (ffi_u32(ph) == 1) {
+            let pf = ffi_u32(ph + 4);
+            let pva = load64(ph + 16);
+            let pms = load64(ph + 40);
+            let prot = 0;
+            if ((pf & 4) != 0) { prot = prot | FFI_PROT_READ; }
+            if ((pf & 2) != 0) { prot = prot | FFI_PROT_WRITE; }
+            if ((pf & 1) != 0 && (pf & 2) == 0) { prot = prot | FFI_PROT_EXEC; }
+            let lo = (bias + pva) & (~4095);
+            let hi = (bias + pva + pms + 4095) & (~4095);
+            syscall3(FFI_SYS_MPROTECT, lo, hi - lo, prot);
+        }
+        i += 1;
+    }
+    syscall2(FFI_SYS_MUNMAP, fbuf, fbuf_sz);
+
+    let h = syscall6(FFI_SYS_MMAP, 0, 4096, FFI_PROT_READ | FFI_PROT_WRITE, FFI_MAP_PRIV_ANON, -1, 0);
+    if (h < 0) {
+        syscall2(FFI_SYS_MUNMAP, base, span);
+        return 0;
+    }
+    store64(h + 0, base);
+    store64(h + 8, span);
+    store64(h + 16, bias);
+    store64(h + 24, strtab);
+    store64(h + 32, symtab);
+    store64(h + 40, gnu_hash);
+    store64(h + 48, sysv_hash);
+    store64(h + 56, nrelas);
+    return h;
+}
+
+fn ffi_sym(h, name) {
+    if (h == 0) { return 0; }
+    let bias = load64(h + 16);
+    let strtab = load64(h + 24);
+    let symtab = load64(h + 32);
+    let gh = load64(h + 40);
+    let sh = load64(h + 48);
+    if (strtab == 0 || symtab == 0) { return 0; }
+
+    if (gh != 0) {
+        let nb = ffi_u32(gh);
+        let symoff = ffi_u32(gh + 4);
+        let bsz = ffi_u32(gh + 8);
+        let buckets = gh + 16 + bsz * 8;
+        let chains = buckets + nb * 4;
+        let hv = ffi_gnu_hash(name);
+        let idx = ffi_u32(buckets + (hv % nb) * 4);
+        if (idx >= symoff) {
+            while (1) {
+                let cv = ffi_u32(chains + (idx - symoff) * 4);
+                if ((cv | 1) == (hv | 1)) {
+                    let sym = symtab + idx * 24;
+                    let sno = ffi_u32(sym);
+                    let shndx = ffi_u16(sym + 6);
+                    if (shndx != 0 && ffi_streq(strtab + sno, name)) {
+                        return bias + load64(sym + 8);
+                    }
+                }
+                if ((cv & 1) != 0) { break; }
+                idx += 1;
+            }
+        }
+    }
+    if (sh != 0) {
+        let nb = ffi_u32(sh);
+        let buckets = sh + 8;
+        let chains = buckets + nb * 4;
+        let hv = ffi_elf_hash(name);
+        let idx = ffi_u32(buckets + (hv % nb) * 4);
+        while (idx != 0) {
+            let sym = symtab + idx * 24;
+            let sno = ffi_u32(sym);
+            let shndx = ffi_u16(sym + 6);
+            if (shndx != 0 && ffi_streq(strtab + sno, name)) {
+                return bias + load64(sym + 8);
+            }
+            idx = ffi_u32(chains + idx * 4);
+        }
+    }
+    return 0;
+}
+
+fn ffi_close(h) {
+    if (h == 0) { return 0; }
+    let base = load64(h + 0);
+    let span = load64(h + 8);
+    syscall2(FFI_SYS_MUNMAP, base, span);
+    syscall2(FFI_SYS_MUNMAP, h, 4096);
+    return 0;
+}
+
+fn ffi_call0(f) { return call_abi(f); }
+fn ffi_call1(f, a) { return call_abi(f, a); }
+fn ffi_call2(f, a, b) { return call_abi(f, a, b); }
+fn ffi_call3(f, a, b, c) { return call_abi(f, a, b, c); }
+fn ffi_call4(f, a, b, c, d) { return call_abi(f, a, b, c, d); }
+fn ffi_call5(f, a, b, c, d, e) { return call_abi(f, a, b, c, d, e); }
+fn ffi_call6(f, a, b, c, d, e, g) { return call_abi(f, a, b, c, d, e, g); }

@@ -8,9 +8,11 @@
  * - Exports verified EVDB discovery batches for ProofGrid SLH-DSA receipts
  */
 #include "egraph.h"
+#include "smt.h"
 #include "cache_blake3.h"
 #include "diff_fuzz.h"
 #include "evolve_isa.h"
+#include "../ai_train/hdc_memory.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -399,12 +401,14 @@ int main(int argc, char **argv) {
     const char *ref_compiler = "build/genesis_stage0";
     const char *regress_dir = "tests/regressions";
     const char *fuzz_report = NULL;
+    const char *hdc_db_path = NULL;
     int json_mode = 0, fuzz_cases = 0, fuzz_standalone = 0, fuzz_only = 0;
     int iters = 60000, novelty_steps = 20000;
     uint64_t seed = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_path = argv[++i];
         else if (strcmp(argv[i], "--out-discovery") == 0 && i + 1 < argc) out_disc = argv[++i];
+        else if (strcmp(argv[i], "--hdc-db") == 0 && i + 1 < argc) hdc_db_path = argv[++i];
         else if (strcmp(argv[i], "--json") == 0) json_mode = 1;
         else if (strcmp(argv[i], "--fast") == 0) { iters = 25000; novelty_steps = 6000; }
         else if (strcmp(argv[i], "--iters") == 0 && i + 1 < argc) iters = atoi(argv[++i]);
@@ -469,6 +473,27 @@ int main(int argc, char **argv) {
         eg_format_best(eg, ex[i], eb[i], sizeof(eb[i]));
     }
     free(eg);
+
+    /* 1b. CASCADE Tier-1/2: Optimistic E-Graph & Proof-Driven Bounds Elision */
+    int b_checked = 0, b_elided = 0, b_hoisted_inv = 0;
+    {
+        egraph_t *beg = (egraph_t *)malloc(sizeof(egraph_t));
+        if (beg) {
+            eg_init(beg);
+            int vi = eg_add_var(beg, 0); /* i */
+            int vn = eg_add_var(beg, 1); /* n */
+            int vk = eg_add_var(beg, 2); /* loop-invariant k */
+            int inv_expr = eg_add(beg, EN_ADD, 0, eg_add(beg, EN_MUL, 0, vk, eg_add_const(beg, 4)), eg_add_const(beg, 8));
+            eg_loop_ctx_t lctx = { 0, 0, 1, 1, 0, 1 }; /* for (i = 0; i < n; i += 1) */
+            if (eg_is_loop_invariant(beg, inv_expr, &lctx)) b_hoisted_inv++;
+            eg_add(beg, EN_BOUNDS_CHK, 0, vi, vn); /* safe: i in [0, n) */
+            eg_add(beg, EN_BOUNDS_CHK, 0, eg_add(beg, EN_SUB, 0, eg_add(beg, EN_ADD, 0, vi, eg_add_const(beg, 3)), eg_add_const(beg, 3)), vn); /* safe after e-graph: (i+3)-3 */
+            eg_add(beg, EN_BOUNDS_CHK, 0, eg_add(beg, EN_ADD, 0, vi, eg_add_const(beg, 1)), vn); /* UNSAFE: i+1 can hit n -> kept! */
+            eg_add(beg, EN_BOUNDS_CHK, 0, vi, eg_add(beg, EN_ADD, 0, vn, eg_add_const(beg, 2))); /* safe: i < n+2 */
+            b_elided = eg_elide_bounds_checks(beg, &lctx, &b_checked);
+            free(beg);
+        }
+    }
 
     /* 2. STOKE + MAP-Elites synthesis with monotonic ratchet against existing soar_gems.json */
     char *prev_json = out_path ? read_entire_file(out_path) : NULL;
@@ -586,18 +611,43 @@ int main(int argc, char **argv) {
         }
     }
 
+    /* 5b. ExpEvolve: persist verified Idea Sketches + Proof Patterns into HDC FlashDB v2 */
+    int hdc_stored = 0;
+    if (hdc_db_path && hdc_db_path[0]) {
+        hdcmem_db_t hdb;
+        if (hdcmem_open(&hdb, hdc_db_path) == 0) {
+            for (int t = 0; t < EV_NTASKS; t++) {
+                if (!gem_ok[t]) continue;
+                char sketch[320];
+                snprintf(sketch, sizeof(sketch),
+                         "expevolve_sketch task=%.32s ops=%d base=%d pattern=\"%.127s\" proof=diff_exhaustive_64",
+                         tasks[t].name, gem_cost[t], tasks[t].base_cost, gem_asm[t]);
+                if (hdcmem_remember(&hdb, MEM_FACT, sketch, NULL) == 0) hdc_stored++;
+            }
+            char bp[192];
+            snprintf(bp, sizeof(bp),
+                     "proof_pattern cascade_bounds checked=%d elided=%d hoisted_inv=%d",
+                     b_checked, b_elided, b_hoisted_inv);
+            if (hdcmem_remember(&hdb, MEM_FACT, bp, NULL) == 0) hdc_stored++;
+            hdcmem_close(&hdb);
+        }
+    }
+
     /* 6. Emit canonical JSON artifact (heap buffer, backwards-compatible keys) */
     size_t jcap = 65536;
     char *json = (char *)malloc(jcap);
     if (!json) return 1;
     int pos = snprintf(json, jcap,
         "{\n"
-        "  \"engine\": \"INFINITE-GENESIS evolve_engine v3.0 (Zero-API)\",\n"
+        "  \"engine\": \"INFINITE-GENESIS evolve_engine v4.0 (ExpEvolve+CASCADE, Zero-API)\",\n"
+        "  \"cascade_bounds\": {\"checked\": %d, \"elided\": %d, \"hoisted_invariants\": %d},\n"
+        "  \"expevolve\": {\"sketches_verified\": %d, \"hdc_persisted\": %d},\n"
         "  \"egraph\": {\n"
         "    \"merges\": %d,\n"
         "    \"nodes\": %d,\n"
         "    \"classes\": %d,\n"
         "    \"cases\": [\n",
+        b_checked, b_elided, b_hoisted_inv, verified_cnt, hdc_stored,
         merges, eg_nodes, eg_classes);
     for (int i = 0; i < 8; i++) {
         pos += snprintf(json + pos, jcap - (size_t)pos,
@@ -680,11 +730,14 @@ int main(int argc, char **argv) {
             printf("[evolve] SOAR gem %-14s verified=%d ops=%d (%s) [MAP-Elites=%d cells]\n",
                    tasks[t].name, gem_ok[t], gem_cost[t], gem_asm[t], gem_cells[t]);
         }
+        printf("[evolve] CASCADE bounds-elision: %d/%d checks proved safe & elided (%d loop invariants hoisted) | ExpEvolve HDC=%d\n",
+               b_elided, b_checked, b_hoisted_inv, hdc_stored);
         printf("[evolve] verified=%d/%d improved=%d seed=%llu artifact blake3=%s\n",
                verified_cnt, EV_NTASKS, improved, (unsigned long long)seed, hex);
     }
     free(json);
     int ev_ok = (verified_cnt >= 6 && bench_saved > 0 && bench.roundtrip_ok &&
-                 lib_dist.roundtrip_ok && arch_n >= 4 && ca[0] < cb[0] && ca[1] < cb[1]);
+                 lib_dist.roundtrip_ok && arch_n >= 4 && ca[0] < cb[0] && ca[1] < cb[1] &&
+                 b_elided >= 2 && b_hoisted_inv >= 1);
     return (ev_ok && fuzz_rc == 0) ? 0 : 1;
 }

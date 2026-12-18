@@ -1,0 +1,87 @@
+# ViNext v4.0 — Constrained-Decoding GBNF Grammar (EN / VI / V-Wire)
+# Compatible with llama.cpp and MCP `vinext_export_gbnf`.
+
+root        ::= ws (header ws)? (item ws)+
+header      ::= "// @wire" nl
+
+item        ::= import-decl | const-decl | struct-decl | fn-decl | comment
+
+import-decl ::= kw-import ws1 string (ws ";")?
+const-decl  ::= kw-const ws1 ident ws "=" ws expr (ws ";")?
+struct-decl ::= kw-struct ws1 ident ws "{" ws (field ws)* "}"
+field       ::= ident (ws ":" ws type-name)? ws (";" | ",")?
+
+fn-decl     ::= kw-fn ws1 ident ws "(" ws param-list? ws ")" (ws "->" ws type-name)? ws (block | wire-colon)
+param-list  ::= param (ws "," ws param)*
+param       ::= ident (ws ":" ws type-name)?
+type-name   ::= "i64" | "i32" | "u8" | "bool" | "str" | "ptr" | "void" | ident
+
+block       ::= "{" ws (stmt ws)* "}"
+wire-colon  ::= ":" nl (indent stmt nl)+
+
+stmt        ::= let-stmt | if-stmt | while-stmt | for-stmt | ret-stmt
+              | require-stmt | try-stmt | break-stmt | cont-stmt | assign-stmt
+              | expr-stmt | block | comment
+
+let-stmt     ::= kw-let ws1 ident (ws ":" ws type-name)? ws "=" ws expr (ws ";")?
+if-stmt      ::= kw-if ws "(" ws expr ws ")" ws block (ws kw-else ws (if-stmt | block))?
+while-stmt   ::= kw-while ws "(" ws expr ws ")" ws block
+for-stmt     ::= kw-for ws "(" ws stmt ws expr ws ";" ws expr ws ")" ws block
+ret-stmt     ::= kw-ret (ws1 expr)? (ws ";")?
+require-stmt ::= kw-require ws "(" ws expr ws ")" (ws ";")?
+try-stmt     ::= kw-try ws block ws kw-recover ws block
+break-stmt   ::= kw-break (ws ";")?
+cont-stmt    ::= kw-cont (ws ";")?
+assign-stmt  ::= lvalue ws ("=" | "+=" | "-=") ws expr (ws ";")?
+expr-stmt    ::= expr (ws ";")?
+
+lvalue       ::= ident ("." ident | "[" ws expr ws "]")*
+
+expr         ::= logic-or
+logic-or     ::= logic-and (ws ("||" | "or") ws logic-and)*
+logic-and    ::= bit-or (ws ("&&" | "and") ws bit-or)*
+bit-or       ::= bit-xor (ws "|" ws bit-xor)*
+bit-xor      ::= bit-and (ws "^" ws bit-and)*
+bit-and      ::= equality (ws "&" ws equality)*
+equality     ::= relational (ws ("==" | "!=") ws relational)*
+relational   ::= shift (ws ("<=" | ">=" | "<" | ">") ws shift)*
+shift        ::= additive (ws ("<<" | ">>") ws additive)*
+additive     ::= multiplicative (ws ("+" | "-") ws multiplicative)*
+multiplicative ::= unary (ws ("*" | "/" | "%") ws unary)*
+unary        ::= ("-" | "!" | "~") ws unary | postfix
+postfix      ::= primary (ws "(" ws arg-list? ws ")" | "." ident | "[" ws expr ws "]")*
+arg-list     ::= expr (ws "," ws expr)*
+
+primary      ::= integer | string | char-lit | kw-bool | kw-null
+               | kw-sizeof ws "(" ws ident ws ")"
+               | ident | "(" ws expr ws ")"
+
+# Keywords across EN, VI, and 1-token V-Wire
+kw-fn      ::= "fn" | "hàm" | "ham"
+kw-let     ::= "let" | "mut" | "biến" | "bien"
+kw-const   ::= "const" | "hằng" | "hang"
+kw-struct  ::= "struct" | "cấu_trúc" | "cautruc"
+kw-import  ::= "import" | "nhập" | "nhap"
+kw-if      ::= "if" | "nếu" | "neu"
+kw-else    ::= "el" | "else" | "ngược_lại" | "nguoclai"
+kw-while   ::= "while" | "trong_khi" | "trongkhi"
+kw-for     ::= "for" | "lặp" | "lap"
+kw-ret     ::= "ret" | "return" | "trả_về" | "trave"
+kw-require ::= "require" | "đảm_bảo" | "dambao"
+kw-try     ::= "try" | "bảo_vệ" | "bao_ve"
+kw-recover ::= "recover" | "phục_hồi" | "phuc_hoi"
+kw-break   ::= "break" | "dừng" | "dung"
+kw-cont    ::= "continue" | "tiếp_tục" | "tieptuc"
+kw-bool    ::= "true" | "false" | "đúng" | "sai"
+kw-null    ::= "null" | "rỗng" | "rong"
+kw-sizeof  ::= "sizeof"
+
+ident      ::= [A-Za-z_] [A-Za-z0-9_]*
+integer    ::= "0x" [0-9a-fA-F]+ | [0-9]+
+string     ::= "\"" ([^"\\\n] | "\\" .)* "\""
+char-lit   ::= "'" ([^'\\\n] | "\\" .) "'"
+comment    ::= "//" [^\n]* nl
+indent     ::= "  "+
+ws         ::= [ \t\r\n]*
+ws1        ::= [ \t]+
+nl         ::= "\r"? "\n"

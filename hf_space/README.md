@@ -1,15 +1,15 @@
 ---
-title: ViNext v3.0 Autonomous Evolution
+title: ViNext v4.0 Autonomous Evolution
 emoji: 🧬
 colorFrom: indigo
 colorTo: blue
 sdk: docker
 app_port: 7860
 pinned: false
-short_description: 24/7 Zero-API differential fuzzing, E-Graph & novelty brain
+short_description: 24/7 Zero-API v4.0 evolution brain (ExpEvolve & CASCADE)
 ---
 
-# ViNext v3.0 — Autonomous Cloud Evolution Brain
+# ViNext v4.0 — Autonomous Cloud Evolution Brain
 
 This Docker Space runs the headless background evolution daemon for
 [BachDaThan/ViNext](https://github.com/BachDaThan/ViNext) tuned for free-tier

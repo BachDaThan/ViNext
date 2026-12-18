@@ -115,22 +115,6 @@ jobs:
           ./vinext --version
           ./vinext run examples/v2_showcase_vi.vn
 
-      - name: Upload evolution, fuzz & inbox reports
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: evolution-fuzz-artifacts-${{ github.run_id }}
-          path: |
-            build/evolve_log.txt
-            build/fuzz_report.json
-            build/ingest_report.json
-            build/world_report.json
-            build/digital_twin_report.json
-            build/conformal_certificate.json
-            core/soar_gems.json
-            tests/regressions/fuzz_fail_*.vn
-          if-no-files-found: ignore
-
       - name: Open deduplicated Issue if Differential Fuzzing found a mismatch
         if: steps.evolve.outputs.rc != '0'
         uses: actions/github-script@v9
@@ -192,11 +176,27 @@ jobs:
             --max-hard-failures 0 \
             --out build/conformal_certificate.json
 
+      - name: Upload evolution, fuzz, inbox & CRC reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evolution-fuzz-artifacts-${{ github.run_id }}
+          path: |
+            build/evolve_log.txt
+            build/fuzz_report.json
+            build/ingest_report.json
+            build/world_report.json
+            build/digital_twin_report.json
+            build/conformal_certificate.json
+            core/soar_gems.json
+            tests/regressions/fuzz_fail_*.vn
+          if-no-files-found: ignore
+
       - name: Write evolution summary
         if: always()
         run: |
           {
-            echo "## Pure Evolution Bot v3.1 (Zero-API — GitHub <-> HF Space + CRC Gate)"
+            echo "## Pure Evolution Bot v4.0 (Zero-API — GitHub <-> HF Space + CRC Gate)"
             echo ""
             if [ -f build/conformal_certificate.json ]; then
               echo "### Conformal Risk Control Gate Certificate"

@@ -14,11 +14,16 @@ typedef enum {
 } vtype_t;
 
 enum {
-    EFF_PURE  = 0u,
-    EFF_IO    = 1u << 0,
-    EFF_STATE = 1u << 1,
-    EFF_NET   = 1u << 2,
-    EFF_ALLOC = 1u << 3
+    EFF_PURE       = 0u,
+    EFF_IO         = 1u << 0,
+    EFF_STATE      = 1u << 1,
+    EFF_NET        = 1u << 2,
+    EFF_ALLOC      = 1u << 3,
+    EFF_PAR_MAP    = 1u << 4,
+    EFF_PAR_REDUCE = 1u << 5,
+    EFF_MATMUL     = 1u << 6,
+    EFF_SDF_BATCH  = 1u << 7,
+    EFF_HEAL       = 1u << 8
 };
 
 int      type_consistent(vtype_t a, vtype_t b, int strict_mode);
@@ -57,5 +62,20 @@ int     pe_count_nodes(const pe_pool_t *p, int root);
 
 /* Polyglot C-prototype mini-importer -> ViNext extern declaration */
 int polyglot_import_c_proto(const char *c_proto, char *out_vn, size_t cap);
+
+/* Second & Third Futamura Projections (Compiler & Compiler-Generator / cogen) */
+typedef struct {
+    char name[48];
+    int  static_mask;   /* bitmask of PE_VAR indices bound at compile time (BT_STATIC) */
+    int  nodes_before;
+    int  nodes_after;
+    int  folded_branches;
+    int  emitted_ops;
+} pe_cogen_report_t;
+
+int pe_emit_residual_vn(const pe_pool_t *p, int root, const char *fn_name, char *out, size_t cap);
+int pe_futamura_third_cogen(const char *lang_name, pe_pool_t *p, int interp_root,
+                            const pe_env_t *static_env, char *out_c_or_vn, size_t cap,
+                            pe_cogen_report_t *rep_out);
 
 #endif

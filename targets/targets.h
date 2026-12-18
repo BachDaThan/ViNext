@@ -47,6 +47,22 @@ int  rt_spsc_push(rt_spsc_t *q, const rt_frame_t *f);
 int  rt_spsc_pop(rt_spsc_t *q, rt_frame_t *f);
 int  rt_run_benchmark(int frames, double *elapsed_ms_out, double *final_err_out);
 
+/* TPDE / linear-scan physical register mapping tables (x86-64, ARM64, ARMv7) */
+typedef struct {
+    const char *arch;
+    uint8_t     num_callee_saved;
+    uint8_t     callee_saved[8];
+    uint8_t     num_scratch;
+    uint8_t     scratch[8];
+    uint8_t     num_arg_regs;
+    uint8_t     arg_regs[8];
+    uint8_t     ret_reg;
+    uint8_t     fp_reg;
+    uint8_t     sp_reg;
+} vn_regmap_t;
+
+const vn_regmap_t *emit_get_regmap(const char *arch);
+
 /* Pillars 20 & 21: ProofGrid local-loopback P2P micro-sharding + Freivalds + Merkle + CPU dispatch */
 int  freivalds_verify_mod(const uint32_t *A, const uint32_t *B, const uint32_t *C,
                           int n, uint32_t mod, int rounds, uint64_t seed);

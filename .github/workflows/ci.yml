@@ -28,12 +28,13 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Build & run full 9-directory + v3.0 verification suite
+      - name: Build & run full 9-directory + v4.0 verification suite
         run: |
           set -o pipefail
           chmod +x vinext
-          make all
-          make test 2>&1 | tee build/ci_report.txt
+          mkdir -p build
+          make all 2>&1 | tee build/ci_report.txt
+          make test 2>&1 | tee -a build/ci_report.txt
 
       - name: Cross-compile ARMv7 & Windows PE32+ + QEMU Digital Twin emulation
         run: |
@@ -43,7 +44,7 @@ jobs:
           file build/vinext-r1-armhf
           x86_64-w64-mingw32-gcc -O2 -s -x c - -o build/vinext_win_test.exe <<'EOF'
           #include <stdio.h>
-          int main(void) { puts("{\"version\":\"3.1.0\",\"os\":\"windows\"}"); return 0; }
+          int main(void) { puts("{\"version\":\"4.0.0\",\"os\":\"windows\"}"); return 0; }
           EOF
           file build/vinext_win_test.exe
           bash scripts/digital_twin.sh --out build/digital_twin_report.json

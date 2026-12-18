@@ -167,10 +167,11 @@ int ape_pack_build(const ape_spec_t *spec, const char *out_path, ape_result_t *r
     free(win_buf);
     if (!pe_buf) return -2;
 
-    zip_item_t items[8];
+    zip_item_t items[24];
     memset(items, 0, sizeof(items));
     int nitems = 0;
     int idx_lx64 = -1, idx_larm7 = -1, idx_larm64 = -1, idx_mx64 = -1, idx_marm64 = -1, idx_wasm = -1;
+    int idx_cc = -1;
 
     struct { const char *src; const char *zdir; int exec; int *slot; } slots[] = {
         { spec->linux_x64,   "bin/linux-x86_64",  1, &idx_lx64 },
@@ -181,7 +182,7 @@ int ape_pack_build(const ape_spec_t *spec, const char *out_path, ape_result_t *r
         { spec->wasm_mod,    "bin/wasm32",        0, &idx_wasm },
     };
     for (size_t i = 0; i < sizeof(slots) / sizeof(slots[0]); i++) {
-        if (!slots[i].src || !slots[i].src[0]) continue;
+        if (!slots[i].src || !slots[i].src[0] || nitems >= 23) continue;
         size_t dl = 0;
         uint8_t *d = read_all_file(slots[i].src, &dl);
         if (!d) continue;
@@ -192,27 +193,63 @@ int ape_pack_build(const ape_spec_t *spec, const char *out_path, ape_result_t *r
         it->executable = slots[i].exec;
         *slots[i].slot = nitems++;
     }
+    int ne = spec->nextras < APE_MAX_EXTRAS ? spec->nextras : APE_MAX_EXTRAS;
+    for (int i = 0; i < ne && nitems < 23; i++) {
+        if (!spec->extras[i].src_path || !spec->extras[i].zip_path) continue;
+        size_t dl = 0;
+        uint8_t *d = read_all_file(spec->extras[i].src_path, &dl);
+        if (!d) continue;
+        zip_item_t *it = &items[nitems];
+        snprintf(it->name, sizeof(it->name), "%s", spec->extras[i].zip_path);
+        it->data = d; it->len = dl; it->crc = crc32_ieee(d, dl);
+        it->executable = spec->extras[i].executable ? 1 : 0;
+        if (strcmp(it->name, "bin/linux-x86_64/genesis_compiler") == 0) idx_cc = nitems;
+        nitems++;
+    }
 
-    /* Add manifest.json inside ZIP */
-    char manifest[2048];
-    int mp = snprintf(manifest, sizeof(manifest),
-        "{\"format\":\"vinext-ape-polyglot-v1\",\"app\":\"%s\",\"version\":\"3.1.0\","
-        "\"windows_pe\":\"%s\",\"targets\":[",
+    /* Add manifest.json inside ZIP (with clamped snprintf & NULL check) */
+    size_t mcap = 16384;
+    char *manifest = (char *)malloc(mcap);
+    if (!manifest) {
+        for (int i = 0; i < nitems; i++) free(items[i].data);
+        free(pe_buf);
+        return -5;
+    }
+    int w0 = snprintf(manifest, mcap,
+        "{\"format\":\"vinext-ape-polyglot-v1\",\"app\":\"%s\",\"version\":\"4.0.0\","
+        "\"windows_pe\":\"%s\",\"components\":[\"compiler\",\"sdf_studio\",\"vi_tts\",\"ffi\"],\"targets\":[",
         spec->app_name, is_native_pe ? "native_pe32plus_relocated" : "header_stub_only");
-    for (int i = 0; i < nitems; i++) {
+    size_t mp = (w0 > 0 && (size_t)w0 < mcap) ? (size_t)w0 : 0;
+    int m_err = (mp == 0);
+    for (int i = 0; i < nitems && !m_err; i++) {
         uint8_t h[32]; char hx[65];
         sha3_256(items[i].data, items[i].len, h);
         keccak_hex(h, 32, hx);
-        mp += snprintf(manifest + mp, sizeof(manifest) - (size_t)mp,
+        int wi = snprintf(manifest + mp, mcap - mp,
             "%s{\"path\":\"%s\",\"bytes\":%zu,\"sha3_256\":\"%s\"}",
             i ? "," : "", items[i].name, items[i].len, hx);
+        if (wi < 0 || (size_t)wi >= mcap - mp) { m_err = 1; break; }
+        mp += (size_t)wi;
     }
-    mp += snprintf(manifest + mp, sizeof(manifest) - (size_t)mp, "]}\n");
+    if (m_err || mp + 4u > mcap) {
+        free(manifest);
+        for (int i = 0; i < nitems; i++) free(items[i].data);
+        free(pe_buf);
+        return -5;
+    }
+    memcpy(manifest + mp, "]}\n", 4);
+    mp += 3;
     zip_item_t *mit = &items[nitems++];
     snprintf(mit->name, sizeof(mit->name), "manifest.json");
-    mit->len = (size_t)mp;
+    mit->len = mp;
     mit->data = (uint8_t *)malloc(mit->len);
-    if (mit->data) memcpy(mit->data, manifest, mit->len);
+    if (!mit->data) {
+        free(manifest);
+        for (int i = 0; i < nitems - 1; i++) free(items[i].data);
+        free(pe_buf);
+        return -5;
+    }
+    memcpy(mit->data, manifest, mit->len);
     mit->crc = crc32_ieee(mit->data, mit->len);
     mit->executable = 0;
 
@@ -231,8 +268,9 @@ int ape_pack_build(const ape_spec_t *spec, const char *out_path, ape_result_t *r
 
     /* Compute short cache tag from manifest SHA3-256 */
     uint8_t mh[32]; char mhx[65];
-    sha3_256((const uint8_t *)manifest, (size_t)mp, mh);
+    sha3_256((const uint8_t *)manifest, mp, mh);
     keccak_hex(mh, 32, mhx);
+    free(manifest);
 
     /* Construct 1024-byte DOS MZ + POSIX polyglot header */
     uint8_t stub[APE_STUB_SIZE];
@@ -244,47 +282,55 @@ int ape_pack_build(const ape_spec_t *spec, const char *out_path, ape_result_t *r
     put_u32(stub + 0x3c, APE_STUB_SIZE); /* e_lfanew = 0x400 */
 
     char script[961];
-    int sp = 0;
-    sp += snprintf(script + sp, sizeof(script) - (size_t)sp,
-        "K=\"$(uname -s)-$(uname -m)\";O=0;L=0\ncase \"$K\" in\n");
-    if (idx_lx64 >= 0)
-        sp += snprintf(script + sp, sizeof(script) - (size_t)sp,
-            "Linux-x86_64) O=%zu;L=%zu;;\n", items[idx_lx64].data_off + 1u, items[idx_lx64].len);
-    if (idx_larm7 >= 0)
-        sp += snprintf(script + sp, sizeof(script) - (size_t)sp,
-            "Linux-arm*) O=%zu;L=%zu;;\n", items[idx_larm7].data_off + 1u, items[idx_larm7].len);
-    if (idx_larm64 >= 0)
-        sp += snprintf(script + sp, sizeof(script) - (size_t)sp,
-            "Linux-aarch64) O=%zu;L=%zu;;\n", items[idx_larm64].data_off + 1u, items[idx_larm64].len);
-    if (idx_mx64 >= 0)
-        sp += snprintf(script + sp, sizeof(script) - (size_t)sp,
-            "Darwin-x86_64) O=%zu;L=%zu;;\n", items[idx_mx64].data_off + 1u, items[idx_mx64].len);
-    if (idx_marm64 >= 0)
-        sp += snprintf(script + sp, sizeof(script) - (size_t)sp,
-            "Darwin-arm64) O=%zu;L=%zu;;\n", items[idx_marm64].data_off + 1u, items[idx_marm64].len);
-    sp += snprintf(script + sp, sizeof(script) - (size_t)sp,
-        "esac\n[ \"$O\" = 0 ] && { echo \"vinext-ape: no native payload for $K (see manifest.json)\" >&2; exit 126; }\n"
-        "D=\"${TMPDIR:-/tmp}/.vnape_%.12s\";T=\"$D/%s\"\n"
-        "if [ ! -x \"$T\" ]; then mkdir -p \"$D\" && tail -c +\"$O\" \"$0\"|head -c \"$L\">\"$T.t\" && chmod 700 \"$T.t\" && mv \"$T.t\" \"$T\"; fi\n"
-        "exec \"$T\" \"$@\"\n", mhx, spec->app_name);
-    if (sp < 0 || sp > 960) {
+    size_t sp = 0;
+    int s_err = 0;
+#define S_APP(...) do { \
+        if (!s_err) { \
+            size_t _rem = sizeof(script) - sp; \
+            if (_rem <= 1) { s_err = 1; } \
+            else { \
+                int _w = snprintf(script + sp, _rem, __VA_ARGS__); \
+                if (_w < 0 || (size_t)_w >= _rem) s_err = 1; \
+                else sp += (size_t)_w; \
+            } \
+        } \
+    } while (0)
+    S_APP("K=\"$(uname -s)-$(uname -m)\";O=0;L=0;N=%s\n", spec->app_name);
+    if (idx_cc >= 0) {
+        S_APP("if [ \"$1\" = --compile ] && [ \"$K\" = Linux-x86_64 ];then shift;O=%zu;L=%zu;N=genesis_compiler;else\n",
+              items[idx_cc].data_off + 1u, items[idx_cc].len);
+    }
+    S_APP("case \"$K\" in\n");
+    if (idx_lx64 >= 0)   S_APP("Linux-x86_64) O=%zu;L=%zu;;\n", items[idx_lx64].data_off + 1u, items[idx_lx64].len);
+    if (idx_larm7 >= 0)  S_APP("Linux-arm*) O=%zu;L=%zu;;\n", items[idx_larm7].data_off + 1u, items[idx_larm7].len);
+    if (idx_larm64 >= 0) S_APP("Linux-aarch64) O=%zu;L=%zu;;\n", items[idx_larm64].data_off + 1u, items[idx_larm64].len);
+    if (idx_mx64 >= 0)   S_APP("Darwin-x86_64) O=%zu;L=%zu;;\n", items[idx_mx64].data_off + 1u, items[idx_mx64].len);
+    if (idx_marm64 >= 0) S_APP("Darwin-arm64) O=%zu;L=%zu;;\n", items[idx_marm64].data_off + 1u, items[idx_marm64].len);
+    S_APP("esac\n");
+    if (idx_cc >= 0) S_APP("fi\n");
+    S_APP("[ \"$O\" = 0 ]&&{ echo \"vinext-ape: no payload for $K\" >&2;exit 126;}\n"
+          "D=\"${TMPDIR:-/tmp}/.vnape_%.12s\";T=\"$D/$N\"\n"
+          "[ -x \"$T\" ]||{ mkdir -p \"$D\"&&tail -c +\"$O\" \"$0\"|head -c \"$L\">\"$T.t\"&&chmod 700 \"$T.t\"&&mv \"$T.t\" \"$T\";}\n"
+          "exec \"$T\" \"$@\"\n", mhx);
+#undef S_APP
+    if (s_err || sp > 960) {
         for (int i = 0; i < nitems; i++) free(items[i].data);
         free(pe_buf);
         return -3;
     }
-    memcpy(stub + 0x40, script, (size_t)sp);
+    memcpy(stub + 0x40, script, sp);
 
-    /* Write output file */
+    /* Write output file with checked fwrite */
     FILE *f = fopen(out_path, "wb");
     if (!f) {
         for (int i = 0; i < nitems; i++) free(items[i].data);
         free(pe_buf);
         return -4;
     }
-    fwrite(stub, 1, sizeof(stub), f);
-    fwrite(pe_buf, 1, pe_len, f);
+    int io_err = (fwrite(stub, 1, sizeof(stub), f) != sizeof(stub)) ||
+                 (fwrite(pe_buf, 1, pe_len, f) != pe_len);
 
-    for (int i = 0; i < nitems; i++) {
+    for (int i = 0; i < nitems && !io_err; i++) {
         uint8_t lfh[30];
         memset(lfh, 0, sizeof(lfh));
         size_t nl = strlen(items[i].name);
@@ -294,11 +340,13 @@ int ape_pack_build(const ape_spec_t *spec, const char *out_path, ape_result_t *r
         put_u32(lfh + 18, (uint32_t)items[i].len);
         put_u32(lfh + 22, (uint32_t)items[i].len);
         put_u16(lfh + 26, (uint16_t)nl);
-        fwrite(lfh, 1, sizeof(lfh), f);
-        fwrite(items[i].name, 1, nl, f);
-        fwrite(items[i].data, 1, items[i].len, f);
+        if (fwrite(lfh, 1, sizeof(lfh), f) != sizeof(lfh) ||
+            fwrite(items[i].name, 1, nl, f) != nl ||
+            (items[i].len > 0 && fwrite(items[i].data, 1, items[i].len, f) != items[i].len)) {
+            io_err = 1;
+        }
     }
-    for (int i = 0; i < nitems; i++) {
+    for (int i = 0; i < nitems && !io_err; i++) {
         uint8_t cd[46];
         memset(cd, 0, sizeof(cd));
         size_t nl = strlen(items[i].name);
@@ -311,8 +359,10 @@ int ape_pack_build(const ape_spec_t *spec, const char *out_path, ape_result_t *r
         put_u16(cd + 28, (uint16_t)nl);
         put_u32(cd + 38, items[i].executable ? (0100755u << 16) : (0100644u << 16));
         put_u32(cd + 42, (uint32_t)items[i].lfh_off);
-        fwrite(cd, 1, sizeof(cd), f);
-        fwrite(items[i].name, 1, nl, f);
+        if (fwrite(cd, 1, sizeof(cd), f) != sizeof(cd) ||
+            fwrite(items[i].name, 1, nl, f) != nl) {
+            io_err = 1;
+        }
     }
     uint8_t eocd[22];
     memset(eocd, 0, sizeof(eocd));
@@ -321,8 +371,14 @@ int ape_pack_build(const ape_spec_t *spec, const char *out_path, ape_result_t *r
     put_u16(eocd + 10, (uint16_t)nitems);
     put_u32(eocd + 12, (uint32_t)cd_size);
     put_u32(eocd + 16, (uint32_t)cd_off);
-    fwrite(eocd, 1, sizeof(eocd), f);
-    fclose(f);
+    if (!io_err && fwrite(eocd, 1, sizeof(eocd), f) != sizeof(eocd)) io_err = 1;
+    if (fclose(f) != 0) io_err = 1;
+    if (io_err) {
+        remove(out_path);
+        for (int i = 0; i < nitems; i++) free(items[i].data);
+        free(pe_buf);
+        return -6;
+    }
     chmod(out_path, 0755);
 
     if (res) {

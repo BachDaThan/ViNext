@@ -49,5 +49,9 @@ int  dl_add_ge(dl_solver_t *d, int x, int64_t c);          /* x >= c */
 int  dl_check_sat(dl_solver_t *d);                         /* 1 = SAT, 0 = UNSAT */
 /* Prove that existing constraints entail (x_u - x_v <= c) by refutation */
 int  dl_prove_diff(const dl_solver_t *d, int u, int v, int64_t c);
+/* Prove 0 <= idx + offset and idx + offset < len (len_var > 0 or fixed known_len >= 0) */
+int  dl_prove_bounds(const dl_solver_t *d, int idx_var, int len_var, int64_t offset, int64_t known_len);
+/* Prove loop induction variable stays inside [0, len) */
+int  dl_prove_loop_bounds(int64_t init, int64_t step, int64_t limit, int strict_lt, int64_t arr_len);
 
 #endif

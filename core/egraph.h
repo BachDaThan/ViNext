@@ -21,7 +21,9 @@ typedef enum {
     EN_AND,
     EN_OR,
     EN_XOR,
-    EN_NEG
+    EN_NEG,
+    EN_BOUNDS_CHK,
+    EN_SELECT
 } eop_t;
 
 typedef struct {
@@ -45,7 +47,18 @@ typedef struct {
     egraph_state_t snapshots[EG_MAX_HISTORY];
     int            num_snapshots;
     int            rewrites_applied;
+    int            strict_modular; /* 1 disables (a*c)/c -> a unless overflow-free */
+    int            bounds_elided;
 } egraph_t;
+
+typedef struct {
+    int     iv_var;      /* induction variable id (matches EN_VAR imm, >= 0) */
+    int64_t init;        /* initial value of iv */
+    int64_t step;        /* constant stride (e.g., +1) */
+    int     limit_var;   /* >= 0 if bounded by symbolic var (e.g., n), else -1 */
+    int64_t limit_const; /* used when limit_var < 0 */
+    int     strict_lt;   /* 1 for iv < limit, 0 for iv <= limit */
+} eg_loop_ctx_t;
 
 void eg_init(egraph_t *eg);
 int  eg_find(egraph_t *eg, int id);
@@ -62,5 +75,9 @@ int  eg_rollback(egraph_t *eg, int snap_id);
 
 int  eg_extract_cost(egraph_t *eg, int root_id, int *best_node_out);
 void eg_format_best(egraph_t *eg, int root_id, char *buf, size_t cap);
+
+/* Optimistic e-graph & proof-driven bounds-check elision (uses SMT difference logic) */
+int  eg_is_loop_invariant(egraph_t *eg, int cid, const eg_loop_ctx_t *ctx);
+int  eg_elide_bounds_checks(egraph_t *eg, const eg_loop_ctx_t *ctx, int *checked_out);
 
 #endif

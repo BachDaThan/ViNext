@@ -13,7 +13,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#define GENESIS_VERSION "0.3.0-vinext"
+#define GENESIS_VERSION "0.4.0-vinext"
 #define ELF_VADDR       0x400000ULL
 #define HDR_SIZE        176
 #define DEFAULT_BSS     851968  /* 832 KB (< 1 MB total footprint with text) */
@@ -37,7 +37,7 @@ enum {
     TOK_EOF = 0, TOK_INT, TOK_STR, TOK_IDENT,
     TOK_FN, TOK_LET, TOK_GLOBAL, TOK_CONST,
     TOK_IF, TOK_ELSE, TOK_WHILE, TOK_FOR, TOK_RETURN, TOK_BREAK, TOK_CONTINUE,
-    TOK_REQUIRE, TOK_STRUCT, TOK_IMPORT,
+    TOK_REQUIRE, TOK_STRUCT, TOK_IMPORT, TOK_TRY, TOK_RECOVER,
     TOK_LPAREN, TOK_RPAREN, TOK_LBRACE, TOK_RBRACE, TOK_LBRACKET, TOK_RBRACKET,
     TOK_COMMA, TOK_SEMI, TOK_COLON, TOK_DOT, TOK_ARROW,
     TOK_PLUS, TOK_MINUS, TOK_STAR, TOK_SLASH, TOK_PERCENT,
@@ -64,7 +64,9 @@ enum {
     LIR_SYSCALL,
     LIR_HEAP_BASE, LIR_ARGC, LIR_ARGV,
     LIR_PRINT_INT, LIR_PRINT_STR,
-    LIR_REQUIRE_CHK
+    LIR_REQUIRE_CHK,
+    LIR_CALL_ABI,
+    LIR_TRY_BEGIN, LIR_TRY_END, LIR_HEAL_RAISE, LIR_FAULT_CODE
 };
 
 enum {
@@ -72,7 +74,10 @@ enum {
     FIX_ABS64_RODATA = 2,
     FIX_ABS64_BSS = 3,
     FIX_REL32_PINT = 4,
-    FIX_REL32_PSTR = 5
+    FIX_REL32_PSTR = 5,
+    FIX_REL32_HPUSH = 6,
+    FIX_REL32_HPOP = 7,
+    FIX_REL32_HRAISE = 8
 };
 
 static uint8_t  src[MAX_SRC];
@@ -130,8 +135,18 @@ static int64_t  inc_cnt;
 static char     base_dir[512];
 
 static int64_t  loop_brk[MAX_LOOP], loop_cnt_lbl[MAX_LOOP], loop_sp;
+static int64_t  try_depth;
+static int64_t  heal_mode;
 
 static int64_t  opt_folded, opt_eliminated, opt_dead_fns;
+static int64_t  opt_reg_locals, opt_spill_locals;
+
+/* TPDE-style Linear Scan Register Allocator & 6-reg Operand Cache state */
+static const int64_t RPOOL[6] = { 8, 9, 10, 11, 6, 7 }; /* r8..r11, rsi, rdi */
+static const int64_t CS_REGS[5] = { 3, 12, 13, 14, 15 }; /* rbx, r12..r15 */
+static int64_t  ls_first[MAX_LOCALS], ls_last[MAX_LOCALS], ls_reg[MAX_LOCALS], ls_spill[MAX_LOCALS];
+static int64_t  act_slot[5], act_end[5], cs_used[5];
+static int64_t  cur_nsaved, cur_nspills, cur_padsub, rc_top;
 
 static void die(const char *msg) {
     fprintf(stderr, "genesis0: line %lld: %s\n", (long long)lex_line, msg);
@@ -183,24 +198,30 @@ static int64_t intern_span(int64_t soff, int64_t slen) {
 }
 
 static int64_t kw_lookup(int64_t off, int64_t len, int64_t *val_out) {
-    /* English */
+    /* English + V-Wire 1-token aliases */
     if (span_eq_cstr(off, len, "fn")) return TOK_FN;
-    if (span_eq_cstr(off, len, "let")) return TOK_LET;
+    if (span_eq_cstr(off, len, "let") || span_eq_cstr(off, len, "mut")) return TOK_LET;
     if (span_eq_cstr(off, len, "global")) return TOK_GLOBAL;
     if (span_eq_cstr(off, len, "const")) return TOK_CONST;
     if (span_eq_cstr(off, len, "if")) return TOK_IF;
-    if (span_eq_cstr(off, len, "else")) return TOK_ELSE;
+    if (span_eq_cstr(off, len, "else") || span_eq_cstr(off, len, "el")) return TOK_ELSE;
     if (span_eq_cstr(off, len, "while")) return TOK_WHILE;
     if (span_eq_cstr(off, len, "for")) return TOK_FOR;
-    if (span_eq_cstr(off, len, "return")) return TOK_RETURN;
+    if (span_eq_cstr(off, len, "return") || span_eq_cstr(off, len, "ret")) return TOK_RETURN;
     if (span_eq_cstr(off, len, "break")) return TOK_BREAK;
     if (span_eq_cstr(off, len, "continue")) return TOK_CONTINUE;
     if (span_eq_cstr(off, len, "require")) return TOK_REQUIRE;
     if (span_eq_cstr(off, len, "struct")) return TOK_STRUCT;
     if (span_eq_cstr(off, len, "import")) return TOK_IMPORT;
+    if (span_eq_cstr(off, len, "try")) return TOK_TRY;
+    if (span_eq_cstr(off, len, "recover")) return TOK_RECOVER;
+    if (span_eq_cstr(off, len, "and")) return TOK_ANDAND;
+    if (span_eq_cstr(off, len, "or")) return TOK_OROR;
     if (span_eq_cstr(off, len, "true")) { *val_out = 1; return TOK_INT; }
     if (span_eq_cstr(off, len, "false") || span_eq_cstr(off, len, "null")) { *val_out = 0; return TOK_INT; }
     /* Vietnamese (ASCII & UTF-8 diacritics) */
+    if (span_eq_cstr(off, len, "bao_ve") || span_eq_cstr(off, len, "b\xe1\xba\xa3o_v\xe1\xbb\x87")) return TOK_TRY;
+    if (span_eq_cstr(off, len, "phuc_hoi") || span_eq_cstr(off, len, "ph\xe1\xbb\xa5" "c_h\xe1\xbb\x93i")) return TOK_RECOVER;
     if (span_eq_cstr(off, len, "ham") || span_eq_cstr(off, len, "h\xc3\xa0m")) return TOK_FN;
     if (span_eq_cstr(off, len, "bien") || span_eq_cstr(off, len, "bi\xe1\xba\xbfn")) return TOK_LET;
     if (span_eq_cstr(off, len, "toancuc") || span_eq_cstr(off, len, "to\xc3\xa0n_c\xe1\xbb\xa5" "c")) return TOK_GLOBAL;
@@ -581,6 +602,19 @@ static void parse_primary(void) {
                 emit_lir(LIR_SYSCALL, nargs);
                 return;
             }
+            if (span_eq_cstr(off, len, "call_abi")) {
+                if (nargs < 1 || nargs > 7) die("call_abi expects 1..7 args");
+                emit_lir(LIR_CALL_ABI, nargs);
+                return;
+            }
+            if (span_eq_cstr(off, len, "heal_raise")) {
+                emit_lir(LIR_HEAL_RAISE, 0);
+                return;
+            }
+            if (span_eq_cstr(off, len, "fault_code")) {
+                emit_lir(LIR_FAULT_CODE, 0);
+                return;
+            }
             int64_t fi = find_or_add_fn(off, len);
             emit_lir(LIR_CALL, fi | (nargs << 20));
             last_stype = fn_rtype[fi];
@@ -903,8 +937,24 @@ static void parse_stmt(void) {
         } else {
             parse_expr();
         }
+        for (int64_t td = 0; td < try_depth; td++) emit_lir(LIR_TRY_END, 0);
         emit_lir(LIR_RET, 0);
         expect(TOK_SEMI);
+        return;
+    }
+    if (cur_kind == TOK_TRY) {
+        next_tok();
+        int64_t lr = new_lbl(), le = new_lbl();
+        emit_lir(LIR_TRY_BEGIN, lr);
+        try_depth++;
+        parse_block();
+        try_depth--;
+        emit_lir(LIR_TRY_END, 0);
+        emit_lir(LIR_JMP, le);
+        emit_lir(LIR_LABEL, lr);
+        expect(TOK_RECOVER);
+        parse_block();
+        emit_lir(LIR_LABEL, le);
         return;
     }
     if (cur_kind == TOK_REQUIRE) {
@@ -919,7 +969,7 @@ static void parse_stmt(void) {
 }
 
 static uint64_t fnv1a_cstr(const char *s) {
-    uint64_t h = 1469598103934665603ULL;
+    uint64_t h = 0xcbf29ce484222325ULL;
     while (*s) { h ^= (uint8_t)*s++; h *= 1099511628211ULL; }
     return h;
 }
@@ -1047,7 +1097,7 @@ static void parse_top_loop(void) {
             int64_t fi = find_or_add_fn(cur_off, cur_len);
             fn_defined[fi] = 1;
             next_tok();
-            loc_cnt = 0; cur_nparams = 0; cur_nlocals = 0;
+            loc_cnt = 0; cur_nparams = 0; cur_nlocals = 0; try_depth = 0;
             expect(TOK_LPAREN);
             while (cur_kind != TOK_RPAREN && cur_kind != TOK_EOF) {
                 if (cur_kind != TOK_IDENT) die("expected param name");
@@ -1098,8 +1148,8 @@ static void optimize_lir(void) {
                 else if (op == LIR_AND) r = a & b;
                 else if (op == LIR_OR) r = a | b;
                 else if (op == LIR_XOR) r = a ^ b;
-                else if (op == LIR_SHL && b >= 0 && b < 63) r = (int64_t)((uint64_t)a << b);
-                else if (op == LIR_SHR && b >= 0 && b < 63) r = a >> b;
+                else if (op == LIR_SHL && b >= 0 && b < 64) r = (int64_t)((uint64_t)a << b);
+                else if (op == LIR_SHR && b >= 0 && b < 64) r = (a < 0) ? (int64_t)(~((~(uint64_t)a) >> b)) : (int64_t)((uint64_t)a >> b);
                 else ok = 0;
                 if (ok) {
                     lir_op[w] = LIR_CONST; lir_arg[w] = r; w++;
@@ -1207,12 +1257,259 @@ static void emit_rt_print_int(void) {
     eb(0xc3);                           /* ret */
 }
 
+static void emit_rt_heal(int64_t *off_push, int64_t *off_pop, int64_t *off_raise) {
+    /* rt_heal_push: rax = recovery RIP; saves (rip,rbp,rsp+8,rbx,r12..r15) */
+    *off_push = code_len;
+    eb(0x48); eb(0xba); add_fix(code_len, 16, FIX_ABS64_BSS); e64(0);
+    eb(0x48); eb(0x8b); eb(0x0a);             /* mov rcx, [rdx] */
+    eb(0x48); eb(0x83); eb(0xf9); eb(0x10);   /* cmp rcx, 16 */
+    eb(0x73); eb(0x36);                       /* jae +54 -> ret */
+    eb(0x48); eb(0x89); eb(0xcf);             /* mov rdi, rcx */
+    eb(0x48); eb(0xff); eb(0xc7);             /* inc rdi */
+    eb(0x48); eb(0x89); eb(0x3a);             /* mov [rdx], rdi */
+    eb(0x48); eb(0xc1); eb(0xe1); eb(0x06);   /* shl rcx, 6 */
+    eb(0x48); eb(0x8d); eb(0x7c); eb(0x0a); eb(0x10); /* lea rdi, [rdx+rcx+16] */
+    eb(0x48); eb(0x89); eb(0x07);             /* mov [rdi], rax */
+    eb(0x48); eb(0x89); eb(0x6f); eb(0x08);   /* mov [rdi+8], rbp */
+    eb(0x48); eb(0x8d); eb(0x44); eb(0x24); eb(0x08); /* lea rax, [rsp+8] */
+    eb(0x48); eb(0x89); eb(0x47); eb(0x10);   /* mov [rdi+16], rax */
+    eb(0x48); eb(0x89); eb(0x5f); eb(0x18);   /* mov [rdi+24], rbx */
+    eb(0x4c); eb(0x89); eb(0x67); eb(0x20);   /* mov [rdi+32], r12 */
+    eb(0x4c); eb(0x89); eb(0x6f); eb(0x28);   /* mov [rdi+40], r13 */
+    eb(0x4c); eb(0x89); eb(0x77); eb(0x30);   /* mov [rdi+48], r14 */
+    eb(0x4c); eb(0x89); eb(0x7f); eb(0x38);   /* mov [rdi+56], r15 */
+    eb(0xc3);
+
+    /* rt_heal_pop: preserves rax/rdi */
+    *off_pop = code_len;
+    eb(0x48); eb(0xba); add_fix(code_len, 16, FIX_ABS64_BSS); e64(0);
+    eb(0x48); eb(0x8b); eb(0x0a);             /* mov rcx, [rdx] */
+    eb(0x48); eb(0x85); eb(0xc9);             /* test rcx, rcx */
+    eb(0x74); eb(0x06);                       /* je +6 */
+    eb(0x48); eb(0xff); eb(0xc9);             /* dec rcx */
+    eb(0x48); eb(0x89); eb(0x0a);             /* mov [rdx], rcx */
+    eb(0xc3);
+
+    /* rt_heal_raise: rdi = fault_code; unwinds or exits cleanly with code rdi */
+    *off_raise = code_len;
+    eb(0x48); eb(0xba); add_fix(code_len, 16, FIX_ABS64_BSS); e64(0);
+    eb(0x48); eb(0x89); eb(0x7a); eb(0x08);   /* mov [rdx+8], rdi */
+    eb(0x48); eb(0x8b); eb(0x0a);             /* mov rcx, [rdx] */
+    eb(0x48); eb(0x85); eb(0xc9);             /* test rcx, rcx */
+    eb(0x75); eb(0x07);                       /* jne +7 */
+    eb(0xb8); e32(60); eb(0x0f); eb(0x05);    /* SYS_exit(rdi) */
+    eb(0x48); eb(0xff); eb(0xc9);             /* dec rcx */
+    eb(0x48); eb(0x89); eb(0x0a);             /* mov [rdx], rcx */
+    eb(0x48); eb(0xc1); eb(0xe1); eb(0x06);   /* shl rcx, 6 */
+    eb(0x48); eb(0x8d); eb(0x44); eb(0x0a); eb(0x10); /* lea rax, [rdx+rcx+16] */
+    eb(0x4c); eb(0x8b); eb(0x78); eb(0x38);   /* mov r15, [rax+56] */
+    eb(0x4c); eb(0x8b); eb(0x70); eb(0x30);   /* mov r14, [rax+48] */
+    eb(0x4c); eb(0x8b); eb(0x68); eb(0x28);   /* mov r13, [rax+40] */
+    eb(0x4c); eb(0x8b); eb(0x60); eb(0x20);   /* mov r12, [rax+32] */
+    eb(0x48); eb(0x8b); eb(0x58); eb(0x18);   /* mov rbx, [rax+24] */
+    eb(0x48); eb(0x8b); eb(0x60); eb(0x10);   /* mov rsp, [rax+16] */
+    eb(0x48); eb(0x8b); eb(0x68); eb(0x08);   /* mov rbp, [rax+8] */
+    eb(0xff); eb(0x20);                       /* jmp [rax] */
+}
+
+/* TPDE-style physical x86-64 register emission helpers */
+static void erex(int64_t w, int64_t r, int64_t b) {
+    eb((uint8_t)(0x40 | (w << 3) | ((r >> 3) << 2) | (b >> 3)));
+}
+static void emov_rr(int64_t d, int64_t s) {
+    if (d == s) return;
+    erex(1, s, d); eb(0x89); eb((uint8_t)(0xc0 | ((s & 7) << 3) | (d & 7)));
+}
+static void epush_r(int64_t r) {
+    if (r >= 8) eb(0x41);
+    eb((uint8_t)(0x50 | (r & 7)));
+}
+static void epop_r(int64_t r) {
+    if (r >= 8) eb(0x41);
+    eb((uint8_t)(0x58 | (r & 7)));
+}
+static void emov_ri(int64_t r, int64_t v) {
+    if (v == 0) {
+        if (r >= 8) eb(0x45);
+        eb(0x31); eb((uint8_t)(0xc0 | ((r & 7) << 3) | (r & 7)));
+    } else if (v > 0 && v <= 2147483647LL) {
+        if (r >= 8) eb(0x41);
+        eb((uint8_t)(0xb8 | (r & 7))); e32((uint32_t)v);
+    } else if (v >= -2147483648LL && v < 0) {
+        erex(1, 0, r); eb(0xc7); eb((uint8_t)(0xc0 | (r & 7))); e32((uint32_t)v);
+    } else {
+        erex(1, 0, r); eb((uint8_t)(0xb8 | (r & 7))); e64((uint64_t)v);
+    }
+}
+static void eload_rbp(int64_t r, int64_t disp) {
+    if (disp >= -128 && disp <= 127) {
+        erex(1, r, 5); eb(0x8b); eb((uint8_t)(0x45 | ((r & 7) << 3))); eb((uint8_t)(disp & 0xff));
+    } else {
+        erex(1, r, 5); eb(0x8b); eb((uint8_t)(0x85 | ((r & 7) << 3))); e32((uint32_t)disp);
+    }
+}
+static void estore_rbp(int64_t r, int64_t disp) {
+    if (disp >= -128 && disp <= 127) {
+        erex(1, r, 5); eb(0x89); eb((uint8_t)(0x45 | ((r & 7) << 3))); eb((uint8_t)(disp & 0xff));
+    } else {
+        erex(1, r, 5); eb(0x89); eb((uint8_t)(0x85 | ((r & 7) << 3))); e32((uint32_t)disp);
+    }
+}
+static void elea_rbp(int64_t r, int64_t disp) {
+    if (disp == 0) { emov_rr(r, 5); return; }
+    if (disp >= -128 && disp <= 127) {
+        erex(1, r, 5); eb(0x8d); eb((uint8_t)(0x45 | ((r & 7) << 3))); eb((uint8_t)(disp & 0xff));
+    } else {
+        erex(1, r, 5); eb(0x8d); eb((uint8_t)(0x85 | ((r & 7) << 3))); e32((uint32_t)disp);
+    }
+}
+static void ealu_rr(uint8_t op, int64_t d, int64_t s) {
+    erex(1, s, d); eb(op); eb((uint8_t)(0xc0 | ((s & 7) << 3) | (d & 7)));
+}
+static void val_flush(void) {
+    for (int64_t k = 0; k < rc_top; k++) epush_r(RPOOL[k]);
+    rc_top = 0;
+}
+static int64_t val_dst(void) {
+    if (rc_top >= 6) val_flush();
+    int64_t r = RPOOL[rc_top]; rc_top++; return r;
+}
+static void val_push_r(int64_t r) {
+    if (rc_top >= 6) val_flush();
+    emov_rr(RPOOL[rc_top], r); rc_top++;
+}
+static void val_pop_to(int64_t r) {
+    if (rc_top > 0) { rc_top--; emov_rr(r, RPOOL[rc_top]); }
+    else epop_r(r);
+}
+static int64_t val_pop_any(int64_t fb) {
+    if (rc_top > 0) { rc_top--; return RPOOL[rc_top]; }
+    epop_r(fb);
+    return fb;
+}
+static void emit_bin(uint8_t op) {
+    int64_t rhs = val_pop_any(1);
+    int64_t lhs = val_pop_any(0);
+    ealu_rr(op, lhs, rhs);
+    val_push_r(lhs);
+}
 static void emit_cmp(uint8_t setcc) {
-    eb(0x59); eb(0x58);                 /* pop rcx; pop rax */
-    eb(0x48); eb(0x39); eb(0xc8);       /* cmp rax, rcx */
-    eb(0x0f); eb(setcc); eb(0xc0);      /* setcc al */
-    eb(0x0f); eb(0xb6); eb(0xc0);       /* movzx eax, al */
-    eb(0x50);                           /* push rax */
+    int64_t rhs = val_pop_any(1);
+    int64_t lhs = val_pop_any(0);
+    ealu_rr(0x39, lhs, rhs);
+    eb(0x0f); eb(setcc); eb(0xc0);
+    eb(0x0f); eb(0xb6); eb(0xc0);
+    val_push_r(0);
+}
+static void emit_epilogue(void) {
+    elea_rbp(4, -(cur_nsaved * 8));
+    for (int64_t j = 4; j >= 0; j--) {
+        if (cs_used[j]) epop_r(CS_REGS[j]);
+    }
+    eb(0x5d); eb(0xc3);
+}
+/* Poletto-Sarkar Linear Scan Register Allocator across callee-saved rbx, r12..r15 */
+static void alloc_func_regs(int64_t fn_idx, int64_t nl) {
+    for (int64_t s = 0; s < nl; s++) {
+        ls_first[s] = -1; ls_last[s] = -1; ls_reg[s] = -1; ls_spill[s] = -1;
+    }
+    for (int64_t j = 0; j < 5; j++) { act_slot[j] = -1; act_end[j] = -1; cs_used[j] = 0; }
+    int64_t k = fn_idx + 1, fn_has_try = 0;
+    while (k < lir_len && lir_op[k] != LIR_FUNC_END) {
+        uint8_t op = lir_op[k];
+        int64_t a = lir_arg[k];
+        if (op == LIR_TRY_BEGIN) fn_has_try = 1;
+        if (op == LIR_LOAD_LOCAL || op == LIR_STORE_LOCAL) {
+            if (a >= 0 && a < nl) {
+                if (ls_first[a] < 0) ls_first[a] = k;
+                ls_last[a] = k;
+            }
+        }
+        k++;
+    }
+    int64_t fn_end = k;
+    if (fn_has_try) {
+        cur_nsaved = 0;
+        cur_nspills = nl;
+        for (int64_t s = 0; s < nl; s++) {
+            ls_reg[s] = -1;
+            ls_spill[s] = s;
+        }
+        opt_spill_locals += nl;
+        cur_padsub = ((nl * 8) + 15) & ~15;
+        return;
+    }
+    /* Extend live ranges to fixed point across nested loop back-edges */
+    int64_t ext_ch = 1;
+    while (ext_ch) {
+        ext_ch = 0;
+        for (k = fn_idx + 1; k < fn_end; k++) {
+            uint8_t op = lir_op[k];
+            if (op == LIR_JMP || op == LIR_JZ || op == LIR_JNZ) {
+                int64_t tgt = lir_arg[k];
+                for (int64_t m = fn_idx + 1; m < k; m++) {
+                    if (lir_op[m] == LIR_LABEL && lir_arg[m] == tgt) {
+                        for (int64_t s = 0; s < nl; s++) {
+                            if (ls_first[s] >= 0 && ls_first[s] <= m && ls_last[s] >= m && ls_last[s] < k) {
+                                ls_last[s] = k;
+                                ext_ch = 1;
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    cur_nspills = 0;
+    /* Linear scan in order of increasing start point */
+    int64_t done = 0;
+    while (done < nl) {
+        int64_t pick = -1;
+        for (int64_t s = 0; s < nl; s++) {
+            if (ls_first[s] >= 0 && ls_reg[s] == -1 && ls_spill[s] == -1) {
+                if (pick < 0 || ls_first[s] < ls_first[pick]) pick = s;
+            }
+        }
+        if (pick < 0) break;
+        done++;
+        int64_t st = ls_first[pick], en = ls_last[pick];
+        for (int64_t j = 0; j < 5; j++) {
+            if (act_end[j] >= 0 && act_end[j] < st) { act_end[j] = -1; act_slot[j] = -1; }
+        }
+        int64_t free_j = -1;
+        for (int64_t j = 0; j < 5; j++) {
+            if (act_end[j] < 0) { free_j = j; break; }
+        }
+        if (free_j >= 0) {
+            ls_reg[pick] = CS_REGS[free_j];
+            act_slot[free_j] = pick;
+            act_end[free_j] = en;
+            cs_used[free_j] = 1;
+            opt_reg_locals++;
+        } else {
+            int64_t far_j = 0;
+            for (int64_t j = 1; j < 5; j++) {
+                if (act_end[j] > act_end[far_j]) far_j = j;
+            }
+            if (act_end[far_j] > en) {
+                int64_t victim = act_slot[far_j];
+                ls_reg[victim] = -1;
+                ls_spill[victim] = cur_nspills++;
+                ls_reg[pick] = CS_REGS[far_j];
+                act_slot[far_j] = pick;
+                act_end[far_j] = en;
+                opt_spill_locals++;
+            } else {
+                ls_spill[pick] = cur_nspills++;
+                opt_spill_locals++;
+            }
+        }
+    }
+    cur_nsaved = 0;
+    for (int64_t j = 0; j < 5; j++) cur_nsaved += cs_used[j];
+    int64_t raw = (cur_nsaved + cur_nspills) * 8;
+    cur_padsub = ((raw + 15) & ~15) - cur_nsaved * 8;
 }
 
 static int64_t find_fn_by_lbl(int64_t lbl) {
@@ -1288,11 +1585,14 @@ static void compile_to_elf(const char *out_path, uint64_t bss_size) {
     }
     dce_lir(main_idx);
 
-    int64_t need_pstr = 0, need_pint = 0;
+    int64_t need_pstr = 0, need_pint = 0, need_heal = heal_mode;
     for (int64_t i = 0; i < lir_len; i++) {
-        if (lir_op[i] == LIR_PRINT_STR) need_pstr = 1;
-        else if (lir_op[i] == LIR_PRINT_INT) need_pint = 1;
+        uint8_t op = lir_op[i];
+        if (op == LIR_PRINT_STR) need_pstr = 1;
+        else if (op == LIR_PRINT_INT) need_pint = 1;
+        else if (op == LIR_TRY_BEGIN || op == LIR_HEAL_RAISE || op == LIR_FAULT_CODE) need_heal = 1;
     }
+    int64_t gl_base = need_heal ? 1056 : 16;
 
     /* _start */
     eb(0x48); eb(0x8b); eb(0x04); eb(0x24); /* mov rax, [rsp] */
@@ -1305,111 +1605,191 @@ static void compile_to_elf(const char *out_path, uint64_t bss_size) {
     eb(0xb8); e32(60);                  /* mov eax, 60 (SYS_exit) */
     eb(0x0f); eb(0x05);                 /* syscall */
 
-    int64_t rt_pstr_off = 0;
+    int64_t rt_pstr_off = 0, rt_pint_off = 0;
+    int64_t rt_hpush_off = 0, rt_hpop_off = 0, rt_hraise_off = 0;
     if (need_pstr) { rt_pstr_off = code_len; emit_rt_print_str(); }
-    int64_t rt_pint_off = 0;
     if (need_pint) { rt_pint_off = code_len; emit_rt_print_int(); }
+    if (need_heal) emit_rt_heal(&rt_hpush_off, &rt_hpop_off, &rt_hraise_off);
 
     int64_t active_nparams = 0;
-    /* Pass 1: lower Omni-LIR to x86-64 */
+    rc_top = 0;
+    /* Pass 1: lower Omni-LIR -> x86-64 using TPDE linear-scan & 6-reg cache */
     for (int64_t i = 0; i < lir_len; i++) {
         uint8_t op = lir_op[i];
         int64_t a = lir_arg[i];
         switch (op) {
         case LIR_NOP: break;
         case LIR_LABEL:
+            val_flush();
             lbl_off[a] = code_len;
             break;
         case LIR_FUNC_BEGIN: {
+            rc_top = 0;
             active_nparams = a >> 16;
             int64_t nl = a & 0xffff;
-            int64_t fsz = ((nl * 8) + 15) & ~15;
+            alloc_func_regs(i, nl);
             eb(0x55);
             eb(0x48); eb(0x89); eb(0xe5);
-            eb(0x48); eb(0x81); eb(0xec); e32((uint32_t)fsz);
+            for (int64_t j = 0; j < 5; j++) {
+                if (cs_used[j]) epush_r(CS_REGS[j]);
+            }
+            if (cur_padsub > 0 && cur_padsub <= 127) {
+                eb(0x48); eb(0x83); eb(0xec); eb((uint8_t)cur_padsub);
+            } else if (cur_padsub > 0) {
+                eb(0x48); eb(0x81); eb(0xec); e32((uint32_t)cur_padsub);
+            }
             break;
         }
         case LIR_FUNC_END:
+            rc_top = 0;
             eb(0x31); eb(0xc0);
-            eb(0x48); eb(0x89); eb(0xec);
-            eb(0x5d); eb(0xc3);
+            emit_epilogue();
             break;
-        case LIR_CONST:
-            eb(0x48); eb(0xb8); e64((uint64_t)a);
-            eb(0x50);
-            break;
-        case LIR_STR:
-            eb(0x48); eb(0xb8); add_fix(code_len, a, FIX_ABS64_RODATA); e64(0);
-            eb(0x50);
-            break;
-        case LIR_LOAD_LOCAL: {
-            int32_t disp = -(int32_t)((a + 1) * 8);
-            eb(0x48); eb(0x8b); eb(0x85); e32((uint32_t)disp);
-            eb(0x50);
+        case LIR_CONST: {
+            int64_t d = val_dst();
+            int64_t r = d >= 0 ? d : 0;
+            emov_ri(r, a);
+            if (d < 0) epush_r(r);
             break;
         }
-        case LIR_STORE_LOCAL: {
-            int32_t disp = -(int32_t)((a + 1) * 8);
-            eb(0x58);
-            eb(0x48); eb(0x89); eb(0x85); e32((uint32_t)disp);
+        case LIR_STR: {
+            int64_t d = val_dst();
+            int64_t r = d >= 0 ? d : 0;
+            erex(1, 0, r); eb((uint8_t)(0xb8 | (r & 7)));
+            add_fix(code_len, a, FIX_ABS64_RODATA); e64(0);
+            if (d < 0) epush_r(r);
             break;
         }
+        case LIR_LOAD_LOCAL:
+            if (ls_reg[a] >= 0) {
+                val_push_r(ls_reg[a]);
+            } else {
+                int64_t d = val_dst();
+                int64_t r = d >= 0 ? d : 0;
+                eload_rbp(r, -((cur_nsaved + 1 + ls_spill[a]) * 8));
+                if (d < 0) epush_r(r);
+            }
+            break;
+        case LIR_STORE_LOCAL:
+            if (ls_reg[a] >= 0) {
+                val_pop_to(ls_reg[a]);
+            } else {
+                int64_t r = val_pop_any(0);
+                estore_rbp(r, -((cur_nsaved + 1 + ls_spill[a]) * 8));
+            }
+            break;
         case LIR_LOAD_PARAM: {
-            int32_t disp = (int32_t)(16 + (active_nparams - 1 - a) * 8);
-            eb(0x48); eb(0x8b); eb(0x85); e32((uint32_t)disp);
-            eb(0x50);
+            int64_t d = val_dst();
+            int64_t r = d >= 0 ? d : 0;
+            eload_rbp(r, 16 + (active_nparams - 1 - a) * 8);
+            if (d < 0) epush_r(r);
             break;
         }
         case LIR_STORE_PARAM: {
-            int32_t disp = (int32_t)(16 + (active_nparams - 1 - a) * 8);
-            eb(0x58);
-            eb(0x48); eb(0x89); eb(0x85); e32((uint32_t)disp);
+            int64_t r = val_pop_any(0);
+            estore_rbp(r, 16 + (active_nparams - 1 - a) * 8);
             break;
         }
-        case LIR_LOAD_GLOBAL:
-            eb(0x48); eb(0xba); add_fix(code_len, 16 + a * 8, FIX_ABS64_BSS); e64(0);
-            eb(0x48); eb(0x8b); eb(0x02);
-            eb(0x50);
+        case LIR_LOAD_GLOBAL: {
+            int64_t d = val_dst();
+            int64_t r = d >= 0 ? d : 0;
+            eb(0x48); eb(0xba); add_fix(code_len, gl_base + a * 8, FIX_ABS64_BSS); e64(0);
+            erex(1, r, 2); eb(0x8b); eb((uint8_t)(0x02 | ((r & 7) << 3)));
+            if (d < 0) epush_r(r);
             break;
-        case LIR_STORE_GLOBAL:
-            eb(0x58);
-            eb(0x48); eb(0xba); add_fix(code_len, 16 + a * 8, FIX_ABS64_BSS); e64(0);
-            eb(0x48); eb(0x89); eb(0x02);
+        }
+        case LIR_STORE_GLOBAL: {
+            int64_t r = val_pop_any(0);
+            eb(0x48); eb(0xba); add_fix(code_len, gl_base + a * 8, FIX_ABS64_BSS); e64(0);
+            erex(1, r, 2); eb(0x89); eb((uint8_t)(0x02 | ((r & 7) << 3)));
             break;
-        case LIR_LOAD8:
-            eb(0x58); eb(0x0f); eb(0xb6); eb(0x00); eb(0x50);
+        }
+        case LIR_LOAD8: {
+            int64_t r = val_pop_any(0);
+            if (r >= 8) eb(0x45);
+            eb(0x0f); eb(0xb6); eb((uint8_t)(((r & 7) << 3) | (r & 7)));
+            val_push_r(r);
             break;
-        case LIR_STORE8:
-            eb(0x58); eb(0x59); eb(0x88); eb(0x01); eb(0x50);
+        }
+        case LIR_STORE8: {
+            int64_t v = val_pop_any(0);
+            int64_t p = val_pop_any(1);
+            if (v >= 4 || p >= 8) eb((uint8_t)(0x40 | (v >= 8 ? 4 : 0) | (p >= 8 ? 1 : 0)));
+            eb(0x88); eb((uint8_t)(((v & 7) << 3) | (p & 7)));
+            val_push_r(v);
             break;
-        case LIR_LOAD64:
-            eb(0x58); eb(0x48); eb(0x8b); eb(0x00); eb(0x50);
+        }
+        case LIR_LOAD64: {
+            int64_t r = val_pop_any(0);
+            erex(1, r, r); eb(0x8b); eb((uint8_t)(((r & 7) << 3) | (r & 7)));
+            val_push_r(r);
             break;
-        case LIR_STORE64:
-            eb(0x58); eb(0x59); eb(0x48); eb(0x89); eb(0x01); eb(0x50);
+        }
+        case LIR_STORE64: {
+            int64_t v = val_pop_any(0);
+            int64_t p = val_pop_any(1);
+            erex(1, v, p); eb(0x89); eb((uint8_t)(((v & 7) << 3) | (p & 7)));
+            val_push_r(v);
             break;
-        case LIR_ADD: eb(0x59); eb(0x58); eb(0x48); eb(0x01); eb(0xc8); eb(0x50); break;
-        case LIR_SUB: eb(0x59); eb(0x58); eb(0x48); eb(0x29); eb(0xc8); eb(0x50); break;
-        case LIR_MUL: eb(0x59); eb(0x58); eb(0x48); eb(0x0f); eb(0xaf); eb(0xc1); eb(0x50); break;
+        }
+        case LIR_ADD: emit_bin(0x01); break;
+        case LIR_SUB: emit_bin(0x29); break;
+        case LIR_AND: emit_bin(0x21); break;
+        case LIR_OR:  emit_bin(0x09); break;
+        case LIR_XOR: emit_bin(0x31); break;
+        case LIR_MUL: {
+            int64_t rhs = val_pop_any(1);
+            int64_t lhs = val_pop_any(0);
+            erex(1, lhs, rhs); eb(0x0f); eb(0xaf);
+            eb((uint8_t)(0xc0 | ((lhs & 7) << 3) | (rhs & 7)));
+            val_push_r(lhs);
+            break;
+        }
         case LIR_DIV:
-            eb(0x59); eb(0x58); eb(0x48); eb(0x99); eb(0x48); eb(0xf7); eb(0xf9); eb(0x50);
-            break;
         case LIR_MOD:
-            eb(0x59); eb(0x58); eb(0x48); eb(0x99); eb(0x48); eb(0xf7); eb(0xf9);
-            eb(0x48); eb(0x89); eb(0xd0); eb(0x50);
+            val_pop_to(1); val_pop_to(0);
+            if (need_heal) {
+                eb(0x48); eb(0x85); eb(0xc9); eb(0x75); eb(0x0a);
+                eb(0xbf); e32(1);
+                eb(0xe8); add_fix(code_len, 0, FIX_REL32_HRAISE); e32(0);
+                eb(0x48); eb(0x83); eb(0xf9); eb(0xff); eb(0x75); eb(0x19);
+                eb(0x48); eb(0xba); e32(0); e32(0x80000000u);
+                eb(0x48); eb(0x39); eb(0xd0); eb(0x75); eb(0x0a);
+                eb(0xbf); e32(2);
+                eb(0xe8); add_fix(code_len, 0, FIX_REL32_HRAISE); e32(0);
+            }
+            eb(0x48); eb(0x99); eb(0x48); eb(0xf7); eb(0xf9);
+            val_push_r(op == LIR_MOD ? 2 : 0);
             break;
-        case LIR_AND: eb(0x59); eb(0x58); eb(0x48); eb(0x21); eb(0xc8); eb(0x50); break;
-        case LIR_OR:  eb(0x59); eb(0x58); eb(0x48); eb(0x09); eb(0xc8); eb(0x50); break;
-        case LIR_XOR: eb(0x59); eb(0x58); eb(0x48); eb(0x31); eb(0xc8); eb(0x50); break;
-        case LIR_SHL: eb(0x59); eb(0x58); eb(0x48); eb(0xd3); eb(0xe0); eb(0x50); break;
-        case LIR_SHR: eb(0x59); eb(0x58); eb(0x48); eb(0xd3); eb(0xf8); eb(0x50); break;
-        case LIR_NEG: eb(0x58); eb(0x48); eb(0xf7); eb(0xd8); eb(0x50); break;
-        case LIR_BNOT: eb(0x58); eb(0x48); eb(0xf7); eb(0xd0); eb(0x50); break;
-        case LIR_NOT:
-            eb(0x58); eb(0x48); eb(0x85); eb(0xc0);
+        case LIR_SHL:
+        case LIR_SHR: {
+            val_pop_to(1);
+            int64_t lhs = val_pop_any(0);
+            erex(1, 0, lhs); eb(0xd3);
+            eb((uint8_t)((op == LIR_SHL ? 0xe0 : 0xf8) | (lhs & 7)));
+            val_push_r(lhs);
+            break;
+        }
+        case LIR_NEG: {
+            int64_t r = val_pop_any(0);
+            erex(1, 0, r); eb(0xf7); eb((uint8_t)(0xd8 | (r & 7)));
+            val_push_r(r);
+            break;
+        }
+        case LIR_BNOT: {
+            int64_t r = val_pop_any(0);
+            erex(1, 0, r); eb(0xf7); eb((uint8_t)(0xd0 | (r & 7)));
+            val_push_r(r);
+            break;
+        }
+        case LIR_NOT: {
+            int64_t r = val_pop_any(0);
+            erex(1, r, r); eb(0x85); eb((uint8_t)(0xc0 | ((r & 7) << 3) | (r & 7)));
             eb(0x0f); eb(0x94); eb(0xc0);
-            eb(0x0f); eb(0xb6); eb(0xc0); eb(0x50);
+            eb(0x0f); eb(0xb6); eb(0xc0);
+            val_push_r(0);
             break;
+        }
         case LIR_EQ: emit_cmp(0x94); break;
         case LIR_NE: emit_cmp(0x95); break;
         case LIR_LT: emit_cmp(0x9c); break;
@@ -1417,74 +1797,144 @@ static void compile_to_elf(const char *out_path, uint64_t bss_size) {
         case LIR_GT: emit_cmp(0x9f); break;
         case LIR_GE: emit_cmp(0x9d); break;
         case LIR_JMP:
+            val_flush();
             eb(0xe9); add_fix(code_len, a, FIX_REL32_LBL); e32(0);
             break;
         case LIR_JZ:
-            eb(0x58); eb(0x48); eb(0x85); eb(0xc0);
+            val_pop_to(0); val_flush();
+            eb(0x48); eb(0x85); eb(0xc0);
             eb(0x0f); eb(0x84); add_fix(code_len, a, FIX_REL32_LBL); e32(0);
             break;
         case LIR_JNZ:
-            eb(0x58); eb(0x48); eb(0x85); eb(0xc0);
+            val_pop_to(0); val_flush();
+            eb(0x48); eb(0x85); eb(0xc0);
             eb(0x0f); eb(0x85); add_fix(code_len, a, FIX_REL32_LBL); e32(0);
             break;
         case LIR_CALL: {
             int64_t fi = a & 0xfffff;
             int64_t nargs = a >> 20;
+            val_flush();
             eb(0xe8); add_fix(code_len, fn_lbl[fi], FIX_REL32_LBL); e32(0);
-            if (nargs > 0) {
+            if (nargs > 0 && nargs * 8 <= 127) {
+                eb(0x48); eb(0x83); eb(0xc4); eb((uint8_t)(nargs * 8));
+            } else if (nargs > 0) {
                 eb(0x48); eb(0x81); eb(0xc4); e32((uint32_t)(nargs * 8));
             }
-            eb(0x50);
+            val_push_r(0);
             break;
         }
-        case LIR_RET:
-            eb(0x58); eb(0x48); eb(0x89); eb(0xec); eb(0x5d); eb(0xc3);
+        case LIR_CALL_ABI:
+            val_flush();
+            if (a >= 7) epop_r(9);
+            if (a >= 6) epop_r(8);
+            if (a >= 5) epop_r(1);
+            if (a >= 4) epop_r(2);
+            if (a >= 3) epop_r(6);
+            if (a >= 2) epop_r(7);
+            epop_r(11);
+            eb(0x55); eb(0x48); eb(0x89); eb(0xe5);
+            eb(0x48); eb(0x83); eb(0xe4); eb(0xf0);
+            eb(0x31); eb(0xc0);
+            eb(0x41); eb(0xff); eb(0xd3);
+            eb(0x48); eb(0x89); eb(0xec); eb(0x5d);
+            val_push_r(0);
             break;
-        case LIR_DROP: eb(0x58); break;
-        case LIR_DUP: eb(0x48); eb(0x8b); eb(0x04); eb(0x24); eb(0x50); break;
+        case LIR_RET:
+            val_pop_to(0);
+            rc_top = 0;
+            emit_epilogue();
+            break;
+        case LIR_DROP:
+            if (rc_top > 0) rc_top--;
+            else { eb(0x48); eb(0x83); eb(0xc4); eb(0x08); }
+            break;
+        case LIR_DUP:
+            if (rc_top > 0) val_push_r(RPOOL[rc_top - 1]);
+            else { eb(0x48); eb(0x8b); eb(0x04); eb(0x24); val_push_r(0); }
+            break;
         case LIR_SYSCALL:
-            if (a >= 7) { eb(0x41); eb(0x59); } /* pop r9 */
-            if (a >= 6) { eb(0x41); eb(0x58); } /* pop r8 */
-            if (a >= 5) { eb(0x41); eb(0x5a); } /* pop r10 */
-            if (a >= 4) eb(0x5a);               /* pop rdx */
-            if (a >= 3) eb(0x5e);               /* pop rsi */
-            if (a >= 2) eb(0x5f);               /* pop rdi */
-            if (a >= 1) eb(0x58);               /* pop rax */
+            val_flush();
+            if (a >= 7) epop_r(9);
+            if (a >= 6) epop_r(8);
+            if (a >= 5) epop_r(10);
+            if (a >= 4) epop_r(2);
+            if (a >= 3) epop_r(6);
+            if (a >= 2) epop_r(7);
+            if (a >= 1) epop_r(0);
             eb(0x0f); eb(0x05);
-            eb(0x50);
+            val_push_r(0);
             break;
         case LIR_HEAP_BASE: {
-            int64_t off = ((16 + gl_cnt * 8) + 7) & ~7;
-            eb(0x48); eb(0xb8); add_fix(code_len, off, FIX_ABS64_BSS); e64(0);
-            eb(0x50);
+            int64_t off = ((gl_base + gl_cnt * 8) + 7) & ~7;
+            int64_t d = val_dst();
+            int64_t r = d >= 0 ? d : 0;
+            erex(1, 0, r); eb((uint8_t)(0xb8 | (r & 7)));
+            add_fix(code_len, off, FIX_ABS64_BSS); e64(0);
+            if (d < 0) epush_r(r);
             break;
         }
-        case LIR_ARGC:
+        case LIR_ARGC: {
+            int64_t d = val_dst();
+            int64_t r = d >= 0 ? d : 0;
             eb(0x48); eb(0xba); add_fix(code_len, 0, FIX_ABS64_BSS); e64(0);
-            eb(0x48); eb(0x8b); eb(0x02); eb(0x50);
+            erex(1, r, 2); eb(0x8b); eb((uint8_t)(0x02 | ((r & 7) << 3)));
+            if (d < 0) epush_r(r);
             break;
-        case LIR_ARGV:
+        }
+        case LIR_ARGV: {
+            int64_t d = val_dst();
+            int64_t r = d >= 0 ? d : 0;
             eb(0x48); eb(0xba); add_fix(code_len, 8, FIX_ABS64_BSS); e64(0);
-            eb(0x48); eb(0x8b); eb(0x02); eb(0x50);
+            erex(1, r, 2); eb(0x8b); eb((uint8_t)(0x02 | ((r & 7) << 3)));
+            if (d < 0) epush_r(r);
             break;
+        }
         case LIR_PRINT_INT:
-            eb(0x58);
+            val_pop_to(0); val_flush();
             eb(0xe8); add_fix(code_len, 0, FIX_REL32_PINT); e32(0);
-            eb(0x31); eb(0xc0); eb(0x50);
+            eb(0x31); eb(0xc0); val_push_r(0);
             break;
         case LIR_PRINT_STR:
-            eb(0x5f);
+            val_pop_to(7); val_flush();
             eb(0xe8); add_fix(code_len, 0, FIX_REL32_PSTR); e32(0);
-            eb(0x31); eb(0xc0); eb(0x50);
+            eb(0x31); eb(0xc0); val_push_r(0);
             break;
         case LIR_REQUIRE_CHK:
-            /* pop rax; test rax,rax; jne +12; mov edi,42; mov eax,60; syscall */
-            eb(0x58); eb(0x48); eb(0x85); eb(0xc0);
-            eb(0x75); eb(0x0c);
-            eb(0xbf); e32(42);
-            eb(0xb8); e32(60);
-            eb(0x0f); eb(0x05);
+            val_pop_to(0);
+            eb(0x48); eb(0x85); eb(0xc0);
+            if (need_heal) {
+                eb(0x75); eb(0x0a);
+                eb(0xbf); e32(42);
+                eb(0xe8); add_fix(code_len, 0, FIX_REL32_HRAISE); e32(0);
+            } else {
+                eb(0x75); eb(0x0c);
+                eb(0xbf); e32(42);
+                eb(0xb8); e32(60);
+                eb(0x0f); eb(0x05);
+            }
             break;
+        case LIR_TRY_BEGIN:
+            val_flush();
+            eb(0x48); eb(0x8d); eb(0x05); add_fix(code_len, a, FIX_REL32_LBL); e32(0);
+            eb(0xe8); add_fix(code_len, 0, FIX_REL32_HPUSH); e32(0);
+            break;
+        case LIR_TRY_END:
+            val_flush();
+            eb(0xe8); add_fix(code_len, 0, FIX_REL32_HPOP); e32(0);
+            break;
+        case LIR_HEAL_RAISE:
+            val_pop_to(7); val_flush();
+            eb(0xe8); add_fix(code_len, 0, FIX_REL32_HRAISE); e32(0);
+            eb(0x31); eb(0xc0); val_push_r(0);
+            break;
+        case LIR_FAULT_CODE: {
+            int64_t d = val_dst();
+            int64_t r = d >= 0 ? d : 0;
+            eb(0x48); eb(0xba); add_fix(code_len, 24, FIX_ABS64_BSS); e64(0);
+            erex(1, r, 2); eb(0x8b); eb((uint8_t)(0x02 | ((r & 7) << 3)));
+            if (d < 0) epush_r(r);
+            break;
+        }
         default: die("unknown LIR op");
         }
     }
@@ -1511,6 +1961,12 @@ static void compile_to_elf(const char *out_path, uint64_t bss_size) {
         } else if (fk == FIX_REL32_PSTR) {
             int32_t rel = (int32_t)(rt_pstr_off - (fo + 4));
             w32(code, fo, (uint32_t)rel);
+        } else if (fk == FIX_REL32_HPUSH) {
+            w32(code, fo, (uint32_t)(int32_t)(rt_hpush_off - (fo + 4)));
+        } else if (fk == FIX_REL32_HPOP) {
+            w32(code, fo, (uint32_t)(int32_t)(rt_hpop_off - (fo + 4)));
+        } else if (fk == FIX_REL32_HRAISE) {
+            w32(code, fo, (uint32_t)(int32_t)(rt_hraise_off - (fo + 4)));
         } else if (fk == FIX_ABS64_RODATA) {
             w64(code, fo, rodata_vaddr + (uint64_t)ft);
         } else if (fk == FIX_ABS64_BSS) {
@@ -1566,25 +2022,167 @@ static const char *lir_name(uint8_t op) {
         "ADD","SUB","MUL","DIV","MOD","AND","OR","XOR","SHL","SHR",
         "NEG","NOT","BNOT","EQ","NE","LT","LE","GT","GE",
         "LABEL","JMP","JZ","JNZ","CALL","RET","DROP","DUP",
-        "SYSCALL","HEAP_BASE","ARGC","ARGV","PRINT_INT","PRINT_STR","REQ_CHK"
+        "SYSCALL","HEAP_BASE","ARGC","ARGV","PRINT_INT","PRINT_STR","REQ_CHK",
+        "CALL_ABI","TRY_BEGIN","TRY_END","HEAL_RAISE","FAULT_CODE"
     };
     return op < sizeof(names)/sizeof(names[0]) ? names[op] : "?";
+}
+
+/* V-Wire indentation-to-brace preprocessor (uses code[] as temporary scratch) */
+static int64_t vw_next_indent(int64_t p) {
+    while (p < src_len) {
+        int64_t ind = 0;
+        while (p < src_len && (src[p] == ' ' || src[p] == '\t')) {
+            ind += (src[p] == '\t') ? 4 : 1; p++;
+        }
+        if (p >= src_len) return 0;
+        if (src[p] == '\r' || src[p] == '\n') { p++; continue; }
+        if (src[p] == '/' && p + 1 < src_len && src[p + 1] == '/') {
+            while (p < src_len && src[p] != '\n') p++;
+            continue;
+        }
+        return ind;
+    }
+    return 0;
+}
+
+static int vw_starts_kw(int64_t s, int64_t e, const char *kw) {
+    int64_t kl = (int64_t)strlen(kw);
+    if (e - s < kl) return 0;
+    for (int64_t i = 0; i < kl; i++) if (src[s + i] != (uint8_t)kw[i]) return 0;
+    if (e - s == kl) return 1;
+    uint8_t c = src[s + kl];
+    return c == ' ' || c == '\t' || c == '(' || c == '{' || c == ':';
+}
+
+static void preprocess_vwire(void) {
+    int64_t out = 0, p = 0, isp = 0;
+    int64_t istack[64];
+    istack[0] = 0;
+    while (p < src_len) {
+        int64_t ind = 0;
+        while (p < src_len && (src[p] == ' ' || src[p] == '\t')) {
+            ind += (src[p] == '\t') ? 4 : 1; p++;
+        }
+        int64_t ls = p;
+        while (p < src_len && src[p] != '\n') p++;
+        int64_t le = p;
+        if (p < src_len && src[p] == '\n') p++;
+        while (le > ls && (src[le - 1] == '\r' || src[le - 1] == ' ' || src[le - 1] == '\t')) le--;
+        /* Strip trailing // comment outside quotes */
+        int64_t in_q = 0;
+        for (int64_t k = ls; k < le; k++) {
+            uint8_t c = src[k];
+            if (in_q) {
+                if (c == '\\') k++;
+                else if (c == in_q) in_q = 0;
+            } else if (c == '"' || c == '\'') {
+                in_q = c;
+            } else if (c == '/' && k + 1 < le && src[k + 1] == '/') {
+                le = k; break;
+            }
+        }
+        while (le > ls && (src[le - 1] == ' ' || src[le - 1] == '\t')) le--;
+        if (le == ls) { if (out + 1 >= MAX_SRC) die("vwire overflow"); code[out++] = '\n'; continue; }
+        while (isp > 0 && ind < istack[isp]) {
+            isp--;
+            if (out + 2 >= MAX_SRC) die("vwire overflow");
+            code[out++] = '}'; code[out++] = '\n';
+        }
+        if (out + (le - ls) + 32 >= MAX_SRC) die("vwire overflow");
+        int64_t nind = vw_next_indent(p);
+        int64_t opens = (nind > ind) ? 1 : 0;
+        if (opens && le > ls && src[le - 1] == ':') {
+            le--;
+            while (le > ls && (src[le - 1] == ' ' || src[le - 1] == '\t')) le--;
+        }
+        /* Handle optional parens on if/while/for and elif */
+        int64_t wrap_kw = 0;
+        if (vw_starts_kw(ls, le, "elif")) {
+            const char *rep = "else if ";
+            for (int64_t r = 0; rep[r]; r++) code[out++] = (uint8_t)rep[r];
+            ls += 4;
+            while (ls < le && src[ls] == ' ') ls++;
+            wrap_kw = (ls < le && src[ls] != '(') ? 1 : 0;
+        } else if (le - ls > 3 && src[ls] == 'e' && src[ls + 1] == 'l' && src[ls + 2] == ' ' && vw_starts_kw(ls + 3, le, "if")) {
+            const char *rep = "else if ";
+            for (int64_t r = 0; rep[r]; r++) code[out++] = (uint8_t)rep[r];
+            ls += 5;
+            while (ls < le && src[ls] == ' ') ls++;
+            wrap_kw = (ls < le && src[ls] != '(') ? 1 : 0;
+        } else if (vw_starts_kw(ls, le, "if") && le - ls > 2) {
+            code[out++] = 'i'; code[out++] = 'f'; code[out++] = ' ';
+            ls += 2; while (ls < le && src[ls] == ' ') ls++;
+            wrap_kw = (ls < le && src[ls] != '(') ? 1 : 0;
+        } else if (vw_starts_kw(ls, le, "while") && le - ls > 5) {
+            const char *rep = "while ";
+            for (int64_t r = 0; rep[r]; r++) code[out++] = (uint8_t)rep[r];
+            ls += 5; while (ls < le && src[ls] == ' ') ls++;
+            wrap_kw = (ls < le && src[ls] != '(') ? 1 : 0;
+        } else if (vw_starts_kw(ls, le, "for") && le - ls > 3) {
+            const char *rep = "for ";
+            for (int64_t r = 0; rep[r]; r++) code[out++] = (uint8_t)rep[r];
+            ls += 3; while (ls < le && src[ls] == ' ') ls++;
+            wrap_kw = (ls < le && src[ls] != '(') ? 1 : 0;
+        }
+        int64_t has_brace = (le > ls && src[le - 1] == '{') ? 1 : 0;
+        int64_t copy_end = (wrap_kw && has_brace) ? le - 1 : le;
+        while (wrap_kw && has_brace && copy_end > ls && src[copy_end - 1] == ' ') copy_end--;
+        if (wrap_kw) code[out++] = '(';
+        for (int64_t k = ls; k < copy_end; k++) code[out++] = src[k];
+        if (wrap_kw) code[out++] = ')';
+        if (wrap_kw && has_brace) { code[out++] = ' '; code[out++] = '{'; }
+        if (opens && !has_brace) {
+            code[out++] = ' '; code[out++] = '{';
+            if (isp + 1 >= 64) die("vwire indent too deep");
+            istack[++isp] = nind;
+        } else if (!opens && !has_brace) {
+            uint8_t last = (copy_end > ls) ? src[copy_end - 1] : 0;
+            if (last != ';' && last != '}' && last != ',') code[out++] = ';';
+        }
+        code[out++] = '\n';
+    }
+    while (isp > 0) {
+        isp--;
+        if (out + 2 >= MAX_SRC) die("vwire overflow");
+        code[out++] = '}'; code[out++] = '\n';
+    }
+    for (int64_t i = 0; i < out; i++) src[i] = code[i];
+    src_len = out;
+    src[src_len] = 0;
+}
+
+static void print_regmap(void) {
+    printf("{\"backend\":\"tpde-two-pass-linear-scan\",\"version\":\"%s\","
+           "\"x86_64\":{\"scratch\":[\"rax\",\"rcx\",\"rdx\"],\"op_cache\":[\"r8\",\"r9\",\"r10\",\"r11\",\"rsi\",\"rdi\"],\"callee_saved\":[\"rbx\",\"r12\",\"r13\",\"r14\",\"r15\"],\"frame\":[\"rbp\",\"rsp\"]},"
+           "\"arm64\":{\"args\":[\"x0\",\"x1\",\"x2\",\"x3\",\"x4\",\"x5\",\"x6\",\"x7\"],\"op_cache\":[\"x9\",\"x10\",\"x11\",\"x12\",\"x13\",\"x14\",\"x15\"],\"callee_saved\":[\"x19\",\"x20\",\"x21\",\"x22\",\"x23\",\"x24\",\"x25\",\"x26\",\"x27\",\"x28\"],\"frame\":[\"x29\",\"x30\",\"sp\"]},"
+           "\"armv7\":{\"args\":[\"r0\",\"r1\",\"r2\",\"r3\"],\"scratch\":[\"r12\"],\"callee_saved\":[\"r4\",\"r5\",\"r6\",\"r7\",\"r8\",\"r9\",\"r10\",\"r11\"],\"frame\":[\"r11\",\"r14\",\"r13\"]}}\n",
+           GENESIS_VERSION);
 }
 
 int main(int argc, char **argv) {
     const char *in_path = NULL;
     const char *out_path = "a.out";
-    int emit_lir_flag = 0;
+    int emit_lir_flag = 0, wire_flag = 0, stats_flag = 0;
     uint64_t bss_size = DEFAULT_BSS;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--version") == 0) {
-            printf("INFINITE-GENESIS %s (stage0-c11, omni-lir, dce, x86-64)\n", GENESIS_VERSION);
+            printf("INFINITE-GENESIS %s (stage0-c11, tpde-regalloc, vwire, heal, dce, x86-64)\n", GENESIS_VERSION);
+            return 0;
+        } else if (strcmp(argv[i], "--regmap") == 0) {
+            print_regmap();
             return 0;
         } else if (strcmp(argv[i], "--self-test") == 0) {
             printf("[stage0] self-test OK (sizeof(void*)=%zu, bss=%d)\n", sizeof(void *), DEFAULT_BSS);
             return 0;
         } else if (strcmp(argv[i], "--emit-lir") == 0) {
             emit_lir_flag = 1;
+        } else if (strcmp(argv[i], "--wire") == 0) {
+            wire_flag = 1;
+        } else if (strcmp(argv[i], "--heal") == 0) {
+            heal_mode = 1;
+        } else if (strcmp(argv[i], "--stats") == 0) {
+            stats_flag = 1;
         } else if (strcmp(argv[i], "--tiny") == 0) {
             bss_size = TINY_BSS;
         } else if (strcmp(argv[i], "-o") == 0 && i + 1 < argc) {
@@ -1594,7 +2192,7 @@ int main(int argc, char **argv) {
         }
     }
     if (!in_path) {
-        fprintf(stderr, "Usage: %s <input.vn> [-o output] [--tiny] [--emit-lir] [--self-test]\n", argv[0]);
+        fprintf(stderr, "Usage: %s <input.vn|.vnw> [-o output] [--tiny] [--wire] [--heal] [--emit-lir] [--stats] [--regmap] [--self-test]\n", argv[0]);
         return 2;
     }
     const char *sl = strrchr(in_path, '/');
@@ -1611,6 +2209,10 @@ int main(int argc, char **argv) {
     src_len = (int64_t)fread(src, 1, MAX_SRC - 2, f);
     fclose(f);
     src[src_len] = 0;
+    size_t iplen = strlen(in_path);
+    if (!wire_flag && iplen >= 4 && strcmp(in_path + iplen - 4, ".vnw") == 0) wire_flag = 1;
+    if (!wire_flag && src_len >= 8 && memcmp(src, "// @wire", 8) == 0) wire_flag = 1;
+    if (wire_flag) preprocess_vwire();
     src_top = src_len + 1;
     lex_line = 1;
 
@@ -1623,5 +2225,11 @@ int main(int argc, char **argv) {
         printf("; folded=%lld eliminated=%lld\n", (long long)opt_folded, (long long)opt_eliminated);
     }
     compile_to_elf(out_path, bss_size);
+    if (stats_flag) {
+        printf("{\"version\":\"%s\",\"code_bytes\":%lld,\"rodata_bytes\":%lld,\"reg_locals\":%lld,\"spill_locals\":%lld,\"dead_fns\":%lld,\"folded\":%lld,\"eliminated\":%lld}\n",
+               GENESIS_VERSION, (long long)code_len, (long long)rodata_len,
+               (long long)opt_reg_locals, (long long)opt_spill_locals,
+               (long long)opt_dead_fns, (long long)opt_folded, (long long)opt_eliminated);
+    }
     return 0;
 }
