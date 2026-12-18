@@ -115,6 +115,29 @@ static void test_diff_dataflow_and_lenses(void) {
     assert(idx.sums[0] == sum0 + 150);
     assert(idx.delta_ops - ops0 == 2);
 
+    dd_index_t unscoped;
+    dd_index_init(&unscoped, 100);
+    dd_batch_init(&b);
+    dd_batch_push(&b, 3, 400, 0, +1);
+    dd_apply_deltas(&unscoped, &b);
+    dd_batch_init(&b);
+    dd_batch_push(&b, 4, 250, 0, +1);
+    dd_apply_session_deltas(&unscoped, &b, 0u);
+    assert(unscoped.session_active && unscoped.session_hash == 0u);
+    assert(unscoped.sums[3] == 0 && unscoped.sums[4] == 250);
+
+    uint64_t generation = idx.session_generation;
+    dd_index_reset_session(&idx, 0xabcULL);
+    assert(idx.session_hash == 0xabcULL && idx.session_generation == generation + 1u);
+    assert(idx.sums[0] == 0 && idx.counts[0] == 0 && idx.delta_ops == 0 && idx.min_filter == 100);
+    dd_batch_init(&b);
+    dd_batch_push(&b, 4, 250, 0, +1);
+    dd_apply_session_deltas(&idx, &b, 0xabcULL);
+    assert(idx.sums[4] == 250 && idx.counts[4] == 1);
+    dd_apply_session_deltas(&idx, &b, 0xdefULL);
+    assert(idx.session_hash == 0xdefULL && idx.sums[4] == 250 && idx.counts[4] == 1);
+    assert(idx.session_generation == generation + 2u);
+
     /* Lens laws: GetPut, PutGet, PutPut */
     user_v2_t s = { 7, 500, 2, 0x13 };
     user_v2_t s_gp = lens_v2_to_v1_put(s, lens_v2_to_v1_get(s));

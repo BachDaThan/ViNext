@@ -341,24 +341,63 @@ static void lower_utf8_phrase(char *text) {
     lower_ascii_word(text);
 }
 
-static void score_word(const char *word, int scores[VN_LANGUAGE_COUNT], uint32_t *lexical_cues) {
+static void score_word(const char *word, int scores[VN_LANGUAGE_COUNT],
+                       uint32_t lexical_by_language[VN_LANGUAGE_COUNT], uint32_t *lexical_cues) {
     static const char *const vi[] = { "xin", "chao", "ban", "toi", "khong", "cam", "on", "viet", "nam", "nguoi" };
-    static const char *const en[] = { "the", "and", "you", "are", "is", "this", "with", "for", "hello", "thanks", "please" };
+    static const char *const en[] = { "the", "and", "you", "are", "is", "this", "with", "for", "hello", "thank", "thanks", "please" };
     static const char *const es[] = { "hola", "gracias", "buenos", "dias", "amigo", "adios", "favor", "como", "para", "una" };
-    for (size_t i = 0; i < sizeof(vi) / sizeof(vi[0]); i++) if (strcmp(word, vi[i]) == 0) { scores[VN_LANG_VI] += 2; (*lexical_cues)++; return; }
-    for (size_t i = 0; i < sizeof(en) / sizeof(en[0]); i++) if (strcmp(word, en[i]) == 0) { scores[VN_LANG_EN] += 2; (*lexical_cues)++; return; }
-    for (size_t i = 0; i < sizeof(es) / sizeof(es[0]); i++) if (strcmp(word, es[i]) == 0) { scores[VN_LANG_ES] += 2; (*lexical_cues)++; return; }
+    for (size_t i = 0; i < sizeof(vi) / sizeof(vi[0]); i++) if (strcmp(word, vi[i]) == 0) { scores[VN_LANG_VI] += 2; lexical_by_language[VN_LANG_VI]++; (*lexical_cues)++; return; }
+    for (size_t i = 0; i < sizeof(en) / sizeof(en[0]); i++) if (strcmp(word, en[i]) == 0) { scores[VN_LANG_EN] += 2; lexical_by_language[VN_LANG_EN]++; (*lexical_cues)++; return; }
+    for (size_t i = 0; i < sizeof(es) / sizeof(es[0]); i++) if (strcmp(word, es[i]) == 0) { scores[VN_LANG_ES] += 2; lexical_by_language[VN_LANG_ES]++; (*lexical_cues)++; return; }
 }
 
-int vn_language_route(kpgr_t *pager, const char *utf8_text, vn_language_route_t *route) {
+void vn_language_calibration_init(vn_language_calibration_t *calibration) {
+    if (calibration) memset(calibration, 0, sizeof(*calibration));
+}
+
+int vn_language_calibration_add(vn_language_calibration_t *calibration,
+                                const float class_scores[VN_LANGUAGE_COUNT],
+                                vn_language_t true_language) {
+    if (!calibration || !class_scores || !language_valid(true_language)) return -1;
+    for (size_t i = 0; i < VN_LANGUAGE_COUNT; i++) {
+        if (!isfinite(class_scores[i]) || class_scores[i] < 0.0f || class_scores[i] > 1.0f) return -1;
+    }
+    unsigned lang = (unsigned)true_language;
+    uint8_t slot = calibration->next[lang];
+    calibration->nonconformity[lang][slot] = 1.0f - class_scores[lang];
+    calibration->next[lang] = (uint8_t)((slot + 1u) % VN_LANGUAGE_CALIBRATION_CAP);
+    if (calibration->counts[lang] < VN_LANGUAGE_CALIBRATION_CAP) calibration->counts[lang]++;
+    return 0;
+}
+
+static int route_supported(const vn_language_route_t *route, uint32_t best_strong,
+                           uint32_t best_lexical, float margin) {
+    if (!route || margin < 0.18f || route->confidence < 0.62f) return 0;
+    return best_strong >= 2u || best_lexical >= 2u || (best_strong >= 1u && best_lexical >= 1u);
+}
+
+int vn_language_route_calibrated(kpgr_t *pager, const char *utf8_text,
+                                 const vn_language_calibration_t *calibration,
+                                 vn_language_route_t *route) {
     if (!utf8_text || !route) return -1;
     size_t len = strlen(utf8_text);
     if (len == 0u || len > 4096u) return -2;
     memset(route, 0, sizeof(*route));
+    if (calibration) {
+        for (size_t lang = 0; lang < VN_LANGUAGE_COUNT; lang++) {
+            if (calibration->counts[lang] > VN_LANGUAGE_CALIBRATION_CAP ||
+                calibration->next[lang] >= VN_LANGUAGE_CALIBRATION_CAP) return -5;
+            for (uint8_t i = 0; i < calibration->counts[lang]; i++) {
+                float value = calibration->nonconformity[lang][i];
+                if (!isfinite(value) || value < 0.0f || value > 1.0f) return -5;
+            }
+        }
+    }
     int scores[VN_LANGUAGE_COUNT] = { 0 };
     uint32_t strong_count[VN_LANGUAGE_COUNT] = { 0 };
+    uint32_t lexical_by_language[VN_LANGUAGE_COUNT] = { 0 };
     uint32_t codepoints = 0, decisive = 0, lexical_cues = 0;
-    uint32_t han = 0, kana = 0, hangul = 0, arabic = 0, cyrillic = 0;
+    uint32_t han = 0, kana = 0;
     char word[64]; size_t word_len = 0;
     size_t byte_pos = 0;
     while (byte_pos < len) {
@@ -367,9 +406,9 @@ int vn_language_route(kpgr_t *pager, const char *utf8_text, vn_language_route_t 
         codepoints++;
         if (is_kana(cp)) { kana++; scores[VN_LANG_JA] += 3; strong_count[VN_LANG_JA]++; decisive++; }
         else if (is_han(cp)) { han++; scores[VN_LANG_ZH] += 2; strong_count[VN_LANG_ZH]++; decisive++; }
-        if (is_hangul(cp)) { hangul++; scores[VN_LANG_KO] += 3; strong_count[VN_LANG_KO]++; decisive++; }
-        if (is_arabic(cp)) { arabic++; scores[VN_LANG_AR] += 3; strong_count[VN_LANG_AR]++; decisive++; }
-        if (is_cyrillic(cp)) { cyrillic++; scores[VN_LANG_RU] += 3; strong_count[VN_LANG_RU]++; decisive++; }
+        if (is_hangul(cp)) { scores[VN_LANG_KO] += 3; strong_count[VN_LANG_KO]++; decisive++; }
+        if (is_arabic(cp)) { scores[VN_LANG_AR] += 3; strong_count[VN_LANG_AR]++; decisive++; }
+        if (is_cyrillic(cp)) { scores[VN_LANG_RU] += 3; strong_count[VN_LANG_RU]++; decisive++; }
         if (is_vietnamese_specific(cp)) { scores[VN_LANG_VI] += 3; strong_count[VN_LANG_VI]++; decisive++; }
         if (cp == 0x00f1u || cp == 0x00d1u || cp == 0x00a1u || cp == 0x00bfu) {
             scores[VN_LANG_ES] += 2; strong_count[VN_LANG_ES]++; decisive++;
@@ -383,7 +422,7 @@ int vn_language_route(kpgr_t *pager, const char *utf8_text, vn_language_route_t 
             if (word_len + 1u < sizeof(word)) word[word_len++] = (char)cp;
         } else if (word_len > 0u) {
             word[word_len] = '\0'; lower_ascii_word(word);
-            score_word(word, scores, &lexical_cues);
+            score_word(word, scores, lexical_by_language, &lexical_cues);
             word_len = 0;
         }
         if (cp >= 0x80u && cp < 0x300u && cp != 0x00f1u && cp != 0x00d1u &&
@@ -395,15 +434,15 @@ int vn_language_route(kpgr_t *pager, const char *utf8_text, vn_language_route_t 
     }
     if (word_len > 0u) {
         word[word_len] = '\0'; lower_ascii_word(word);
-        score_word(word, scores, &lexical_cues);
+        score_word(word, scores, lexical_by_language, &lexical_cues);
     }
     if (kana > 0u) {
         scores[VN_LANG_JA] += (int)(3u * han);
+        strong_count[VN_LANG_JA] += han;
         scores[VN_LANG_ZH] = 0;
-    } else if (han > 0u) {
-        scores[VN_LANG_ZH] += (int)(2u * han);
+        strong_count[VN_LANG_ZH] = 0;
     }
-    (void)hangul; (void)arabic; (void)cyrillic;
+
     int best = VN_LANG_EN;
     for (int i = 0; i < (int)VN_LANGUAGE_COUNT; i++) {
         if (scores[i] > scores[best]) best = i;
@@ -411,11 +450,29 @@ int vn_language_route(kpgr_t *pager, const char *utf8_text, vn_language_route_t 
     route->language = (vn_language_t)best;
     route->codepoints = codepoints;
     route->decisive_script_codepoints = decisive;
-    uint32_t total_strong = 0, best_strong = 0;
+
+    int max_score = scores[best];
+    if (max_score > 0) {
+        float total = 0.0f;
+        for (int i = 0; i < (int)VN_LANGUAGE_COUNT; i++) {
+            route->class_scores[i] = expf((float)(scores[i] - max_score));
+            total += route->class_scores[i];
+        }
+        if (total > 0.0f) {
+            for (size_t i = 0; i < VN_LANGUAGE_COUNT; i++) route->class_scores[i] /= total;
+        }
+    } else {
+        for (size_t i = 0; i < VN_LANGUAGE_COUNT; i++) route->class_scores[i] = 1.0f / (float)VN_LANGUAGE_COUNT;
+    }
+
+    uint32_t total_strong = 0, best_strong = strong_count[best];
+    float second_score = 0.0f;
     for (int i = 0; i < (int)VN_LANGUAGE_COUNT; i++) {
         total_strong += strong_count[i];
-        if (i == best) best_strong = strong_count[i];
+        if (i != best && route->class_scores[i] > second_score) second_score = route->class_scores[i];
     }
+    uint32_t best_lexical = lexical_by_language[best];
+    float margin = route->class_scores[best] - second_score;
     if (total_strong > 0u && best_strong > 0u) {
         float dominance = (float)best_strong / (float)total_strong;
         route->confidence = 0.80f + 0.19f * dominance;
@@ -425,9 +482,42 @@ int vn_language_route(kpgr_t *pager, const char *utf8_text, vn_language_route_t 
     } else {
         route->confidence = 0.55f;
     }
+    if (route->confidence > 0.99f) route->confidence = 0.99f;
+
+    int supported = route_supported(route, best_strong, best_lexical, margin);
+    if (!calibration) {
+        route->accepted = (uint8_t)supported;
+    } else {
+        unsigned candidates = 0u;
+        int best_in_set = 0;
+        for (unsigned lang = 0; lang < VN_LANGUAGE_COUNT; lang++) {
+            unsigned n = calibration->counts[lang];
+            float p_value = 1.0f;
+            if (n > 0u) {
+                float nonconformity = 1.0f - route->class_scores[lang];
+                unsigned at_least_as_unusual = 0u;
+                for (unsigned j = 0; j < n; j++) {
+                    if (calibration->nonconformity[lang][j] >= nonconformity) at_least_as_unusual++;
+                }
+                p_value = (float)(1u + at_least_as_unusual) / (float)(n + 1u);
+            }
+            if (lang == (unsigned)best) route->conformal_p_value = p_value;
+            if (p_value > 0.10f) {
+                candidates++;
+                if (lang == (unsigned)best) best_in_set = 1;
+            }
+        }
+        route->conformal_candidates = (uint8_t)(candidates > UINT8_MAX ? UINT8_MAX : candidates);
+        route->accepted = (uint8_t)(supported && best_in_set && candidates == 1u);
+    }
+
     if (vn_ipa_fingerprint_utf8(utf8_text, route->ipa_fingerprint) != 0) return -3;
     if (pager && !vn_language_seed_fetch(pager, route->language, NULL)) return -4;
     return 0;
+}
+
+int vn_language_route(kpgr_t *pager, const char *utf8_text, vn_language_route_t *route) {
+    return vn_language_route_calibrated(pager, utf8_text, NULL, route);
 }
 
 static int valid_app_id(const char *id) {
@@ -602,22 +692,42 @@ static int write_pcm_cb(const int16_t *pcm, size_t count, void *ctx) {
     return 0;
 }
 
-int vn_translate_and_dub(kpgr_t *pager, const char *app_or_game_id,
-                          hdcmem_db_t *db, size_t persona, vn_media_context_t context,
-                          const char *utf8_text, int16_t *pcm_out, size_t pcm_cap,
-                          size_t *pcm_samples_out, vn_translation_result_t *translation_out) {
+static void translation_safe_silence(const char *text, vn_language_t source,
+                                     vn_language_t target, vn_translation_result_t *result) {
+    memset(result, 0, sizeof(*result));
+    size_t len = strlen(text);
+    if (len >= sizeof(result->source)) len = sizeof(result->source) - 1u;
+    memcpy(result->source, text, len);
+    result->source_language = source;
+    result->target_language = target;
+    result->safe_silence = 1u;
+}
+
+static int translate_and_dub_impl(kpgr_t *pager, const char *app_or_game_id,
+                                  hdcmem_db_t *db, size_t persona, vn_media_context_t context,
+                                  const vn_language_calibration_t *calibration,
+                                  const char *utf8_text, int16_t *pcm_out, size_t pcm_cap,
+                                  size_t *pcm_samples_out, vn_translation_result_t *translation_out) {
     if (pcm_samples_out) *pcm_samples_out = 0;
     if (!utf8_text || !pcm_out || pcm_cap == 0 || persona >= VN_VOICE_PERSONA_COUNT ||
-        context < VN_MEDIA_GAME || context > VN_MEDIA_CALL) return VN_TRANSLATE_ERROR;
+        context < VN_MEDIA_GAME || context > VN_MEDIA_CALL ||
+        strlen(utf8_text) >= VN_TRANSLATION_TEXT_MAX) return VN_TRANSLATE_ERROR;
     vn_language_t source, target;
     int lock_rc = -2;
     if (db && app_or_game_id) lock_rc = vn_language_lock_get(db, app_or_game_id, &source, &target);
     if (lock_rc == -1) return VN_TRANSLATE_ERROR;
     if (lock_rc != 0) {
         vn_language_route_t route;
-        if (vn_language_route(pager, utf8_text, &route) != 0) return VN_TRANSLATE_ERROR;
+        if (vn_language_route_calibrated(pager, utf8_text, calibration, &route) != 0)
+            return VN_TRANSLATE_ERROR;
         source = route.language;
         target = source == VN_LANG_VI ? VN_LANG_EN : VN_LANG_VI;
+        if (!route.accepted) {
+            vn_translation_result_t silent;
+            translation_safe_silence(utf8_text, source, target, &silent);
+            if (translation_out) *translation_out = silent;
+            return VN_TRANSLATE_SAFE_SILENCE;
+        }
     }
     if (pager && !vn_language_seed_fetch(pager, target, NULL)) return VN_TRANSLATE_ERROR;
     vn_translation_result_t local;
@@ -636,4 +746,22 @@ int vn_translate_and_dub(kpgr_t *pager, const char *app_or_game_id,
     if (sink.overflow || sink.count != needed || synthesized != needed) return VN_TRANSLATE_ERROR;
     if (pcm_samples_out) *pcm_samples_out = sink.count;
     return VN_TRANSLATE_OK;
+}
+
+int vn_translate_and_dub(kpgr_t *pager, const char *app_or_game_id,
+                          hdcmem_db_t *db, size_t persona, vn_media_context_t context,
+                          const char *utf8_text, int16_t *pcm_out, size_t pcm_cap,
+                          size_t *pcm_samples_out, vn_translation_result_t *translation_out) {
+    return translate_and_dub_impl(pager, app_or_game_id, db, persona, context, NULL,
+                                  utf8_text, pcm_out, pcm_cap, pcm_samples_out, translation_out);
+}
+
+int vn_translate_and_dub_calibrated(kpgr_t *pager, const char *app_or_game_id,
+                                    hdcmem_db_t *db, size_t persona, vn_media_context_t context,
+                                    const vn_language_calibration_t *calibration,
+                                    const char *utf8_text, int16_t *pcm_out, size_t pcm_cap,
+                                    size_t *pcm_samples_out,
+                                    vn_translation_result_t *translation_out) {
+    return translate_and_dub_impl(pager, app_or_game_id, db, persona, context, calibration,
+                                  utf8_text, pcm_out, pcm_cap, pcm_samples_out, translation_out);
 }

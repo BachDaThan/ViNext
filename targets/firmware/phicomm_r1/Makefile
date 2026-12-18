@@ -24,6 +24,7 @@ SRCS := r1_daemon.c r1_config.c r1_audio.c \
         ../../../compression/bitnet.c ../../../compression/entropy.c \
         ../../../core/mem_defrag.c ../../../grammar/layout_flex.c \
         ../../../graphics_physics/ntc.c ../../../graphics_physics/pino.c \
+        ../../../graphics_physics/sdf.c \
         ../../../security/mfotl_media.c ../../../security/sha3.c \
         ../../phantom_launcher.c ../../phantom_voice.c ../../phantom_media.c \
         ../../phantom_device.c ../../phantom_language.c

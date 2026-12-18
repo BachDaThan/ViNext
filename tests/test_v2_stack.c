@@ -27,6 +27,79 @@ static void wr32be(uint8_t *p, uint32_t v) {
     p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;
 }
 
+static audio_rt_ring_t g_audio_rt_ring;
+
+static void test_audio_realtime(void) {
+    int16_t loud[AUDIO_RT_BLOCK_CAP], limited[AUDIO_RT_BLOCK_CAP];
+    for (size_t i = 0; i < AUDIO_RT_BLOCK_CAP; i++) loud[i] = (i & 1u) ? 32767 : -32768;
+    audio_rt_pipeline_t pipeline;
+    audio_rt_pipeline_init(&pipeline);
+    assert(audio_rt_process_block(&pipeline, loud, limited, AUDIO_RT_BLOCK_CAP) == AUDIO_RT_BLOCK_CAP);
+    assert(pipeline.blocks_processed == 1u && pipeline.samples_processed == AUDIO_RT_BLOCK_CAP);
+    int peak = 0;
+    for (size_t i = 0; i < AUDIO_RT_BLOCK_CAP; i++) {
+        int magnitude = abs((int)limited[i]);
+        if (magnitude > peak) peak = magnitude;
+    }
+    assert(peak < 32000);
+    assert(audio_rt_process_block(&pipeline, loud, limited, AUDIO_RT_BLOCK_CAP + 1u) == 0u);
+
+    audio_rt_ring_init(&g_audio_rt_ring);
+    const int16_t first[] = { 1000, 2000, 3000 };
+    int16_t out[128];
+    assert(audio_rt_ring_push(&g_audio_rt_ring, first, 3u) == 3u);
+    assert(audio_rt_ring_pop(&g_audio_rt_ring, out, 3u) == 3u);
+    assert(memcmp(first, out, sizeof(first)) == 0);
+    uint32_t epoch = audio_rt_ring_epoch(&g_audio_rt_ring);
+    audio_rt_ring_flush(&g_audio_rt_ring, 16u);
+    assert(audio_rt_ring_epoch(&g_audio_rt_ring) == epoch + 1u);
+    int16_t next[32];
+    for (size_t i = 0; i < 32u; i++) next[i] = 10000;
+    assert(audio_rt_ring_push(&g_audio_rt_ring, next, 32u) == 32u);
+    assert(audio_rt_ring_pop(&g_audio_rt_ring, out, 32u) == 32u);
+    assert(out[0] >= 3000 && out[0] < 10000 && out[15] == 10000 && out[31] == 10000);
+    assert(audio_rt_ring_push(&g_audio_rt_ring, first, 3u) == 3u);
+    audio_rt_ring_flush(&g_audio_rt_ring, 0u);
+    assert(audio_rt_ring_pop(&g_audio_rt_ring, out, 3u) == 0u);
+
+    audio_bt_sync_t bt;
+    audio_bt_sync_init(&bt, 16000u);
+    (void)audio_bt_sync_observe_latency(&bt, 30u);
+    (void)audio_bt_sync_observe_latency(&bt, 40u);
+    assert(audio_bt_sync_observe_latency(&bt, 32u) == 512u);
+    int16_t bt_in[600], bt_out[600];
+    for (size_t i = 0; i < 600u; i++) bt_in[i] = (int16_t)(i + 1u);
+    assert(audio_bt_sync_process(&bt, bt_in, bt_out, 600u) == 600u);
+    for (size_t i = 0; i < 512u; i++) assert(bt_out[i] == 0);
+    assert(bt_out[512] == bt_in[0] && bt_out[599] == bt_in[87]);
+    audio_bt_sync_init(&bt, 16000u);
+    assert(audio_bt_sync_observe_latency(&bt, 250u) == AUDIO_BT_DELAY_MAX_SAMPLES);
+    enum { BT_EDGE_SAMPLES = AUDIO_BT_DELAY_MAX_SAMPLES + 3u };
+    int16_t *bt_edge_in = (int16_t *)malloc(BT_EDGE_SAMPLES * sizeof(*bt_edge_in));
+    int16_t *bt_edge_out = (int16_t *)malloc(BT_EDGE_SAMPLES * sizeof(*bt_edge_out));
+    assert(bt_edge_in && bt_edge_out);
+    for (size_t i = 0; i < BT_EDGE_SAMPLES; i++) bt_edge_in[i] = (int16_t)(i + 1u);
+    assert(audio_bt_sync_process(&bt, bt_edge_in, bt_edge_out, BT_EDGE_SAMPLES) == BT_EDGE_SAMPLES);
+    assert(bt_edge_out[AUDIO_BT_DELAY_MAX_SAMPLES - 1u] == 0);
+    assert(bt_edge_out[AUDIO_BT_DELAY_MAX_SAMPLES] == bt_edge_in[0]);
+    assert(bt_edge_out[AUDIO_BT_DELAY_MAX_SAMPLES + 2u] == bt_edge_in[2]);
+    free(bt_edge_out);
+    free(bt_edge_in);
+
+    audio_spatializer_t spatial;
+    audio_spatializer_init(&spatial, 16000u);
+    int16_t mono[64], stereo[128];
+    for (size_t i = 0; i < 64u; i++) mono[i] = 12000;
+    assert(audio_spatialize_binaural(&spatial, mono, 64u, 1.0f, 2.0f,
+                                     stereo, 128u) == 128u);
+    assert(stereo[0] == 0 && stereo[1] > 0 && stereo[20] > 0);
+    audio_spatializer_init(&spatial, 16000u);
+    assert(audio_spatialize_binaural(&spatial, mono, 64u, 0.0f, 0.0f,
+                                     stereo, 128u) == 128u);
+    for (size_t i = 0; i < 64u; i++) assert(stereo[i * 2u] == stereo[i * 2u + 1u]);
+    puts("[v2] Fixed-memory limiter, epoch flush/crossfade, Bluetooth sync, and binaural PCM PASS");
+}
+
 static void test_urls(void) {
     net_url_t u;
     assert(net_parse_url("https://example.com:8443/v1/test?a=1", &u) == NET_OK);
@@ -253,6 +326,49 @@ static void test_hdc_memory(void) {
     printf("[v2] HDC FlashDB v2 (persist/recall/tombstone/compact/power-fail) PASS\n");
 }
 
+static void test_hdc_audio_profiles(void) {
+    const char *path = "build/test_hdcmem_audio.fdb";
+    (void)remove(path);
+    hdcmem_db_t db;
+    assert(hdcmem_open(&db, path) == 0);
+    int16_t pcm[2048];
+    for (size_t i = 0; i < 2048u; i++) {
+        double t = (double)i / 16000.0;
+        pcm[i] = (int16_t)(12000.0 * sin(2.0 * 3.141592653589793 * 440.0 * t) +
+                           5000.0 * sin(2.0 * 3.141592653589793 * 1370.0 * t));
+    }
+    int16_t dc_pcm[512];
+    for (size_t i = 0; i < 512u; i++) dc_pcm[i] = 1200;
+    hdc_vec_t rejected_fingerprint;
+    assert(hdcmem_spectral_fingerprint_pcm(dc_pcm, 512u, 16000u, &rejected_fingerprint) == -2);
+    uint32_t speaker_record = 0, output_record = 0;
+    assert(hdcmem_speaker_enroll(&db, "narrator_A", pcm, 2048u, 16000u, &speaker_record) == 0);
+    assert(hdcmem_speaker_enroll(&db, "spkr-\xc3\xa9", pcm, 2048u, 16000u, NULL) != 0);
+    assert(hdcmem_audio_output_enroll(&db, HDCMEM_AUDIO_OUTPUT_BLUETOOTH, "bt_headset_01",
+                                      pcm, 2048u, 16000u, &output_record) == 0);
+    assert(speaker_record != 0u && output_record != 0u);
+    hdcmem_hit_t semantic_hits[2];
+    assert(hdcmem_recall(&db, "narrator_A bt_headset_01", 2u, semantic_hits) == 0u);
+    hdcmem_close(&db);
+
+    assert(hdcmem_open(&db, path) == 0);
+    char speaker[64];
+    float similarity = 0.0f;
+    int distance = -1;
+    assert(hdcmem_speaker_match_pcm(&db, pcm, 2048u, 16000u, speaker, sizeof(speaker),
+                                    &similarity, &distance) == 1);
+    assert(strcmp(speaker, "narrator_A") == 0 && similarity == 1.0f && distance == 0);
+    char device[64];
+    hdcmem_audio_output_kind_t kind = HDCMEM_AUDIO_OUTPUT_UNKNOWN;
+    assert(hdcmem_audio_output_match_pcm(&db, pcm, 2048u, 16000u, &kind, device,
+                                         sizeof(device), &similarity, &distance) == 1);
+    assert(kind == HDCMEM_AUDIO_OUTPUT_BLUETOOTH && strcmp(device, "bt_headset_01") == 0);
+    assert(hdcmem_compact(&db) == 0);
+    hdcmem_close(&db);
+    (void)remove(path);
+    puts("[v2] HDC spectral speaker/output enrollment, bounded match, and persistence PASS");
+}
+
 static void test_sdf_rgba(void) {
     uint8_t img[64 * 48 * 4];
     sdf_render_rgba(img, 64, 48, 0.3f, 0.25f, 3.6f, 0.4f);
@@ -271,8 +387,10 @@ int main(void) {
     test_urls();
     test_json_gemini();
     test_audio_codec();
+    test_audio_realtime();
     test_tts_formant();
     test_hdc_memory();
+    test_hdc_audio_profiles();
     test_sdf_rgba();
     printf("[v2] ALL v2.0 STACK TESTS PASS\n");
     return 0;

@@ -135,6 +135,27 @@ async function testPackaging() {
   const launcherIOSRoot = path.join(launcherRoot, 'ios');
   const launcherSharedRoot = path.join(launcherRoot, 'shared');
   const launcherCmake = fs.readFileSync(path.join(launcherAndroidRoot, 'CMakeLists.txt'), 'utf8');
+  const launcherGradle = fs.readFileSync(path.join(launcherAndroidRoot, 'build.gradle.kts'), 'utf8');
+  const launcherSettings = fs.readFileSync(path.join(launcherAndroidRoot, 'settings.gradle.kts'), 'utf8');
+  assert.ok(fs.existsSync(path.join(launcherAndroidRoot, 'AndroidManifest.xml')));
+  assert.ok(fs.existsSync(path.join(launcherAndroidRoot, 'PhantomLauncherActivity.kt')));
+  assert.ok(fs.existsSync(path.join(launcherAndroidRoot, 'ViNextBridge.kt')));
+  assert.match(launcherSettings, /google\(\)/);
+  assert.match(launcherSettings, /gradlePluginPortal\(\)/);
+  assert.match(launcherGradle, /manifest\.srcFile\("AndroidManifest\.xml"\)/);
+  assert.match(launcherGradle, /java\.srcDir\("\."\)/);
+  assert.match(launcherGradle, /java\.include\("\*\.kt"\)/);
+  assert.match(launcherGradle, /ndkVersion\s*=\s*"26\.3\.11579264"/);
+  for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'])
+    assert.ok(launcherGradle.includes(`"${abi}"`), `Android release ABI missing: ${abi}`);
+  const windowsSource = path.join(launcherRoot, 'pc', 'vinext_windows_launcher.c');
+  assert.ok(fs.existsSync(windowsSource), 'native Windows Phantom launcher source must be packaged');
+  assert.match(fs.readFileSync(windowsSource, 'utf8'), /offline-formant/);
+  const releaseWorkflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'release-omega.yml'), 'utf8');
+  assert.match(releaseWorkflow, /x86_64-w64-mingw32-objdump -f/);
+  assert.match(releaseWorkflow, /Build required Android Launcher APK/);
+  assert.match(releaseWorkflow, /assembleRelease/);
+  assert.match(releaseWorkflow, /unzip -Z1/);
   const androidSources = [...launcherCmake.matchAll(/\$\{VINEXT_ROOT\}\/([^\s)"]+\.c)/g)]
     .map(([, source]) => path.join(launcherSharedRoot, source));
   assert.ok(androidSources.length > 0, 'packaged Android CMake source list must not be empty');

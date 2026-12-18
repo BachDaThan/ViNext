@@ -60,6 +60,7 @@ typedef struct {
     uint32_t         ram_used;
     kpgr_slot_t      slots[KPGR_MAX_SLOTS];
     uint64_t         clock;
+    uint64_t         session_hash; /* current video/app cache epoch; 0 = unscoped */
     /* Telemetry (wear & compression stats) */
     uint64_t         hits;
     uint64_t         misses;
@@ -91,8 +92,10 @@ typedef struct {
 
 size_t kpgr_search_hdc(const kpgr_t *p, const char *query, size_t top_k, kpgr_hit_t *hits);
 
-/* Evict all cached slots (simulates ultra-low-RAM standby) */
+/* Evict all cached slots (simulates ultra-low-RAM standby). A session switch
+ * invalidates resident pages so no prior app/video context leaks across epochs. */
 void   kpgr_evict_all(kpgr_t *p);
+void   kpgr_set_session(kpgr_t *p, uint64_t session_hash);
 
 size_t kpgr_stats_json(const kpgr_t *p, char *out, size_t cap);
 

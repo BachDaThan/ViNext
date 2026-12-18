@@ -35,6 +35,19 @@ void dd_index_init(dd_index_t *idx, int64_t min_filter) {
     idx->min_filter = min_filter;
 }
 
+void dd_index_reset_session(dd_index_t *idx, uint64_t session_hash) {
+    if (!idx) return;
+    int64_t min_filter = idx->min_filter;
+    uint64_t generation = idx->session_generation + 1u;
+    memset(idx->sums, 0, sizeof(idx->sums));
+    memset(idx->counts, 0, sizeof(idx->counts));
+    idx->delta_ops = 0;
+    idx->min_filter = min_filter;
+    idx->session_hash = session_hash;
+    idx->session_generation = generation;
+    idx->session_active = 1u;
+}
+
 void dd_apply_deltas(dd_index_t *idx, const dd_batch_t *b) {
     for (int i = 0; i < b->len; i++) {
         const dd_delta_t *d = &b->items[i];
@@ -44,6 +57,13 @@ void dd_apply_deltas(dd_index_t *idx, const dd_batch_t *b) {
         idx->sums[d->key] += d->val * (int64_t)d->diff;
         idx->counts[d->key] += d->diff;
     }
+}
+
+void dd_apply_session_deltas(dd_index_t *idx, const dd_batch_t *b, uint64_t session_hash) {
+    if (!idx || !b) return;
+    if (!idx->session_active || idx->session_hash != session_hash)
+        dd_index_reset_session(idx, session_hash);
+    dd_apply_deltas(idx, b);
 }
 
 user_v1_t lens_v2_to_v1_get(user_v2_t s) { return (user_v1_t){ s.id, s.score }; }

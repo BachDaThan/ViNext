@@ -46,6 +46,7 @@ void r1_audio_init(r1_audio_t *a, const char *alsa_dev, const char *dump_wav) {
     snprintf(a->device, sizeof(a->device), "%s", (alsa_dev && alsa_dev[0]) ? alsa_dev : "default");
     if (dump_wav && dump_wav[0]) snprintf(a->dump_wav, sizeof(a->dump_wav), "%s", dump_wav);
     a->alsa_ready = load_alsa();
+    audio_rt_pipeline_init(&a->realtime_pipeline);
 }
 
 int r1_audio_play_pcm16(r1_audio_t *a, const int16_t *pcm, size_t samples, uint32_t sr) {
@@ -53,6 +54,7 @@ int r1_audio_play_pcm16(r1_audio_t *a, const int16_t *pcm, size_t samples, uint3
     if (a->dump_wav[0]) {
         return audio_write_wav(a->dump_wav, pcm, samples, sr, 1);
     }
+    if (sr == 16000u) return r1_audio_play_pcm16_realtime(a, pcm, samples, sr);
     if (!a->alsa_ready) return 0; /* no audio hardware present */
     void *handle = NULL;
     /* SND_PCM_STREAM_PLAYBACK=0, SND_PCM_FORMAT_S16_LE=2, SND_PCM_ACCESS_RW_INTERLEAVED=3 */
@@ -70,6 +72,40 @@ int r1_audio_play_pcm16(r1_audio_t *a, const int16_t *pcm, size_t samples, uint3
     g_alsa.pcm_drain(handle);
     g_alsa.pcm_close(handle);
     return 0;
+}
+
+int r1_audio_play_pcm16_realtime(r1_audio_t *a, const int16_t *pcm, size_t samples, uint32_t sr) {
+    if (!a || !pcm || samples == 0u || sr != 16000u || a->dump_wav[0]) return -1;
+    if (!a->alsa_ready) return 0;
+    void *handle = NULL;
+    if (g_alsa.pcm_open(&handle, a->device, 0, 0) < 0) return -1;
+    if (g_alsa.pcm_set_params(handle, 2, 3, 1, sr, 1, 100000) < 0) {
+        g_alsa.pcm_close(handle);
+        return -1;
+    }
+    int16_t limited[AUDIO_RT_BLOCK_CAP];
+    size_t offset = 0u;
+    int rc = 0;
+    while (offset < samples) {
+        size_t count = samples - offset;
+        if (count > AUDIO_RT_BLOCK_CAP) count = AUDIO_RT_BLOCK_CAP;
+        if (audio_rt_process_block(&a->realtime_pipeline, pcm + offset, limited, count) != count) {
+            rc = -1;
+            break;
+        }
+        size_t written = 0u;
+        while (written < count) {
+            long n = g_alsa.pcm_writei(handle, limited + written, (unsigned long)(count - written));
+            if (n == -32) { (void)g_alsa.pcm_prepare(handle); continue; }
+            if (n <= 0) { rc = -1; break; }
+            written += (size_t)n;
+        }
+        if (rc != 0) break;
+        offset += count;
+    }
+    (void)g_alsa.pcm_drain(handle);
+    g_alsa.pcm_close(handle);
+    return rc;
 }
 
 int r1_audio_speak(r1_audio_t *a, const char *utf8_text, float f0, float speed, size_t *samples_out) {
