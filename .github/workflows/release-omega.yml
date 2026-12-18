@@ -133,18 +133,18 @@ jobs:
           SHA_SHORT="${GITHUB_SHA::7}"
           NOTES="ViNext v8.0 Genesis-Reality — automated Dual-Edition release from commit \`${SHA_SHORT}\`.
 
-**Edition 1 — Standalone Bare-Metal ViNext-OS (0 libc, QEMU-verified):**
-- \`ViNext-OS-x64.iso\` (ISO 9660 + El Torito 16->32->64 bootloader + Multiboot2 ELF64 + UEFI stub + Phantom Launcher)
-- \`ViNext-OS-arm64.img\` (ARM64 Linux Image + FDT + GICv2 + PL011 + Phantom Launcher)
-- \`vinext_os_x64.elf\` & \`BOOTX64.EFI\`
+          **Edition 1 — Standalone Bare-Metal ViNext-OS (0 libc, QEMU-verified):**
+          - \`ViNext-OS-x64.iso\` (ISO 9660 + El Torito 16->32->64 bootloader + Multiboot2 ELF64 + UEFI stub + Phantom Launcher)
+          - \`ViNext-OS-arm64.img\` (ARM64 Linux Image + FDT + GICv2 + PL011 + Phantom Launcher)
+          - \`vinext_os_x64.elf\` & \`BOOTX64.EFI\`
 
-**Edition 2 — ViNext Living App & Non-Invasive Phantom Launcher:**
-- \`vinext.com\` (APE polyglot with real MinGW PE32+ relocated Windows binary + POSIX ELF + PKZIP)
-- \`vinext-phantom-launcher-windows-x64.exe\` (native x86-64 PE; offline formant TTS)
-- \`vinext-phantom-launcher.apk\` (required Android release build; four ABIs; unsigned without production signing credentials)
-- \`genesis_compiler-linux-x64\` (Stage 1==2==3 SHA-256 verified self-hosted compiler)
-- \`vinext-web-tv-pwa.zip\`, \`vinext-phantom-launcher-android-src.zip\`, \`vinext-phantom-launcher-ios-swiftpm.zip\`, \`vinext-r1-armhf\`
-- \`vinext-living-app-ota.zip\` + FIPS 205 SLH-DSA-SHAKE-128f signed \`genesis_compiler.vndelta\`"
+          **Edition 2 — ViNext Living App & Non-Invasive Phantom Launcher:**
+          - \`vinext.com\` (APE polyglot with real MinGW PE32+ relocated Windows binary + POSIX ELF + PKZIP)
+          - \`vinext-phantom-launcher-windows-x64.exe\` (native x86-64 PE; offline formant TTS)
+          - \`vinext-phantom-launcher.apk\` (required Android release build; four ABIs; unsigned without production signing credentials)
+          - \`genesis_compiler-linux-x64\` (Stage 1==2==3 SHA-256 verified self-hosted compiler)
+          - \`vinext-web-tv-pwa.zip\`, \`vinext-phantom-launcher-android-src.zip\`, \`vinext-phantom-launcher-ios-swiftpm.zip\`, \`vinext-r1-armhf\`
+          - \`vinext-living-app-ota.zip\` + FIPS 205 SLH-DSA-SHAKE-128f signed \`genesis_compiler.vndelta\`"
           if gh release view latest >/dev/null 2>&1; then
             gh release edit latest --title "ViNext v8.0 Genesis-Reality (latest)" --notes "$NOTES" --latest
             gh release upload latest build/release_assets/* --clobber
