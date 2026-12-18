@@ -411,6 +411,20 @@ static void test_language_and_dubbing(void) {
     assert(translation.translated && strcmp(translation.target, "xin chào") == 0);
     assert(vn_translate_conformal("unseen phrase", VN_LANG_EN, VN_LANG_VI, &translation) == VN_TRANSLATE_SAFE_SILENCE);
     assert(translation.safe_silence && translation.target[0] == '\0');
+    assert(vn_translate_conformal("I am fine", VN_LANG_EN, VN_LANG_VI, &translation) == VN_TRANSLATE_OK);
+    assert(strcmp(translation.target, "tôi khỏe") == 0);
+    assert(vn_phrasebook_count() == 18u);
+    assert(vn_phrasebook_entry(0u, VN_LANG_EN, VN_LANG_VI, &translation) == VN_TRANSLATE_OK);
+    assert(strcmp(translation.source, "hello") == 0 && strcmp(translation.target, "xin chào") == 0);
+    for (size_t phrase_index = 0; phrase_index < vn_phrasebook_count(); phrase_index++) {
+        assert(vn_phrasebook_entry(phrase_index, VN_LANG_EN, VN_LANG_VI, &translation) == VN_TRANSLATE_OK);
+        assert(translation.source[0] != '\0' && translation.target[0] != '\0');
+    }
+    assert(vn_phrasebook_entry(vn_phrasebook_count(), VN_LANG_EN, VN_LANG_VI,
+                               &translation) == VN_TRANSLATE_ERROR);
+    assert(vn_phrasebook_entry(0u, (vn_language_t)VN_LANGUAGE_COUNT, VN_LANG_VI,
+                               &translation) == VN_TRANSLATE_ERROR);
+    assert(vn_phrasebook_entry(0u, VN_LANG_EN, VN_LANG_VI, NULL) == VN_TRANSLATE_ERROR);
 
     hdcmem_db_t db;
     assert(hdcmem_open(&db, memory_path) == 0);

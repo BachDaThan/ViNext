@@ -1,8 +1,21 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Non-invasive Phantom Launcher: zero root, zero ptrace, zero memory injection -->
+    <!-- Package visibility is limited to launchable apps; no QUERY_ALL_PACKAGES permission. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <!-- Audio is captured only after an explicit user tap for VAD/profile enrollment. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <!-- Non-invasive Phantom Launcher: standard intents only, zero process/memory access. -->
     <application
         android:label="ViNext Phantom Launcher"
-        android:allowBackup="false">
+        android:allowBackup="false"
+        android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
             android:name=".PhantomLauncherActivity"
             android:exported="true">

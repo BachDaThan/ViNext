@@ -140,9 +140,31 @@ async function testPackaging() {
   const launcherGradle = fs.readFileSync(path.join(launcherAndroidRoot, 'build.gradle.kts'), 'utf8');
   const launcherSettings = fs.readFileSync(path.join(launcherAndroidRoot, 'settings.gradle.kts'), 'utf8');
   assert.ok(fs.existsSync(path.join(launcherAndroidRoot, 'AndroidManifest.xml')));
+  const launcherManifest = fs.readFileSync(path.join(launcherAndroidRoot, 'AndroidManifest.xml'), 'utf8');
+  assert.match(launcherManifest, /<queries>[\s\S]*android\.intent\.action\.MAIN[\s\S]*android\.intent\.category\.LAUNCHER/);
+  assert.doesNotMatch(launcherManifest, /uses-permission[^>]*QUERY_ALL_PACKAGES/);
   const launcherKotlinRoot = path.join(launcherAndroidRoot, 'src', 'main', 'java', 'ai', 'vinext');
   assert.ok(fs.existsSync(path.join(launcherKotlinRoot, 'PhantomLauncherActivity.kt')));
   assert.ok(fs.existsSync(path.join(launcherKotlinRoot, 'ViNextBridge.kt')));
+  const launcherActivity = fs.readFileSync(path.join(launcherKotlinRoot, 'PhantomLauncherActivity.kt'), 'utf8');
+  const launcherBridge = fs.readFileSync(path.join(launcherKotlinRoot, 'ViNextBridge.kt'), 'utf8');
+  const launcherJni = fs.readFileSync(path.join(launcherAndroidRoot, 'vinext_jni.c'), 'utf8');
+  for (const method of [
+    'nativeInitialize', 'nativeLanguageRoute', 'nativeCalibrateLanguage', 'nativePhrasebookEntries',
+    'nativeSetLanguageLock', 'nativeDubForApp', 'nativeSetMixerGain', 'nativeMixVoiceChannels', 'nativeSynthesizeVoice',
+    'nativeEnrollSpeaker', 'nativeMatchSpeaker', 'nativeRemember', 'nativeRecall',
+    'nativeSessionActivate', 'nativeGovernorUpdate', 'nativeVadProcess', 'nativeRenderSdfRgba',
+  ]) {
+    assert.ok(launcherBridge.includes(`external fun ${method}(`), `Kotlin bridge missing ${method}`);
+    assert.ok(launcherJni.includes(`Java_ai_vinext_ViNextBridge_${method}`), `JNI implementation missing ${method}`);
+  }
+  assert.match(launcherActivity, /AudioTrack\.Builder/);
+  assert.match(launcherActivity, /requestNavDuckFocus\(\)/);
+  assert.match(launcherActivity, /AudioRecord\(/);
+  assert.match(launcherActivity, /queryIntentActivities/);
+  assert.match(launcherActivity, /nativeRenderSdfRgba/);
+  assert.match(launcherActivity, /nativeMixVoiceChannels/);
+  assert.match(launcherActivity, /clearBufferedSpeakerAudio/);
   assert.match(launcherSettings, /google\(\)/);
   assert.match(launcherSettings, /gradlePluginPortal\(\)/);
   assert.match(launcherGradle, /manifest\.srcFile\("AndroidManifest\.xml"\)/);

@@ -334,6 +334,10 @@ int vn_language_lock_get(const hdcmem_db_t *db, const char *app_or_game_id,
 int vn_language_lock_clear(hdcmem_db_t *db, const char *app_or_game_id);
 int vn_translate_conformal(const char *utf8_text, vn_language_t source, vn_language_t target,
                            vn_translation_result_t *result);
+/* Enumerate the bounded offline phrasebook without duplicating its content in platform UIs. */
+size_t vn_phrasebook_count(void);
+int vn_phrasebook_entry(size_t index, vn_language_t source, vn_language_t target,
+                        vn_translation_result_t *result);
 int vn_translate_and_dub(kpgr_t *pager, const char *app_or_game_id,
                           hdcmem_db_t *db, size_t persona, vn_media_context_t context,
                           const char *utf8_text, int16_t *pcm_out, size_t pcm_cap,
