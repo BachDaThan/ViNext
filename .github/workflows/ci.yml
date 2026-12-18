@@ -242,6 +242,7 @@ jobs:
 
   android-launcher:
     name: Android Launcher APK (4 ABIs)
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     needs: build-and-test
     runs-on: ubuntu-latest
     steps:
