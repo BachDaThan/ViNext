@@ -204,9 +204,9 @@ int pe_emit_residual_vn(const pe_pool_t *p, int root, const char *fn_name, char 
         if (e.c >= 0 && sp < PE_MAX_NODES) stack[sp++] = e.c;
     }
     size_t pos = 0;
-    int w = snprintf(out, cap, "fn %s(", fn_name);
-    if (w < 0 || (size_t)w >= cap) return -1;
-    pos = (size_t)w;
+    if (app_str(out, cap, &pos, "fn ") != 0 ||
+        app_str(out, cap, &pos, fn_name) != 0 ||
+        app_str(out, cap, &pos, "(") != 0) return -1;
     int first = 1;
     for (int i = 0; i < PE_MAX_VARS; i++) {
         if (!used[i]) continue;

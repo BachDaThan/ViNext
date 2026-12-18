@@ -261,12 +261,16 @@ vericode_status_t vericode_verify_source(const char *src, vericode_report_t *rep
             rep.guards_emitted++;
             if (!rep.counterexample[0]) {
                 size_t cp = 0;
-                int w = snprintf(rep.counterexample, sizeof(rep.counterexample), "violates '%s' with ", ensure_raw[i]);
-                if (w > 0) cp = (size_t)w;
+                int w = snprintf(rep.counterexample, sizeof(rep.counterexample), "violates '%.96s' with ", ensure_raw[i]);
+                if (w > 0) cp = (size_t)w < sizeof(rep.counterexample) ? (size_t)w : sizeof(rep.counterexample) - 1;
                 for (int vi = 0; vi < st.count && vi < 6; vi++) {
-                    w = snprintf(rep.counterexample + cp, sizeof(rep.counterexample) - cp,
-                                 "%s%s=%lld", vi ? ", " : "", st.names[vi], (long long)cex.model[vi + 1]);
-                    if (w > 0 && (size_t)w < sizeof(rep.counterexample) - cp) cp += (size_t)w;
+                    char piece[64];
+                    int pw = snprintf(piece, sizeof(piece), "%s%.24s=%lld",
+                                      vi ? ", " : "", st.names[vi], (long long)cex.model[vi + 1]);
+                    if (pw > 0 && (size_t)pw < sizeof(piece) && cp + (size_t)pw < sizeof(rep.counterexample)) {
+                        memcpy(rep.counterexample + cp, piece, (size_t)pw + 1u);
+                        cp += (size_t)pw;
+                    }
                 }
             }
         } else {

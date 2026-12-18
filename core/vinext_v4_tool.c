@@ -201,7 +201,8 @@ static int cmd_selftest(void) {
     hdcmem_causal_close(&la); hdcmem_causal_close(&lb);
     /* Append corrupt tail byte and verify crash recovery skips it cleanly */
     FILE *cf = fopen(log_a, "ab");
-    assert(cf != NULL); fwrite("TRUNC", 1, 5, cf); fclose(cf);
+    assert(cf != NULL && fwrite("TRUNC", 1, 5, cf) == 5);
+    assert(fclose(cf) == 0);
     assert(hdcmem_causal_open(&la, log_a) == 0);
     assert(la.corrupt_tail_skipped == 1 && la.count == 4);
     assert(hdcmem_causal_verify_chain(&la, NULL) == 0);
@@ -327,8 +328,14 @@ int main(int argc, char **argv) {
         char wp[512], bp[512];
         snprintf(wp, sizeof(wp), "%s.wgsl", argv[3]);
         snprintf(bp, sizeof(bp), "%s.wasm", argv[3]);
-        FILE *f = fopen(wp, "wb"); if (f) { fwrite(wgsl, 1, wl, f); fclose(f); }
-        f = fopen(bp, "wb"); if (f) { fwrite(wasm, 1, bl, f); fclose(f); }
+        FILE *f = fopen(wp, "wb");
+        if (!f) return 1;
+        int we1 = (fwrite(wgsl, 1, wl, f) != wl);
+        if (fclose(f) != 0 || we1) return 1;
+        f = fopen(bp, "wb");
+        if (!f) return 1;
+        int we2 = (fwrite(wasm, 1, bl, f) != bl);
+        if (fclose(f) != 0 || we2) return 1;
         printf("{\"op\":\"%s\",\"wgsl_bytes\":%zu,\"wasm_bytes\":%zu,\"webgpu_hw\":%s}\n",
                argv[2], wl, bl, liquid_detect_webgpu() ? "true" : "false");
         return 0;

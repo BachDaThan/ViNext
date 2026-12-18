@@ -28,12 +28,13 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Build & run full 9-directory + v3.0 verification suite
+      - name: Build & run full 9-directory + v4.0 verification suite
         run: |
           set -o pipefail
           chmod +x vinext
-          make all
-          make test 2>&1 | tee build/ci_report.txt
+          mkdir -p build
+          make all 2>&1 | tee build/ci_report.txt
+          make test 2>&1 | tee -a build/ci_report.txt
 
       - name: Cross-compile ARMv7 & Windows PE32+ + QEMU Digital Twin emulation
         run: |

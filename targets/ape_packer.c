@@ -286,9 +286,13 @@ int ape_pack_build(const ape_spec_t *spec, const char *out_path, ape_result_t *r
     int s_err = 0;
 #define S_APP(...) do { \
         if (!s_err) { \
-            int _w = snprintf(script + sp, sizeof(script) - sp, __VA_ARGS__); \
-            if (_w < 0 || (size_t)_w >= sizeof(script) - sp) s_err = 1; \
-            else sp += (size_t)_w; \
+            size_t _rem = sizeof(script) - sp; \
+            if (_rem <= 1) { s_err = 1; } \
+            else { \
+                int _w = snprintf(script + sp, _rem, __VA_ARGS__); \
+                if (_w < 0 || (size_t)_w >= _rem) s_err = 1; \
+                else sp += (size_t)_w; \
+            } \
         } \
     } while (0)
     S_APP("K=\"$(uname -s)-$(uname -m)\";O=0;L=0;N=%s\n", spec->app_name);
