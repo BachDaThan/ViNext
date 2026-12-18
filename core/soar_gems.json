@@ -17,25 +17,26 @@
   },
   "anti_bloat": {"tokens_before": 120, "tokens_after": 23, "rules_extracted": 8, "saved": 97, "roundtrip_verified": true},
   "anti_bloat_distillation": {
-    "tokens_before": 177,
-    "tokens_after": 173,
-    "rules_extracted": 3,
+    "tokens_before": 173,
+    "tokens_after": 168,
+    "rules_extracted": 4,
     "max_depth": 1,
-    "saved": 4,
+    "saved": 5,
     "roundtrip_verified": true,
-    "macros": ["G0=(sub r0,r1; shl1 r0,r0)", "G1=(shl2 r1,r0; add r0,r1)", "G2=(shr1 r1,r0; add r0,r1)"]
+    "macros": ["G0=(or r0,r1; xor r0,r1)", "G1=(shl2 r1,r0; add r0,r1)", "G2=(shl1 r2,r1; sub r0,r2)", "G3=(shr1 r1,r0; shr1 r0,r1)"]
   },
-  "novelty_stats": {"steps": 25000, "unique_behaviors": 7313, "archive_size": 48},
+  "novelty_stats": {"steps": 25000, "unique_behaviors": 6768, "archive_size": 48},
   "novelty_archive": [
     {"fingerprint": "49b8d7f563ae4204", "alg_class": "bitset_filter", "alg_flags": 835, "ops": 2, "novelty_score": 86.07, "collision_pct": 62, "program": "xor r2, r1; and r0, r2"},
     {"fingerprint": "362749ed06f56c0e", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 2, "novelty_score": 85.93, "collision_pct": 96, "program": "and r0, r3; add r0, r3"},
     {"fingerprint": "a834bfc4b1e1f9e1", "alg_class": "bitset_filter", "alg_flags": 841, "ops": 2, "novelty_score": 85.64, "collision_pct": 96, "program": "and r3, r1; and r0, r3"},
     {"fingerprint": "ed02de2357b44a87", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 3, "novelty_score": 85.21, "collision_pct": 96, "program": "shl2 r2, r3; and r0, r3; xor r0, r2"},
     {"fingerprint": "7d0174f6a793fc33", "alg_class": "bitset_filter", "alg_flags": 584, "ops": 2, "novelty_score": 85.07, "collision_pct": 96, "program": "add r2, r3; and r0, r2"},
-    {"fingerprint": "20f6e929c2acd750", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 3, "novelty_score": 84.86, "collision_pct": 96, "program": "and r0, r3; shl1 r1, r3; xor r0, r1"},
+    {"fingerprint": "20f6e929c2acd750", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 3, "novelty_score": 84.86, "collision_pct": 96, "program": "and r0, r3; shl1 r2, r3; xor r0, r2"},
     {"fingerprint": "ef7f2eb9de87d20d", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 2, "novelty_score": 84.57, "collision_pct": 96, "program": "or r3, r0; xor r0, r3"},
     {"fingerprint": "cc7e33eb9ef6d855", "alg_class": "bitset_filter", "alg_flags": 578, "ops": 3, "novelty_score": 84.43, "collision_pct": 59, "program": "sub r1, r0; or r0, r1; xor r0, r1"},
     {"fingerprint": "47c293f66ca7bc73", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 3, "novelty_score": 84.21, "collision_pct": 96, "program": "or r3, r0; sub r0, r3; shl2 r0, r0"},
+    {"fingerprint": "8cb2ea09436b8d48", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 3, "novelty_score": 83.93, "collision_pct": 96, "program": "and r0, r3; xor r0, r3; add r0, r0"},
     {"fingerprint": "ac161d2a3ef62464", "alg_class": "linear_transform", "alg_flags": 776, "ops": 4, "novelty_score": 83.86, "collision_pct": 95, "program": "and r1, r3; xor r0, r3; xor r1, r0; sub r0, r1"},
     {"fingerprint": "40fbe44ea9ba7a41", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 3, "novelty_score": 83.64, "collision_pct": 96, "program": "sub r2, r3; and r0, r3; xor r0, r2"},
     {"fingerprint": "c5680619522ded4a", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 4, "novelty_score": 83.50, "collision_pct": 93, "program": "sub r2, r0; and r2, r0; sub r2, r3; mov r0, r2"},
@@ -73,8 +74,7 @@
     {"fingerprint": "fb875d4dab511fed", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 2, "novelty_score": 82.00, "collision_pct": 96, "program": "xor r3, r0; sub r0, r3"},
     {"fingerprint": "1890cebbd621df15", "alg_class": "bijective_perm", "alg_flags": 786, "ops": 3, "novelty_score": 82.00, "collision_pct": 65, "program": "shl1 r3, r0; and r3, r1; or r0, r3"},
     {"fingerprint": "ea166533d94e7b35", "alg_class": "commutative_op", "alg_flags": 521, "ops": 3, "novelty_score": 82.00, "collision_pct": 96, "program": "and r1, r3; and r0, r1; add r0, r3"},
-    {"fingerprint": "91d07920e43a1d70", "alg_class": "bitset_filter", "alg_flags": 578, "ops": 4, "novelty_score": 81.93, "collision_pct": 71, "program": "sub r2, r0; add r2, r1; xor r1, r2; and r0, r1"},
-    {"fingerprint": "9abdc557fc631ed8", "alg_class": "commutative_op", "alg_flags": 521, "ops": 4, "novelty_score": 81.86, "collision_pct": 96, "program": "add r0, r1; shl1 r1, r3; and r0, r3; sub r0, r1"}
+    {"fingerprint": "91d07920e43a1d70", "alg_class": "bitset_filter", "alg_flags": 578, "ops": 4, "novelty_score": 81.93, "collision_pct": 71, "program": "sub r2, r0; add r2, r1; xor r1, r2; and r0, r1"}
   ],
   "soar_gems": [
     {"name": "mul3_nomul", "verified": true, "ops": 2, "baseline_cost": 5, "map_elites_cells": 15, "program": "shl1 r3, r0; add r0, r3"},
@@ -94,5 +94,5 @@
   ],
   "cascade_bounds": {"checked":3,"elided":2,"hoisted_invariants":1},
   "expevolve": {"sketches_verified":14,"hdc_persisted":0},
-  "blake3": "5e45b4f01130bbad5a583986739dcbfe7c79bbeaa9a5fe917ca9809035bc7497"
+  "blake3": "0938d36a57dfdeccaecf713fba56070f46fef33218218a1022e19a1458ebf9dc"
 }
