@@ -159,6 +159,8 @@ async function testPackaging() {
   assert.ok(fs.existsSync(windowsSource), 'native Windows Phantom launcher source must be packaged');
   assert.match(fs.readFileSync(windowsSource, 'utf8'), /offline-formant/);
   const releaseWorkflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'release-omega.yml'), 'utf8');
+  for (const docPath of ['README.md', 'STATUS.md', 'llms.txt'])
+    assert.ok(releaseWorkflow.includes(`- '${docPath}'`), `Documentation-only push must not republish a release: ${docPath}`);
   assert.match(releaseWorkflow, /x86_64-w64-mingw32-objdump -f/);
   assert.match(releaseWorkflow, /uses:\s*android-actions\/setup-android@v4\.0\.4/);
   assert.match(releaseWorkflow, /packages:\s*platform-tools/);

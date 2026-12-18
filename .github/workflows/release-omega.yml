@@ -6,6 +6,9 @@ on:
     paths-ignore:
       - 'receipts_inbox/**'
       - 'core/soar_gems.json'
+      - 'README.md'
+      - 'STATUS.md'
+      - 'llms.txt'
   workflow_dispatch:
 
 concurrency:
