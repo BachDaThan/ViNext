@@ -14,6 +14,7 @@ typedef float    jfloat;
 typedef void    *jobject;
 typedef jobject  jclass;
 typedef jobject  jstring;
+typedef jobject  jarray;
 typedef jobject  jshortArray;
 typedef jobject  jbyteArray;
 typedef jobject  jintArray;
@@ -25,9 +26,11 @@ struct JNINativeInterface_ {
     void        (*ReleaseStringUTFChars)(JNIEnv *, jstring, const char *);
     jshortArray (*NewShortArray)(JNIEnv *, jsize);
     void        (*SetShortArrayRegion)(JNIEnv *, jshortArray, jsize, jsize, const jshort *);
+    void        (*GetShortArrayRegion)(JNIEnv *, jshortArray, jsize, jsize, jshort *);
     jbyteArray  (*NewByteArray)(JNIEnv *, jsize);
     void        (*SetByteArrayRegion)(JNIEnv *, jbyteArray, jsize, jsize, const jbyte *);
     jintArray   (*NewIntArray)(JNIEnv *, jsize);
     void        (*SetIntArrayRegion)(JNIEnv *, jintArray, jsize, jsize, const jint *);
+    jsize       (*GetArrayLength)(JNIEnv *, jarray);
 };
 #endif

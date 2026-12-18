@@ -653,7 +653,9 @@ int vn_translate_conformal(const char *utf8_text, vn_language_t source, vn_langu
     if (phrase_normalize(utf8_text, normalized, sizeof(normalized)) != 0) return VN_TRANSLATE_ERROR;
     for (size_t i = 0; i < sizeof(PHRASES) / sizeof(PHRASES[0]); i++) {
         const char *from = PHRASES[i].phrase[(unsigned)source];
-        if (strcmp(normalized, from) == 0) {
+        char normalized_from[VN_TRANSLATION_TEXT_MAX];
+        if (phrase_normalize(from, normalized_from, sizeof(normalized_from)) == 0 &&
+            strcmp(normalized, normalized_from) == 0) {
             const char *to = PHRASES[i].phrase[(unsigned)target];
             size_t n = strlen(to);
             if (n >= sizeof(result->target)) return VN_TRANSLATE_ERROR;
@@ -667,6 +669,29 @@ int vn_translate_conformal(const char *utf8_text, vn_language_t source, vn_langu
     result->translated = 0;
     result->safe_silence = 1;
     return VN_TRANSLATE_SAFE_SILENCE;
+}
+
+size_t vn_phrasebook_count(void) {
+    return sizeof(PHRASES) / sizeof(PHRASES[0]);
+}
+
+int vn_phrasebook_entry(size_t index, vn_language_t source, vn_language_t target,
+                        vn_translation_result_t *result) {
+    if (!result || index >= vn_phrasebook_count() || !language_valid(source) ||
+        !language_valid(target)) return VN_TRANSLATE_ERROR;
+    const char *from = PHRASES[index].phrase[(unsigned)source];
+    const char *to = PHRASES[index].phrase[(unsigned)target];
+    size_t from_len = strlen(from), to_len = strlen(to);
+    if (from_len >= sizeof(result->source) || to_len >= sizeof(result->target))
+        return VN_TRANSLATE_ERROR;
+    memset(result, 0, sizeof(*result));
+    memcpy(result->source, from, from_len + 1u);
+    memcpy(result->target, to, to_len + 1u);
+    result->source_language = source;
+    result->target_language = target;
+    result->translated = source != target;
+    result->conformal_confidence = result->translated ? 0.96f : 1.0f;
+    return VN_TRANSLATE_OK;
 }
 
 typedef struct {
