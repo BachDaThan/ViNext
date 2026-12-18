@@ -17,19 +17,19 @@
   },
   "anti_bloat": {"tokens_before": 120, "tokens_after": 23, "rules_extracted": 8, "saved": 97, "roundtrip_verified": true},
   "anti_bloat_distillation": {
-    "tokens_before": 181,
-    "tokens_after": 178,
+    "tokens_before": 178,
+    "tokens_after": 176,
     "rules_extracted": 2,
     "max_depth": 1,
-    "saved": 3,
+    "saved": 2,
     "roundtrip_verified": true,
-    "macros": ["G0=(shl2 r1,r0; add r0,r1)", "G1=(xor r0,r3; xor r0,r1)"]
+    "macros": ["G0=(shl2 r1,r0; add r0,r1)", "G1=(shl1 r1,r0; add r0,r1)"]
   },
-  "novelty_stats": {"steps": 25000, "unique_behaviors": 6867, "archive_size": 48},
+  "novelty_stats": {"steps": 25000, "unique_behaviors": 6703, "archive_size": 48},
   "novelty_archive": [
     {"fingerprint": "49b8d7f563ae4204", "alg_class": "bitset_filter", "alg_flags": 835, "ops": 2, "novelty_score": 86.07, "collision_pct": 62, "program": "xor r2, r1; and r0, r2"},
     {"fingerprint": "362749ed06f56c0e", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 2, "novelty_score": 85.93, "collision_pct": 96, "program": "and r0, r3; add r0, r3"},
-    {"fingerprint": "a834bfc4b1e1f9e1", "alg_class": "bitset_filter", "alg_flags": 841, "ops": 2, "novelty_score": 85.64, "collision_pct": 96, "program": "and r3, r1; and r0, r3"},
+    {"fingerprint": "a834bfc4b1e1f9e1", "alg_class": "bitset_filter", "alg_flags": 841, "ops": 2, "novelty_score": 85.64, "collision_pct": 96, "program": "and r0, r3; and r0, r1"},
     {"fingerprint": "ed02de2357b44a87", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 3, "novelty_score": 85.21, "collision_pct": 96, "program": "shl2 r2, r3; and r0, r3; xor r0, r2"},
     {"fingerprint": "7d0174f6a793fc33", "alg_class": "bitset_filter", "alg_flags": 584, "ops": 2, "novelty_score": 85.07, "collision_pct": 96, "program": "and r0, r3; and r3, r1"},
     {"fingerprint": "20f6e929c2acd750", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 3, "novelty_score": 84.86, "collision_pct": 96, "program": "and r0, r3; shl1 r2, r3; xor r0, r2"},
@@ -94,5 +94,5 @@
   ],
   "cascade_bounds": {"checked":3,"elided":2,"hoisted_invariants":1},
   "expevolve": {"sketches_verified":14,"hdc_persisted":0},
-  "blake3": "a0128a8afbd6b47fb35e4451af871ab3941c0034af04360be30b9797d44304da"
+  "blake3": "f07cd29b97a241eae575642753b43d68037c648291f904adf07da990bb645b43"
 }
