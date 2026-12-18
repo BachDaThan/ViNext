@@ -13,12 +13,12 @@ MINGW_CC  := $(shell command -v x86_64-w64-mingw32-gcc 2>/dev/null)
 
 KCOMMON := kernel.c mmu_cap.c sched_rt.c fdt.c syscall_posix.c phantom_shell.c
 
-X64_CFLAGS := -std=c11 -Os -ffreestanding -nostdlib -fno-builtin -fno-stack-protector \
-              -fno-pic -fno-pie -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -Wall -Wextra -Werror
-A64_CFLAGS := -std=c11 -Os -ffreestanding -nostdlib -fno-builtin -fno-stack-protector \
-              -mgeneral-regs-only -Wall -Wextra -Werror
-RV64_CFLAGS := -std=c11 -Os -ffreestanding -nostdlib -fno-builtin -fno-stack-protector \
-               -mcmodel=medany -Wall -Wextra -Werror
+COMMON_KFLAGS := -std=c11 -Os -ffreestanding -nostdlib -fno-builtin -fno-stack-protector \
+                 -fno-pic -fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables \
+                 -fno-tree-loop-distribute-patterns -DVINOS_FREESTANDING=1 -Wall -Wextra -Werror
+X64_CFLAGS := $(COMMON_KFLAGS) -mno-red-zone -mno-sse -mno-sse2 -mno-mmx
+A64_CFLAGS := $(COMMON_KFLAGS) -mgeneral-regs-only -mbranch-protection=none
+RV64_CFLAGS := $(COMMON_KFLAGS) -mcmodel=medany
 
 .PHONY: all clean
 
@@ -84,7 +84,7 @@ $(OUT)/ViNext-OS-arm64.img: $(MKIMAGE) $(KCOMMON) kernel.h arch/arm64/boot_arm64
 		done; \
 		$(ARM64_CC) $(A64_CFLAGS) -c arch/arm64/boot_arm64.S -o $(OUT)/arm64/boot_arm64.o && \
 		$(ARM64_CC) $(A64_CFLAGS) -c arch/arm64/gic.c -o $(OUT)/arm64/gic.o && \
-		$(ARM64_LD) -nostdlib -z noexecstack -T arch/arm64/linker_arm64.ld $(OUT)/arm64/boot_arm64.o $(OUT)/arm64/gic.o $(patsubst %.c,$(OUT)/arm64/%.o,$(KCOMMON)) -o $(OUT)/vinext_os_arm64.elf && \
+		$(ARM64_LD) -nostdlib -z noexecstack -z max-page-size=4096 -T arch/arm64/linker_arm64.ld $(OUT)/arm64/boot_arm64.o $(OUT)/arm64/gic.o $(patsubst %.c,$(OUT)/arm64/%.o,$(KCOMMON)) -o $(OUT)/vinext_os_arm64.elf && \
 		$(ARM64_OC) -O binary $(OUT)/vinext_os_arm64.elf $(OUT)/vinext_os_arm64.bin && \
 		$(MKIMAGE) arm64 $@ --bin $(OUT)/vinext_os_arm64.bin; \
 	else \

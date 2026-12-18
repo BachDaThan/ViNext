@@ -7,8 +7,10 @@ SECTIONS {
         *(.text*)
     }
     .rodata ALIGN(4096) : { *(.rodata*) }
+    .data.rel.ro ALIGN(4096) : { *(.data.rel.ro*) }
+    .got ALIGN(8) : { *(.got*) }
     .data ALIGN(4096) : { *(.data*) }
-    . = ALIGN(16);
+    . = ALIGN(4096);
     __bss_start = .;
     .bss (NOLOAD) : {
         *(COMMON)

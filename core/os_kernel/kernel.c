@@ -18,6 +18,46 @@ void *kmemcpy(void *dst, const void *src, size_t n) {
     return dst;
 }
 
+#ifdef VINOS_FREESTANDING
+/* Freestanding GCC/Clang (notably AArch64 -mgeneral-regs-only) may emit implicit calls
+ * to memset/memcpy/memmove/memcmp for aggregate copies/zeroing even under -fno-builtin.
+ * Compiled with -fno-tree-loop-distribute-patterns so these never recurse into themselves.
+ */
+void *memset(void *dst, int c, size_t n) {
+    volatile uint8_t *p = (volatile uint8_t *)dst;
+    uint8_t v = (uint8_t)c;
+    for (size_t i = 0; i < n; i++) p[i] = v;
+    return dst;
+}
+
+void *memcpy(void *dst, const void *src, size_t n) {
+    volatile uint8_t *d = (volatile uint8_t *)dst;
+    const volatile uint8_t *s = (const volatile uint8_t *)src;
+    for (size_t i = 0; i < n; i++) d[i] = s[i];
+    return dst;
+}
+
+void *memmove(void *dst, const void *src, size_t n) {
+    volatile uint8_t *d = (volatile uint8_t *)dst;
+    const volatile uint8_t *s = (const volatile uint8_t *)src;
+    if ((uintptr_t)d < (uintptr_t)s) {
+        for (size_t i = 0; i < n; i++) d[i] = s[i];
+    } else {
+        for (size_t i = n; i > 0; i--) d[i - 1u] = s[i - 1u];
+    }
+    return dst;
+}
+
+int memcmp(const void *a, const void *b, size_t n) {
+    const uint8_t *x = (const uint8_t *)a;
+    const uint8_t *y = (const uint8_t *)b;
+    for (size_t i = 0; i < n; i++) {
+        if (x[i] != y[i]) return (int)x[i] - (int)y[i];
+    }
+    return 0;
+}
+#endif
+
 size_t kstrlen(const char *s) {
     size_t n = 0;
     if (!s) return 0;

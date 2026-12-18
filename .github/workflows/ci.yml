@@ -38,18 +38,22 @@ jobs:
 
       - name: Cross-compile ARMv7, ARM64, Windows PE32+ + QEMU OS & Digital Twin boot
         run: |
+          set -o pipefail
           sudo apt-get update -qq
           sudo apt-get install -y -qq gcc-arm-linux-gnueabihf libc6-armhf-cross gcc-aarch64-linux-gnu qemu-user qemu-system-x86 qemu-system-arm gcc-mingw-w64-x86-64
-          make -C targets/firmware/phicomm_r1 ARCH=armhf OUT="$(pwd)/build/vinext-r1-armhf"
+          make -C targets/firmware/phicomm_r1 ARCH=armhf OUT="$(pwd)/build/vinext-r1-armhf" 2>&1 | tee -a build/ci_report.txt
           file build/vinext-r1-armhf
-          make -C core/os_kernel clean all
-          ls -lh build/os/
+          make -C core/os_kernel clean all 2>&1 | tee -a build/ci_report.txt
+          ls -lh build/os/ | tee -a build/ci_report.txt
           x86_64-w64-mingw32-gcc -O2 -s -x c - -o build/vinext_win_test.exe <<'EOF'
           #include <stdio.h>
           int main(void) { puts("{\"version\":\"8.0.0\",\"os\":\"windows\"}"); return 0; }
           EOF
           file build/vinext_win_test.exe
-          bash scripts/digital_twin.sh --out build/digital_twin_report.json
+          if ! bash scripts/digital_twin.sh --out build/digital_twin_report.json 2>&1 | tee -a build/ci_report.txt; then
+            { echo "=== qemu_x64.log ==="; cat build/qemu_x64.log 2>/dev/null || true; echo "=== qemu_arm64.log ==="; cat build/qemu_arm64.log 2>/dev/null || true; } | tee -a build/ci_report.txt
+            exit 1
+          fi
           cat build/digital_twin_report.json
           node -e '
             const d = JSON.parse(require("fs").readFileSync("build/digital_twin_report.json","utf8"));

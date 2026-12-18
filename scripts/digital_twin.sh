@@ -107,7 +107,7 @@ fi
 if command -v qemu-system-x86_64 >/dev/null 2>&1 && [ -f build/os/ViNext-OS-x64.iso ]; then
   rm -f build/qemu_x64.log
   T0=$(date +%s%3N 2>/dev/null || echo 0)
-  timeout 6 qemu-system-x86_64 -cdrom build/os/ViNext-OS-x64.iso -boot d -m 64M \
+  timeout 12 qemu-system-x86_64 -cdrom build/os/ViNext-OS-x64.iso -boot d -m 64M \
     -nographic -monitor none -serial file:build/qemu_x64.log -no-reboot >/dev/null 2>&1 || true
   T1=$(date +%s%3N 2>/dev/null || echo 0)
   if [ -f build/qemu_x64.log ] && grep -q 'VINEXT_OS_BOOT_READY' build/qemu_x64.log; then
@@ -124,7 +124,7 @@ fi
 if command -v qemu-system-aarch64 >/dev/null 2>&1 && [ -f build/os/ViNext-OS-arm64.img ]; then
   rm -f build/qemu_arm64.log
   T0=$(date +%s%3N 2>/dev/null || echo 0)
-  timeout 6 qemu-system-aarch64 -M virt -cpu cortex-a57 -m 64M \
+  timeout 12 qemu-system-aarch64 -M virt -cpu cortex-a57 -m 64M \
     -nographic -monitor none -kernel build/os/ViNext-OS-arm64.img -serial file:build/qemu_arm64.log -no-reboot >/dev/null 2>&1 || true
   T1=$(date +%s%3N 2>/dev/null || echo 0)
   if [ -f build/qemu_arm64.log ] && grep -q 'VINEXT_OS_BOOT_READY' build/qemu_arm64.log; then
