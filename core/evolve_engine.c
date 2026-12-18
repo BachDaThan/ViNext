@@ -620,7 +620,7 @@ int main(int argc, char **argv) {
                 if (!gem_ok[t]) continue;
                 char sketch[320];
                 snprintf(sketch, sizeof(sketch),
-                         "expevolve_sketch task=%s ops=%d base=%d pattern=\"%s\" proof=diff_exhaustive_64",
+                         "expevolve_sketch task=%.32s ops=%d base=%d pattern=\"%.127s\" proof=diff_exhaustive_64",
                          tasks[t].name, gem_cost[t], tasks[t].base_cost, gem_asm[t]);
                 if (hdcmem_remember(&hdb, MEM_FACT, sketch, NULL) == 0) hdc_stored++;
             }
