@@ -148,7 +148,11 @@ async function testPackaging() {
   assert.match(launcherGradle, /manifest\.srcFile\("AndroidManifest\.xml"\)/);
   assert.doesNotMatch(launcherGradle, /java\.srcDir\("\."\)/);
   assert.doesNotMatch(launcherGradle, /java\.include/);
+  assert.match(launcherGradle, /buildToolsVersion\s*=\s*"35\.0\.0"/);
   assert.match(launcherGradle, /ndkVersion\s*=\s*"26\.3\.11579264"/);
+  assert.match(launcherGradle, /providers\.gradleProperty\("vinextVersionCode"\)/);
+  assert.match(launcherGradle, /versionCode\s*=\s*releaseVersionCode/);
+  assert.match(launcherCmake, /-Wl,-z,max-page-size=16384/);
   for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'])
     assert.ok(launcherGradle.includes(`"${abi}"`), `Android release ABI missing: ${abi}`);
   const windowsSource = path.join(launcherRoot, 'pc', 'vinext_windows_launcher.c');
@@ -159,7 +163,7 @@ async function testPackaging() {
   assert.match(releaseWorkflow, /uses:\s*android-actions\/setup-android@v4\.0\.4/);
   assert.match(releaseWorkflow, /packages:\s*platform-tools/);
   assert.doesNotMatch(releaseWorkflow, /packages:\s*tools(?:\s|$)/);
-  assert.match(releaseWorkflow, /Build required Android Launcher APK/);
+  assert.match(releaseWorkflow, /Build required signed Android Launcher APK/);
   assert.ok(releaseWorkflow.includes('scripts/build_android_launcher.sh'));
   const androidBuildScript = fs.readFileSync(path.join(ROOT, 'scripts', 'build_android_launcher.sh'), 'utf8');
   assert.match(androidBuildScript, /gradle --no-daemon clean assembleRelease --stacktrace --console=plain/);
@@ -168,10 +172,31 @@ async function testPackaging() {
   assert.match(androidBuildScript, /Gradle failure summary/);
   assert.match(androidBuildScript, /Compiler\/dependency error lines/);
   assert.ok(androidBuildScript.includes('lib/$ABI/libvinext.so'));
+  for (const secret of [
+    'ANDROID_KEYSTORE_BASE64', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD',
+  ]) assert.ok(androidBuildScript.includes(secret), `Android signing secret handling missing: ${secret}`);
+  assert.match(androidBuildScript, /keytool -genkeypair -noprompt/);
+  assert.match(androidBuildScript, /"\$APKSIGNER" sign/);
+  assert.match(androidBuildScript, /verify --verbose --print-certs/);
+  assert.match(androidBuildScript, /one-run fallback/);
+  assert.match(androidBuildScript, /cannot support in-place future OTA upgrades/);
+  assert.match(androidBuildScript, /"\$ZIPALIGN" -c -P 16 -v 4/);
+  assert.match(androidBuildScript, /PT_LOAD alignment/);
+  for (const secret of [
+    'ANDROID_KEYSTORE_BASE64', 'ANDROID_KEYSTORE_PASSWORD', 'ANDROID_KEY_ALIAS', 'ANDROID_KEY_PASSWORD',
+  ]) assert.ok(releaseWorkflow.includes(`secrets.${secret}`), `Release workflow does not pass ${secret}`);
+  assert.match(releaseWorkflow, /ORG_GRADLE_PROJECT_vinextVersionCode/);
+  assert.match(releaseWorkflow, /native_pe32plus_relocated/);
+  const windowsLauncherSource = fs.readFileSync(path.join(ROOT, 'targets', 'vinext_windows_launcher.c'), 'utf8');
+  assert.match(windowsLauncherSource, /int wmain\(/);
+  assert.match(windowsLauncherSource, /WideCharToMultiByte\(CP_UTF8/);
+  assert.match(windowsLauncherSource, /UINT32_MAX \/ block_align/);
   const ciWorkflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
   assert.ok(ciWorkflow.includes('Android Launcher APK (4 ABIs)'));
   assert.ok(ciWorkflow.includes("if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'"));
   assert.ok(ciWorkflow.includes('scripts/build_android_launcher.sh'));
+  assert.match(ciWorkflow, /build-tools;35\.0\.0/);
+  assert.match(ciWorkflow, /ANDROID_BUILD_TOOLS_VERSION=35\.0\.0/);
   assert.match(ciWorkflow, /android-launcher-project/);
   const androidSources = [...launcherCmake.matchAll(/\$\{VINEXT_ROOT\}\/([^\s)"]+\.c)/g)]
     .map(([, source]) => path.join(launcherSharedRoot, source));
