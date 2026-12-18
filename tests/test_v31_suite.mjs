@@ -103,6 +103,8 @@ async function testPackaging() {
     const androidRoot = path.join(platformRoot, 'android');
     const iosRoot = path.join(platformRoot, 'ios');
     const sharedRoot = path.join(platformRoot, 'shared');
+    const androidKotlinRoot = path.join(androidRoot, 'src', 'main', 'java', 'ai', 'vinext');
+    assert.ok(fs.existsSync(path.join(androidKotlinRoot, 'ViNextBridge.kt')));
     assert.ok(fs.existsSync(path.join(sharedRoot, 'targets', 'phantom_reality.h')));
     assert.ok(fs.existsSync(path.join(sharedRoot, 'targets', 'phantom_language.c')));
     const cmakeText = fs.readFileSync(path.join(androidRoot, 'CMakeLists.txt'), 'utf8');
@@ -138,13 +140,14 @@ async function testPackaging() {
   const launcherGradle = fs.readFileSync(path.join(launcherAndroidRoot, 'build.gradle.kts'), 'utf8');
   const launcherSettings = fs.readFileSync(path.join(launcherAndroidRoot, 'settings.gradle.kts'), 'utf8');
   assert.ok(fs.existsSync(path.join(launcherAndroidRoot, 'AndroidManifest.xml')));
-  assert.ok(fs.existsSync(path.join(launcherAndroidRoot, 'PhantomLauncherActivity.kt')));
-  assert.ok(fs.existsSync(path.join(launcherAndroidRoot, 'ViNextBridge.kt')));
+  const launcherKotlinRoot = path.join(launcherAndroidRoot, 'src', 'main', 'java', 'ai', 'vinext');
+  assert.ok(fs.existsSync(path.join(launcherKotlinRoot, 'PhantomLauncherActivity.kt')));
+  assert.ok(fs.existsSync(path.join(launcherKotlinRoot, 'ViNextBridge.kt')));
   assert.match(launcherSettings, /google\(\)/);
   assert.match(launcherSettings, /gradlePluginPortal\(\)/);
   assert.match(launcherGradle, /manifest\.srcFile\("AndroidManifest\.xml"\)/);
-  assert.match(launcherGradle, /java\.srcDir\("\."\)/);
-  assert.match(launcherGradle, /java\.include\("\*\.kt"\)/);
+  assert.doesNotMatch(launcherGradle, /java\.srcDir\("\."\)/);
+  assert.doesNotMatch(launcherGradle, /java\.include/);
   assert.match(launcherGradle, /ndkVersion\s*=\s*"26\.3\.11579264"/);
   for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'])
     assert.ok(launcherGradle.includes(`"${abi}"`), `Android release ABI missing: ${abi}`);
@@ -157,8 +160,19 @@ async function testPackaging() {
   assert.match(releaseWorkflow, /packages:\s*platform-tools/);
   assert.doesNotMatch(releaseWorkflow, /packages:\s*tools(?:\s|$)/);
   assert.match(releaseWorkflow, /Build required Android Launcher APK/);
-  assert.match(releaseWorkflow, /assembleRelease/);
-  assert.match(releaseWorkflow, /unzip -Z1/);
+  assert.ok(releaseWorkflow.includes('scripts/build_android_launcher.sh'));
+  const androidBuildScript = fs.readFileSync(path.join(ROOT, 'scripts', 'build_android_launcher.sh'), 'utf8');
+  assert.match(androidBuildScript, /gradle --no-daemon clean assembleRelease --stacktrace --console=plain/);
+  assert.match(androidBuildScript, /unzip -Z1/);
+  assert.match(androidBuildScript, /::error title=/);
+  assert.match(androidBuildScript, /Gradle failure summary/);
+  assert.match(androidBuildScript, /Compiler\/dependency error lines/);
+  assert.ok(androidBuildScript.includes('lib/$ABI/libvinext.so'));
+  const ciWorkflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+  assert.ok(ciWorkflow.includes('Android Launcher APK (4 ABIs)'));
+  assert.ok(ciWorkflow.includes("if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'"));
+  assert.ok(ciWorkflow.includes('scripts/build_android_launcher.sh'));
+  assert.match(ciWorkflow, /android-launcher-project/);
   const androidSources = [...launcherCmake.matchAll(/\$\{VINEXT_ROOT\}\/([^\s)"]+\.c)/g)]
     .map(([, source]) => path.join(launcherSharedRoot, source));
   assert.ok(androidSources.length > 0, 'packaged Android CMake source list must not be empty');

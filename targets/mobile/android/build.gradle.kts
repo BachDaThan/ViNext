@@ -18,8 +18,6 @@ android {
     sourceSets {
         getByName("main") {
             manifest.srcFile("AndroidManifest.xml")
-            java.srcDir(".")
-            java.include("*.kt")
         }
     }
     externalNativeBuild {
