@@ -153,6 +153,9 @@ async function testPackaging() {
   assert.match(fs.readFileSync(windowsSource, 'utf8'), /offline-formant/);
   const releaseWorkflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'release-omega.yml'), 'utf8');
   assert.match(releaseWorkflow, /x86_64-w64-mingw32-objdump -f/);
+  assert.match(releaseWorkflow, /uses:\s*android-actions\/setup-android@v4\.0\.4/);
+  assert.match(releaseWorkflow, /packages:\s*platform-tools/);
+  assert.doesNotMatch(releaseWorkflow, /packages:\s*tools(?:\s|$)/);
   assert.match(releaseWorkflow, /Build required Android Launcher APK/);
   assert.match(releaseWorkflow, /assembleRelease/);
   assert.match(releaseWorkflow, /unzip -Z1/);
