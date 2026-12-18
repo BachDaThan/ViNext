@@ -67,19 +67,17 @@ pm32_entry:
     movl $0x00100000, %eax
     movl %eax, %cr3
 
-    /* Enable Long Mode (EFER.LME = bit 8) + No-Execute (EFER.NXE = bit 11) */
+    /* Enable Long Mode (EFER.LME = bit 8); identity map sets no NX bit */
     movl $0xC0000080, %ecx
     rdmsr
-    orl  $((1 << 8) | (1 << 11)), %eax
+    orl  $(1 << 8), %eax
     wrmsr
 
-    /* Enable Paging (CR0.PG = bit 31) */
+    /* Load 64-bit GDT before enabling Paging (CR0.PG = bit 31), then enter Long Mode */
+    lgdt gdt64_desc
     movl %cr0, %eax
     orl  $(1 << 31), %eax
     movl %eax, %cr0
-
-    /* Load 64-bit GDT and far jump into Long Mode */
-    lgdt gdt64_desc
     ljmp $0x08, $lm64_entry
 
 .code64

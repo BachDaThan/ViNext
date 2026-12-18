@@ -105,15 +105,16 @@ fi
 
 # 5. ViNext-OS v8.0 Edition 1 — Real Bare-Metal x86-64 ISO boot under QEMU
 if command -v qemu-system-x86_64 >/dev/null 2>&1 && [ -f build/os/ViNext-OS-x64.iso ]; then
-  rm -f build/qemu_x64.log
+  rm -f build/qemu_x64.log build/qemu_x64_dbg.log
   T0=$(date +%s%3N 2>/dev/null || echo 0)
-  timeout 12 qemu-system-x86_64 -cdrom build/os/ViNext-OS-x64.iso -boot d -m 64M \
-    -nographic -monitor none -serial file:build/qemu_x64.log -no-reboot >/dev/null 2>&1 || true
+  timeout 12 qemu-system-x86_64 -cdrom build/os/ViNext-OS-x64.iso -boot d -m 64M -nic none \
+    -nographic -monitor none -serial file:build/qemu_x64.log -no-reboot \
+    -d cpu_reset,guest_errors -D build/qemu_x64_dbg.log >/dev/null 2>&1 || true
   T1=$(date +%s%3N 2>/dev/null || echo 0)
   if [ -f build/qemu_x64.log ] && grep -q 'VINEXT_OS_BOOT_READY' build/qemu_x64.log; then
     add_entry "vinext-os-x64-qemu" "x86_64" "qemu-sys-x64" "pass" "ElTorito ISO booted to Phantom Launcher (window=$((T1-T0))ms)"
   else
-    add_entry "vinext-os-x64-qemu" "x86_64" "qemu-sys-x64" "fail" "VINEXT_OS_BOOT_READY missing in build/qemu_x64.log"
+    add_entry "vinext-os-x64-qemu" "x86_64" "qemu-sys-x64" "fail" "VINEXT_OS_BOOT_READY missing in build/qemu_x64.log (window=$((T1-T0))ms)"
     FAIL=1
   fi
 else

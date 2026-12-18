@@ -31,12 +31,16 @@ static inline void io_wait(void) { outb(0x80, 0); }
 
 /* ---- 16550 Serial Console (COM1 115200 8N1) ---- */
 static void com1_init(void) {
+    /* Let firmware's last serial bytes finish transmitting before FIFO reset */
+    for (uint32_t spin = 0; spin < 100000u; spin++) {
+        if ((inb(COM1_PORT + 5) & 0x60u) == 0x60u) break;
+    }
     outb(COM1_PORT + 1, 0x00); /* disable interrupts */
     outb(COM1_PORT + 3, 0x80); /* DLAB = 1 */
     outb(COM1_PORT + 0, 0x01); /* divisor 1 -> 115200 baud */
     outb(COM1_PORT + 1, 0x00);
     outb(COM1_PORT + 3, 0x03); /* 8N1 */
-    outb(COM1_PORT + 2, 0xC7); /* enable & clear FIFO */
+    outb(COM1_PORT + 2, 0x07); /* enable & clear 16550 FIFO */
     outb(COM1_PORT + 4, 0x03); /* DTR + RTS */
 }
 
@@ -129,8 +133,10 @@ static uint32_t lapic_enable(void) {
     __asm__ volatile ("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
     if (!(edx & (1u << 9))) return 0u; /* no on-chip APIC */
     uint64_t apic_msr = rdmsr(0x1Bu);
-    apic_msr |= (1ULL << 11); /* global enable */
-    wrmsr(0x1Bu, apic_msr);
+    if (!(apic_msr & (1ULL << 11))) {
+        apic_msr |= (1ULL << 11); /* global enable */
+        wrmsr(0x1Bu, apic_msr);
+    }
     uint64_t base = apic_msr & 0xFFFFF000ULL;
     if (base < 0x40000000ULL) {
         /* Set Spurious Interrupt Vector Register (0xF0) = 0x1FF (enable + vec 255) */
@@ -140,8 +146,16 @@ static uint32_t lapic_enable(void) {
     return 1u;
 }
 
+static void com1_puts_raw(const char *s) {
+    while (*s) com1_putc(*s++);
+}
+
+static void com1_put_hex(uint64_t v) {
+    static const char hx[] = "0123456789abcdef";
+    for (int sh = 60; sh >= 0; sh -= 4) com1_putc(hx[(v >> sh) & 0xFu]);
+}
+
 void x64_isr_handler(uint64_t vec, uint64_t err_code) {
-    (void)err_code;
     if (vec == 32ULL) {
         g_irq0_ticks++;
         outb(0x20, 0x20); /* EOI to master PIC */
@@ -150,6 +164,11 @@ void x64_isr_handler(uint64_t vec, uint64_t err_code) {
     if (vec == 255ULL) return;
     g_exceptions++;
     if (vec == 3ULL) return; /* #BP debug trap returns safely */
+    com1_puts_raw("\r\n[x64-exc] vec=0x");
+    com1_put_hex(vec);
+    com1_puts_raw(" err=0x");
+    com1_put_hex(err_code);
+    com1_puts_raw("\r\n");
     for (;;) __asm__ volatile ("cli; hlt");
 }
 
@@ -176,7 +195,7 @@ static uint64_t x64_read_us(void) {
 }
 
 static void x64_halt_once(void) {
-    __asm__ volatile ("hlt");
+    __asm__ volatile ("sti; hlt");
 }
 
 static kpt_page_t g_pt_pool[VINOS_MAX_PT_PAGES] __attribute__((aligned(4096)));
@@ -185,11 +204,11 @@ void kmain_x64(uint32_t magic, uint64_t mb_info) {
     (void)mb_info;
     g_tsc0 = rdtsc();
     com1_init();
+    com1_puts_raw("\r\n");
     vga_clear(0x07);
     idt_init();
     pic_remap_10khz_pit();
     uint32_t apic_ok = lapic_enable();
-    __asm__ volatile ("sti");
 
     kplatform_t plat;
     kmemset(&plat, 0, sizeof(plat));

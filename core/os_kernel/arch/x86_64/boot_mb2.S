@@ -60,14 +60,13 @@ _start_mb2:
 
     movl $0xC0000080, %ecx
     rdmsr
-    orl  $((1 << 8) | (1 << 11)), %eax
+    orl  $(1 << 8), %eax
     wrmsr
 
+    lgdt mb_gdt64_desc
     movl %cr0, %eax
     orl  $(1 << 31), %eax
     movl %eax, %cr0
-
-    lgdt mb_gdt64_desc
     ljmp $0x08, $mb_lm64
 
 .code64
