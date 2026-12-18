@@ -144,7 +144,7 @@ async function testPackaging() {
   assert.match(launcherSettings, /gradlePluginPortal\(\)/);
   assert.match(launcherGradle, /manifest\.srcFile\("AndroidManifest\.xml"\)/);
   assert.match(launcherGradle, /java\.srcDir\("\."\)/);
-  assert.match(launcherGradle, /java\.include\("\*\.kt"\)/);
+  assert.doesNotMatch(launcherGradle, /java\.include/);
   assert.match(launcherGradle, /ndkVersion\s*=\s*"26\.3\.11579264"/);
   for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'])
     assert.ok(launcherGradle.includes(`"${abi}"`), `Android release ABI missing: ${abi}`);

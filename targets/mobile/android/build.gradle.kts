@@ -19,7 +19,6 @@ android {
         getByName("main") {
             manifest.srcFile("AndroidManifest.xml")
             java.srcDir(".")
-            java.include("*.kt")
         }
     }
     externalNativeBuild {
