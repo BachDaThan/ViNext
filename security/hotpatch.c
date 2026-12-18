@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "hotpatch.h"
+#include "../compression/compression.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -351,4 +352,183 @@ void vn_hotpatch_slot_free(vn_hotpatch_slot_t *slot) {
     if (slot->prev_page) munmap(slot->prev_page, slot->prev_size);
 #endif
     memset(slot, 0, sizeof(*slot));
+}
+
+/* ---- ViNext v6.0 Omega: Binary Differential Delta OTA (COPY/ADD + LZ77+rANS + SLH-DSA) ---- */
+static void d_put32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+static uint32_t d_get32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static uint32_t d_hash4(const uint8_t *p) {
+    uint32_t v = d_get32(p);
+    return (v * 2654435761u) >> 18; /* 14-bit table (16384 slots) */
+}
+
+static void delta_hdr_msg(const vn_delta_hdr_t *h, uint8_t msg[116]) {
+    d_put32(msg + 0, h->magic);
+    d_put32(msg + 4, h->version);
+    d_put32(msg + 8, h->base_len);
+    d_put32(msg + 12, h->target_len);
+    d_put32(msg + 16, h->ops_comp_len);
+    memcpy(msg + 20, h->base_sha3, 32);
+    memcpy(msg + 52, h->target_sha3, 32);
+    memcpy(msg + 84, h->ops_sha3, 32);
+}
+
+static int ct_eq32(const uint8_t a[32], const uint8_t b[32]) {
+    uint8_t d = 0;
+    for (int i = 0; i < 32; i++) d |= (uint8_t)(a[i] ^ b[i]);
+    return d == 0;
+}
+
+size_t vn_delta_encode(const uint8_t *base, size_t base_len,
+                       const uint8_t *target, size_t target_len,
+                       uint8_t *ops_comp_out, size_t ops_cap,
+                       vn_delta_hdr_t *hdr_out) {
+    if ((!base && base_len > 0) || (!target && target_len > 0) || !ops_comp_out || !hdr_out) return 0;
+    if (base_len > 16u * 1024u * 1024u || target_len > 16u * 1024u * 1024u) return 0;
+
+    enum { HT_SZ = 16384, MIN_MATCH = 8 };
+    int32_t *ht = (int32_t *)malloc(HT_SZ * sizeof(int32_t));
+    size_t raw_cap = target_len * 2u + 64u;
+    uint8_t *raw = (uint8_t *)malloc(raw_cap);
+    if (!ht || !raw) { free(ht); free(raw); return 0; }
+    for (int i = 0; i < HT_SZ; i++) ht[i] = -1;
+    for (size_t i = 0; i + 4 <= base_len; i++) {
+        ht[d_hash4(base + i)] = (int32_t)i;
+    }
+
+    size_t rp = 0;
+    size_t tp = 0;
+    size_t lit_start = 0;
+    while (tp < target_len) {
+        size_t best_off = 0, best_len = 0;
+        /* Fast same-offset alignment check (catches small in-place binary edits cleanly) */
+        if (tp < base_len && base[tp] == target[tp]) {
+            size_t l = 0;
+            while (tp + l < base_len && tp + l < target_len && base[tp + l] == target[tp + l]) l++;
+            if (l >= MIN_MATCH) { best_off = tp; best_len = l; }
+        }
+        /* Rolling 4-byte hash lookup for shifted copies */
+        if (best_len < MIN_MATCH && tp + 4 <= target_len) {
+            int32_t cand = ht[d_hash4(target + tp)];
+            if (cand >= 0) {
+                size_t co = (size_t)cand;
+                size_t l = 0;
+                while (co + l < base_len && tp + l < target_len && base[co + l] == target[tp + l]) l++;
+                if (l >= MIN_MATCH) { best_off = co; best_len = l; }
+            }
+        }
+        if (best_len >= MIN_MATCH) {
+            if (tp > lit_start) {
+                size_t ll = tp - lit_start;
+                if (rp + 5 + ll > raw_cap) { free(ht); free(raw); return 0; }
+                raw[rp++] = 1u; /* ADD */
+                d_put32(raw + rp, (uint32_t)ll); rp += 4;
+                memcpy(raw + rp, target + lit_start, ll); rp += ll;
+            }
+            if (rp + 9 > raw_cap) { free(ht); free(raw); return 0; }
+            raw[rp++] = 2u; /* COPY */
+            d_put32(raw + rp, (uint32_t)best_off); rp += 4;
+            d_put32(raw + rp, (uint32_t)best_len); rp += 4;
+            tp += best_len;
+            lit_start = tp;
+        } else {
+            tp++;
+        }
+    }
+    if (tp > lit_start) {
+        size_t ll = tp - lit_start;
+        if (rp + 5 + ll > raw_cap) { free(ht); free(raw); return 0; }
+        raw[rp++] = 1u; /* ADD */
+        d_put32(raw + rp, (uint32_t)ll); rp += 4;
+        memcpy(raw + rp, target + lit_start, ll); rp += ll;
+    }
+
+    size_t clen = lz77_rans_compress(raw, rp, ops_comp_out, ops_cap, NULL);
+    free(ht);
+    free(raw);
+    if (clen == 0) return 0;
+
+    memset(hdr_out, 0, sizeof(*hdr_out));
+    hdr_out->magic = VN_DELTA_MAGIC;
+    hdr_out->version = 1u;
+    hdr_out->base_len = (uint32_t)base_len;
+    hdr_out->target_len = (uint32_t)target_len;
+    hdr_out->ops_comp_len = (uint32_t)clen;
+    sha3_256(base, base_len, hdr_out->base_sha3);
+    sha3_256(target, target_len, hdr_out->target_sha3);
+    sha3_256(ops_comp_out, clen, hdr_out->ops_sha3);
+    return clen;
+}
+
+int vn_delta_sign(vn_delta_hdr_t *hdr, const slh_sk_t *sk) {
+    if (!hdr || !sk || hdr->magic != VN_DELTA_MAGIC) return -1;
+    uint8_t msg[116];
+    delta_hdr_msg(hdr, msg);
+    return slh_sign(sk, NULL, msg, sizeof(msg), &hdr->sig);
+}
+
+int vn_delta_verify_apply(const vn_delta_hdr_t *hdr, const slh_pk_t *pk,
+                          const uint8_t *base, size_t base_len,
+                          const uint8_t *ops_comp, size_t ops_comp_len,
+                          uint8_t *target_out, size_t target_cap) {
+    if (!hdr || !pk || !ops_comp || (!base && base_len > 0) || !target_out) return -1;
+    if (hdr->magic != VN_DELTA_MAGIC || hdr->version != 1u) return -2;
+    if (hdr->base_len != base_len || hdr->ops_comp_len != ops_comp_len) return -2;
+    if (hdr->target_len > target_cap || hdr->target_len > 16u * 1024u * 1024u) return -2;
+
+    uint8_t msg[116];
+    delta_hdr_msg(hdr, msg);
+    if (slh_verify(pk, msg, sizeof(msg), &hdr->sig) != 1) return -3;
+
+    uint8_t h_base[32], h_ops[32];
+    sha3_256(base, base_len, h_base);
+    sha3_256(ops_comp, ops_comp_len, h_ops);
+    if (!ct_eq32(h_base, hdr->base_sha3) || !ct_eq32(h_ops, hdr->ops_sha3)) return -4;
+
+    size_t raw_cap = (size_t)hdr->target_len * 2u + 64u;
+    uint8_t *raw = (uint8_t *)malloc(raw_cap);
+    uint8_t *stage = (uint8_t *)malloc((size_t)hdr->target_len + 1u);
+    if (!raw || !stage) { free(raw); free(stage); return -5; }
+
+    size_t rlen = lz77_rans_decompress(ops_comp, ops_comp_len, raw, raw_cap);
+    if (rlen == 0 && hdr->target_len > 0) { free(raw); free(stage); return -6; }
+
+    size_t rp = 0, op = 0;
+    while (rp < rlen) {
+        uint8_t tag = raw[rp++];
+        if (tag == 1u) {
+            if (rp + 4 > rlen) { free(raw); free(stage); return -7; }
+            uint32_t ll = d_get32(raw + rp); rp += 4;
+            if (rp + ll > rlen || op + ll > hdr->target_len) { free(raw); free(stage); return -7; }
+            memcpy(stage + op, raw + rp, ll);
+            rp += ll; op += ll;
+        } else if (tag == 2u) {
+            if (rp + 8 > rlen) { free(raw); free(stage); return -7; }
+            uint32_t off = d_get32(raw + rp); rp += 4;
+            uint32_t cl = d_get32(raw + rp); rp += 4;
+            if ((uint64_t)off + (uint64_t)cl > base_len || op + cl > hdr->target_len) {
+                free(raw); free(stage); return -7;
+            }
+            memcpy(stage + op, base + off, cl);
+            op += cl;
+        } else {
+            free(raw); free(stage); return -7;
+        }
+    }
+    free(raw);
+    if (op != hdr->target_len) { free(stage); return -8; }
+
+    uint8_t h_tgt[32];
+    sha3_256(stage, op, h_tgt);
+    if (!ct_eq32(h_tgt, hdr->target_sha3)) { free(stage); return -9; }
+
+    /* Atomic commit only after every cryptographic & structural check passes */
+    if (op > 0) memcpy(target_out, stage, op);
+    free(stage);
+    return 0;
 }

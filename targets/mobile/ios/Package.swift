@@ -7,6 +7,6 @@ let package = Package(
     products: [.library(name: "ViNextKit", targets: ["ViNextKit"])],
     targets: [
         .target(name: "CViNext", path: ".", sources: ["vinext_ios.c"], publicHeadersPath: ".", cSettings: [.unsafeFlags(["-std=c11", "-O2"])]),
-        .target(name: "ViNextKit", dependencies: ["CViNext"], path: ".", sources: ["ViNextKit.swift"])
+        .target(name: "ViNextKit", dependencies: ["CViNext"], path: ".", sources: ["ViNextKit.swift", "PhantomLauncher.swift"])
     ]
 )

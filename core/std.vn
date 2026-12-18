@@ -905,3 +905,215 @@ fn bang_dat(m: Map, k: i64, v: i64) { map_set(m, k, v); }
 fn bang_lay(m: Map, k: i64, d: i64) -> i64 { return map_get(m, k, d); }
 fn tep_ghi(p: i64, s: Str) -> i64 { return file_write_str(p, s); }
 fn tep_doc(p: i64) -> Str { return file_read_all(p); }
+
+// ============================================================================
+// ViNext v6.0 Omega — Zero-Libc Self-Hosted Runtime Primitives
+//   1. Handle-based Zero-Fragmentation Compacting Arena (vna_*)
+//   2. Static-Slot Kolmogorov Page Cache (kpage_*)
+//   3. SEAL-BitNet Q10 Mul-Free Ternary STE Update (seal_trit_step_q10)
+// ============================================================================
+
+const VNA_MAX_SLOTS = 64;
+const VNA_HDR_BYTES = 48; // pool(0), cap(8), bump(16), live(24), compactions(32), count(40)
+const VNA_SLOT_SZ   = 32; // off(0), sz(8), aligned(16), alive(24)
+
+fn vna_init(cap: i64) -> i64 {
+    let aligned_cap = (cap + 7) & (~7);
+    let meta = mem_alloc(VNA_HDR_BYTES + VNA_MAX_SLOTS * VNA_SLOT_SZ);
+    let pool = mem_alloc(aligned_cap);
+    mem_zero(meta, VNA_HDR_BYTES + VNA_MAX_SLOTS * VNA_SLOT_SZ);
+    store64(meta + 0, pool);
+    store64(meta + 8, aligned_cap);
+    return meta;
+}
+
+fn vna_slot_ptr(a: i64, idx: i64) -> i64 {
+    return a + VNA_HDR_BYTES + idx * VNA_SLOT_SZ;
+}
+
+fn vna_frag_pct(a: i64) -> i64 {
+    let bump = load64(a + 16);
+    let live = load64(a + 24);
+    if (bump <= 0 || live >= bump) { return 0; }
+    return ((bump - live) * 100) / bump;
+}
+
+fn vna_memmove_fwd(dst: i64, src_p: i64, n: i64) {
+    let i = 0;
+    while (i < n) {
+        store8(dst + i, load8(src_p + i));
+        i += 1;
+    }
+}
+
+fn vna_compact(a: i64) -> i64 {
+    let pool = load64(a + 0);
+    let done_mask = 0; // 64-bit bitset -> strictly 0 bytes allocated!
+    let cursor = 0;
+    let moved = 0;
+    let step = 0;
+    while (step < VNA_MAX_SLOTS) {
+        let best_i = -1;
+        let best_off = 0x7fffffffffffffff;
+        let i = 0;
+        while (i < VNA_MAX_SLOTS) {
+            let bit = 1 << i;
+            if ((done_mask & bit) == 0) {
+                let sp = vna_slot_ptr(a, i);
+                if (load64(sp + 24) == 1) {
+                    let off = load64(sp + 0);
+                    if (off < best_off) {
+                        best_off = off;
+                        best_i = i;
+                    }
+                }
+            }
+            i += 1;
+        }
+        if (best_i < 0) { break; }
+        done_mask = done_mask | (1 << best_i);
+        let sp = vna_slot_ptr(a, best_i);
+        let off = load64(sp + 0);
+        let sz = load64(sp + 8);
+        let al = load64(sp + 16);
+        if (off != cursor) {
+            vna_memmove_fwd(pool + cursor, pool + off, sz);
+            store64(sp + 0, cursor);
+            moved += sz;
+        }
+        cursor += al;
+        step += 1;
+    }
+    store64(a + 16, cursor);
+    store64(a + 24, cursor);
+    store64(a + 32, load64(a + 32) + 1);
+    return moved;
+}
+
+fn vna_alloc(a: i64, sz: i64) -> i64 {
+    let al = (sz + 7) & (~7);
+    if (al <= 0) { al = 8; }
+    let cap = load64(a + 8);
+    if (al > cap) { return -1; }
+    let free_i = -1;
+    let i = 0;
+    while (i < VNA_MAX_SLOTS) {
+        if (load64(vna_slot_ptr(a, i) + 24) == 0) { free_i = i; break; }
+        i += 1;
+    }
+    if (free_i < 0) { return -1; }
+    if (load64(a + 16) + al > cap) {
+        if (load64(a + 24) + al <= cap) { vna_compact(a); }
+        if (load64(a + 16) + al > cap) { return -1; }
+    }
+    let bump = load64(a + 16);
+    let sp = vna_slot_ptr(a, free_i);
+    store64(sp + 0, bump);
+    store64(sp + 8, sz);
+    store64(sp + 16, al);
+    store64(sp + 24, 1);
+    store64(a + 16, bump + al);
+    store64(a + 24, load64(a + 24) + al);
+    store64(a + 40, load64(a + 40) + 1);
+    return free_i + 1;
+}
+
+fn vna_free(a: i64, h: i64) -> i64 {
+    if (h <= 0 || h > VNA_MAX_SLOTS) { return -1; }
+    let sp = vna_slot_ptr(a, h - 1);
+    if (load64(sp + 24) == 0) { return -1; }
+    store64(sp + 24, 0);
+    store64(a + 24, load64(a + 24) - load64(sp + 16));
+    let cnt = load64(a + 40) - 1;
+    store64(a + 40, cnt);
+    if (cnt == 0) { store64(a + 16, 0); }
+    return 0;
+}
+
+fn vna_deref(a: i64, h: i64) -> i64 {
+    if (h <= 0 || h > VNA_MAX_SLOTS) { return 0; }
+    let sp = vna_slot_ptr(a, h - 1);
+    if (load64(sp + 24) == 0) { return 0; }
+    return load64(a + 0) + load64(sp + 0);
+}
+
+// Quantize Q10 weight (1024 = 1.0) to ternary {-1, 0, +1} with threshold +/-512
+fn seal_trit_q10(w_q10: i64) -> i64 {
+    if (w_q10 > 512) { return 1; }
+    if (w_q10 < -512) { return -1; }
+    return 0;
+}
+
+// O(1)-heap in-place MeZO/STE step on Q10 latent array (w_buf: n i64s), returning active trit count
+fn seal_bitnet_step_q10(w_buf: i64, n: i64, seed: i64, delta_q10: i64) -> i64 {
+    let s = seed;
+    let active = 0;
+    let i = 0;
+    while (i < n) {
+        s = (s * 6364136223846793005) + 1442695040888963407;
+        let w = load64(w_buf + i * 8);
+        if ((s & 1) == 1) { w += delta_q10; } else { w -= delta_q10; }
+        if (w > 2560) { w = 2560; }
+        if (w < -2560) { w = -2560; }
+        store64(w_buf + i * 8, w);
+        if (seal_trit_q10(w) != 0) { active += 1; }
+        i += 1;
+    }
+    return active;
+}
+
+// Static-slot LRU Kolmogorov page cache (header: nslots, clock, hits, misses, evictions)
+fn kpage_init(nslots: i64) -> i64 {
+    let p = mem_alloc(40 + nslots * 24);
+    mem_zero(p, 40 + nslots * 24);
+    store64(p + 0, nslots);
+    let i = 0;
+    while (i < nslots) {
+        store64(p + 40 + i * 24, -1); // empty key
+        i += 1;
+    }
+    return p;
+}
+
+fn kpage_lookup(p: i64, key: i64) -> i64 {
+    let n = load64(p + 0);
+    let clk = load64(p + 8) + 1;
+    store64(p + 8, clk);
+    let i = 0;
+    while (i < n) {
+        let sp = p + 40 + i * 24;
+        if (load64(sp + 0) == key) {
+            store64(sp + 16, clk);
+            store64(p + 16, load64(p + 16) + 1); // hits
+            return load64(sp + 8); // cached value/handle
+        }
+        i += 1;
+    }
+    store64(p + 24, load64(p + 24) + 1); // misses
+    return -1;
+}
+
+fn kpage_insert(p: i64, key: i64, val: i64) -> i64 {
+    let n = load64(p + 0);
+    let clk = load64(p + 8) + 1;
+    store64(p + 8, clk);
+    let victim = 0;
+    let oldest = 0x7fffffffffffffff;
+    let i = 0;
+    while (i < n) {
+        let sp = p + 40 + i * 24;
+        let k = load64(sp + 0);
+        if (k == key || k < 0) { victim = i; break; }
+        let ts = load64(sp + 16);
+        if (ts < oldest) { oldest = ts; victim = i; }
+        i += 1;
+    }
+    let vp = p + 40 + victim * 24;
+    if (load64(vp + 0) >= 0 && load64(vp + 0) != key) {
+        store64(p + 32, load64(p + 32) + 1); // evictions
+    }
+    store64(vp + 0, key);
+    store64(vp + 8, val);
+    store64(vp + 16, clk);
+    return victim;
+}

@@ -53,7 +53,7 @@ VNEOF
         "$ROOT/build/genesis_compiler" "$src" -o "$tmp" "${extra[@]}"
         ;;
     doctor)
-        echo "=== ViNext v5.0 Doctor ==="
+        echo "=== ViNext v6.0 Omega Doctor ==="
         for b in gcc g++ node python3 openssl readelf objdump zip rustc wasm-tools wasmtime docker qemu-arm; do
             if command -v "$b" >/dev/null 2>&1; then
                 echo "  [OK]   $b ($(command -v "$b"))"
@@ -89,6 +89,7 @@ VNEOF
         ensure_build
         pkg="${1:?Usage: ./vinext get <package> [--from dir] [--dest dir]}"
         shift
+        node "$ROOT/scripts/meta_objective.mjs" --record "pkg:${pkg}" >/dev/null 2>&1 || true
         exec node "$ROOT/scripts/harvest_lib.mjs" get "$pkg" "$@"
         ;;
     harvest)
@@ -212,12 +213,43 @@ VNEOF
     test)
         exec make -C "$ROOT" test
         ;;
+    dgm|seal-distill|seal-query|pager-demo|spec-moe|holo|launcher-demo|health-demo|delta-encode|delta-apply)
+        [ -x "$ROOT/build/vinext_omega" ] || make -C "$ROOT" build/vinext_omega >/dev/null
+        exec "$ROOT/build/vinext_omega" "$cmd" "$@"
+        ;;
+    seal)
+        [ -x "$ROOT/build/vinext_omega" ] || make -C "$ROOT" build/vinext_omega >/dev/null
+        exec "$ROOT/build/vinext_omega" seal-distill "$@"
+        ;;
+    pager)
+        [ -x "$ROOT/build/vinext_omega" ] || make -C "$ROOT" build/vinext_omega >/dev/null
+        exec "$ROOT/build/vinext_omega" pager-demo "$@"
+        ;;
+    launcher)
+        [ -x "$ROOT/build/vinext_omega" ] || make -C "$ROOT" build/vinext_omega >/dev/null
+        exec "$ROOT/build/vinext_omega" launcher-demo "$@"
+        ;;
+    health)
+        [ -x "$ROOT/build/vinext_omega" ] || make -C "$ROOT" build/vinext_omega >/dev/null
+        exec "$ROOT/build/vinext_omega" health-demo "$@"
+        ;;
+    ota)
+        [ -x "$ROOT/build/vinext_omega" ] || make -C "$ROOT" build/vinext_omega >/dev/null
+        exec node "$ROOT/scripts/build_ota_delta.mjs" "$@"
+        ;;
+    meta-objective)
+        exec node "$ROOT/scripts/meta_objective.mjs" "$@"
+        ;;
+    module-evolve)
+        ensure_build
+        exec node "$ROOT/scripts/oracle_gradient.mjs" --module "$@"
+        ;;
     version|--version|-v)
-        echo "ViNext 5.0.0 (genesis 0.5.0-vinext)"
+        echo "ViNext 6.0.0 (genesis 0.6.0-vinext)"
         ;;
     *)
         cat <<'EOF'
-ViNext v5.0 — Cognitive Self-Evolving Language (CSEL) CLI
+ViNext v6.0 Omega — Darwinian Self-Rewriting, Holographic Cognitive & Living App Organism CLI
   ./vinext setup                        Build & verify the entire v5.0 stack (1 command)
   ./vinext init [dir]                   Scaffold a new ViNext v5.0 project (main.vn + vinext.json)
   ./vinext check <file.vn|.vnw>         Syntax/compile check with --stats (no output left behind)
@@ -232,7 +264,7 @@ ViNext v5.0 — Cognitive Self-Evolving Language (CSEL) CLI
   ./vinext evolve-grammar               Mine DSL motifs -> grammar/dsl_registry.json + GBNF
   ./vinext kg-query <db> <q> [hops]     Query HDC FlashDB v2 Knowledge Graph (1-3 hops)
   ./vinext fmt --wire|--vi|--check-iso  Lossless VI <-> V-Wire formatter (same ELF64 SHA-256)
-  ./vinext mcp                          Start native MCP stdio server (16 tools, 8 resources)
+  ./vinext mcp                          Start native MCP stdio server (20 tools, 10 resources)
   ./vinext verify <file.vn>             Dual-track vericoding (@intent/@require/@ensure + SMT)
   ./vinext cov <orig_hex> <cand_hex>    Smocq-CoV x86-64 binary equivalence check
   ./vinext liquid-emit <op> <prefix>    Emit WGSL (WebGPU) + Wasm 1.0 parallel kernel
@@ -240,7 +272,17 @@ ViNext v5.0 — Cognitive Self-Evolving Language (CSEL) CLI
   ./vinext oracle [--quick]             Multi-oracle CPU-cycle gradient benchmark vs gcc -O3
   ./vinext assimilate                   Run 1-to-1 differential tests on pure-ViNext std libs
   ./vinext export-dataset [--out file]  Export compile-verified LoRA JSONL dataset
-  ./vinext pack [--all] [--out dir]     Package APE vinext.com (Compiler+SDF+TTS+FFI) & targets
+  ./vinext pack [--all|--launcher|--ota] Package APE vinext.com, Phantom Launcher, OTA & targets
+  ./vinext dgm [--steps N]              Darwin Gödel Machine multi-branch self-rewriting archive
+  ./vinext seal <db> <rule> <cls>       SEAL-BitNet 1.58-bit Self-Edit ternary weight distillation
+  ./vinext pager [store.kpgr]           Infinite Kolmogorov-HDC Paging demo (8 KB static RAM)
+  ./vinext spec-moe                     Sub-1-bit Speculative Big-Little MoE (0.50 bpw, top-2)
+  ./vinext holo [--arch mali] [--glsl]  Holographic PBR+NTC, Radiance Cache & E-Graph shader opt
+  ./vinext launcher                     Non-invasive Phantom Launcher & Tri-Task Outdoor demo
+  ./vinext ota --base a --target b      Build & verify SLH-DSA-signed binary delta OTA patch
+  ./vinext health                       Hardware health telemetry & zero-fragmentation compaction
+  ./vinext module-evolve [--quick]      Whole-module AlphaEvolve diff evolution vs gcc -O3
+  ./vinext meta-objective               Inspect local anonymous utility telemetry & fitness weights
   ./vinext telemetry --opt-in [...]     Package/send anonymized crash trace (strictly opt-in)
   ./vinext world-sim [--episodes N]     Run Adversarial World Architect + Metamorphic Testing
   ./vinext digital-twin                 Run QEMU/Renode hardware digital twins

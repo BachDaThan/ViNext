@@ -13,6 +13,7 @@
 #include "diff_fuzz.h"
 #include "evolve_isa.h"
 #include "../ai_train/hdc_memory.h"
+#include "../ai_train/seal_bitnet.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -63,15 +64,26 @@ static int verify_exhaustive_sample(const sprog_t *p, ev_spec_fn fn) {
     return 1;
 }
 
-static sprog_t mutate_sprog(const sprog_t *base) {
+static uint8_t sample_op_biased(const float *probs, int bias_pct) {
+    if (probs && bias_pct > 0 && (int)(rng_next() % 100u) < bias_pct) {
+        double r = rng_u01(), acc = 0.0;
+        for (int i = 0; i < SO_COUNT; i++) {
+            acc += (double)probs[i];
+            if (r <= acc) return (uint8_t)i;
+        }
+    }
+    return (uint8_t)(rng_next() % SO_COUNT);
+}
+
+static sprog_t mutate_sprog_guided(const sprog_t *base, const float *op_probs, int bias_pct) {
     sprog_t cand = *base;
     int idx = (int)(rng_next() % EV_PROG_LEN);
     int kind = (int)(rng_next() % 5);
-    if (kind == 0) cand.ins[idx].op = (uint8_t)(rng_next() % SO_COUNT);
+    if (kind == 0) cand.ins[idx].op = sample_op_biased(op_probs, bias_pct);
     else if (kind == 1) cand.ins[idx].dst = (uint8_t)(rng_next() & 3);
     else if (kind == 2) cand.ins[idx].src = (uint8_t)(rng_next() & 3);
     else if (kind == 3) {
-        cand.ins[idx].op = (uint8_t)(rng_next() % SO_COUNT);
+        cand.ins[idx].op = sample_op_biased(op_probs, bias_pct);
         cand.ins[idx].dst = (uint8_t)(rng_next() & 3);
         cand.ins[idx].src = (uint8_t)(rng_next() & 3);
     } else {
@@ -81,7 +93,12 @@ static sprog_t mutate_sprog(const sprog_t *base) {
     return cand;
 }
 
-static int stoke_synthesize(ev_spec_fn fn, int iters, sprog_t *best_out, int *archive_filled) {
+static sprog_t mutate_sprog(const sprog_t *base) {
+    return mutate_sprog_guided(base, NULL, 0);
+}
+
+static int stoke_synthesize(ev_spec_fn fn, int iters, const float *op_probs, int bias_pct,
+                            sprog_t *best_out, int *archive_filled) {
     sprog_t cur;
     memset(&cur, 0, sizeof(cur));
     int found = 0, best_cost = 999;
@@ -92,7 +109,7 @@ static int stoke_synthesize(ev_spec_fn fn, int iters, sprog_t *best_out, int *ar
     const double beta = 1.5;
 
     for (int it = 0; it < iters; it++) {
-        sprog_t cand = mutate_sprog(&cur);
+        sprog_t cand = mutate_sprog_guided(&cur, op_probs, bias_pct);
         double e = prog_error(&cand, fn);
         int c = prog_cost(&cand);
         if (c > 0 && c <= EV_PROG_LEN) {
@@ -507,14 +524,28 @@ int main(int argc, char **argv) {
     memset(known_fps, 0, sizeof(known_fps));
     int improved = 0, verified_cnt = 0;
 
+    /* ViNext v6.0 Omega: Neuro-Symbolic Reflex Loop (SEAL-BitNet <-> STOKE/E-Graph) */
+    seal_net_t seal;
+    seal_init(&seal, seed ^ 0x5ea160ULL);
+    int ns_distilled = 0, ns_accepted = 0;
+    float ns_loss_last = seal.last_loss;
+    seal_sample_t ns_buf[EV_NTASKS * 4];
+    size_t ns_n = 0;
+
     for (int t = 0; t < EV_NTASKS; t++) {
         int p_ops = 999, p_cells = 0;
         char p_asm[128] = {0};
         int has_prev = load_prev_gem(prev_json, tasks[t].name, &p_ops, &p_cells, p_asm, sizeof(p_asm));
 
+        float t_feat[SEAL_IN], op_probs[SEAL_OUT];
+        seal_encode_text(tasks[t].name, t_feat);
+        (void)seal_forward(&seal, t_feat, NULL, op_probs);
+        /* Blend BitNet guidance conservatively (25%) with uniform exploration once trained */
+        int bias_pct = (seal.edits_applied > 0) ? 25 : 0;
+
         sprog_t best;
         int cells = 0;
-        int ok = stoke_synthesize(tasks[t].fn, iters, &best, &cells);
+        int ok = stoke_synthesize(tasks[t].fn, iters, op_probs, bias_pct, &best, &cells);
         int ops = ok ? prog_cost(&best) : 999;
 
         if (ok && (!has_prev || ops < p_ops)) {
@@ -534,6 +565,26 @@ int main(int argc, char **argv) {
         if (gem_ok[t]) {
             verified_cnt++;
             known_fps[t] = ev_analyze(&gem_prog[t]).s3_fp;
+            /* Distill dominant non-NOP opcode of proved theorem into SEAL-BitNet curriculum */
+            int dom_op = SO_ADD;
+            for (int k = 0; k < EV_PROG_LEN; k++) {
+                if (gem_prog[t].ins[k].op != SO_NOP && gem_prog[t].ins[k].op < SO_COUNT) {
+                    dom_op = (int)gem_prog[t].ins[k].op;
+                    break;
+                }
+            }
+            if (ns_n + 2 <= sizeof(ns_buf) / sizeof(ns_buf[0])) {
+                size_t added = seal_make_curriculum(tasks[t].name, dom_op, ns_buf + ns_n, 2);
+                ns_n += added;
+                ns_distilled++;
+            }
+        }
+    }
+    if (ns_n > 0) {
+        seal_edit_report_t srep;
+        if (seal_apply_self_edit(&seal, ns_buf, ns_n, 18, 4, 0.08f, 0.06f, &srep) == 0) {
+            ns_accepted = srep.accepted;
+            ns_loss_last = srep.loss_after;
         }
     }
     free(prev_json);
@@ -639,15 +690,17 @@ int main(int argc, char **argv) {
     if (!json) return 1;
     int pos = snprintf(json, jcap,
         "{\n"
-        "  \"engine\": \"INFINITE-GENESIS evolve_engine v4.0 (ExpEvolve+CASCADE, Zero-API)\",\n"
+        "  \"engine\": \"INFINITE-GENESIS evolve_engine v6.0 Omega (Neuro-Symbolic+ExpEvolve+CASCADE, Zero-API)\",\n"
         "  \"cascade_bounds\": {\"checked\": %d, \"elided\": %d, \"hoisted_invariants\": %d},\n"
         "  \"expevolve\": {\"sketches_verified\": %d, \"hdc_persisted\": %d},\n"
+        "  \"neuro_symbolic\": {\"theorems_distilled\": %d, \"seal_edit_accepted\": %s, \"seal_loss\": %.4f, \"seal_packed_bytes\": %d},\n"
         "  \"egraph\": {\n"
         "    \"merges\": %d,\n"
         "    \"nodes\": %d,\n"
         "    \"classes\": %d,\n"
         "    \"cases\": [\n",
         b_checked, b_elided, b_hoisted_inv, verified_cnt, hdc_stored,
+        ns_distilled, ns_accepted ? "true" : "false", ns_loss_last, SEAL_P1_B + SEAL_P2_B,
         merges, eg_nodes, eg_classes);
     for (int i = 0; i < 8; i++) {
         pos += snprintf(json + pos, jcap - (size_t)pos,
@@ -701,6 +754,8 @@ int main(int argc, char **argv) {
             tasks[t].name, gem_ok[t] ? "true" : "false", gem_cost[t], tasks[t].base_cost,
             gem_cells[t], gem_asm[t], (t + 1 < EV_NTASKS) ? "," : "");
     }
+    if (pos < 0) pos = 0;
+    if ((size_t)pos >= jcap) pos = (int)jcap - 1;
     uint8_t digest[BLAKE3_OUT_LEN];
     char hex[65];
     b3_hash(json, (size_t)pos, digest);

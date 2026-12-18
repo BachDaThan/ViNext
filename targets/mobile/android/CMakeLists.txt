@@ -16,6 +16,9 @@ add_library(vinext SHARED
     ${VINEXT_ROOT}/security/sha3.c
     ${VINEXT_ROOT}/security/caps_mtd_mfotl_tt.c
     ${VINEXT_ROOT}/security/crash_telemetry.c
+    ${VINEXT_ROOT}/core/mem_defrag.c
+    ${VINEXT_ROOT}/compression/entropy.c
+    ${VINEXT_ROOT}/targets/phantom_launcher.c
 )
 target_include_directories(vinext PRIVATE ${VINEXT_ROOT})
 target_compile_options(vinext PRIVATE -O2 -Wall -Wextra)

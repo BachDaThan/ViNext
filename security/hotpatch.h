@@ -68,4 +68,40 @@ int64_t        vn_hotpatch_call(const vn_hotpatch_slot_t *slot, int64_t a, int64
 int            vn_hotpatch_rollback(vn_hotpatch_slot_t *slot);
 void           vn_hotpatch_slot_free(vn_hotpatch_slot_t *slot);
 
+/*
+ * ViNext v6.0 Omega — Co-Evolutionary Living App Binary Differential Delta OTA
+ * Encodes compact COPY(base_off, len) + ADD(literal) patches compressed with
+ * LZ77+rANS, verified against SHA3-256(base), SHA3-256(target), and a stateless
+ * FIPS 205 SLH-DSA-SHAKE-128f signature. Applying a tampered/mismatched delta
+ * leaves the output buffer untouched (atomic rollback).
+ */
+#define VN_DELTA_MAGIC 0x54444e56u /* "VNDT" */
+
+typedef struct {
+    uint32_t  magic;
+    uint32_t  version;
+    uint32_t  base_len;
+    uint32_t  target_len;
+    uint32_t  ops_comp_len;
+    uint8_t   base_sha3[32];
+    uint8_t   target_sha3[32];
+    uint8_t   ops_sha3[32];
+    slh_sig_t sig;
+} vn_delta_hdr_t;
+
+/* Returns encoded delta bytes (compressed COPY/ADD ops) or 0 on error */
+size_t vn_delta_encode(const uint8_t *base, size_t base_len,
+                       const uint8_t *target, size_t target_len,
+                       uint8_t *ops_comp_out, size_t ops_cap,
+                       vn_delta_hdr_t *hdr_out);
+
+/* Sign a populated delta header using FIPS 205 SLH-DSA-SHAKE-128f */
+int    vn_delta_sign(vn_delta_hdr_t *hdr, const slh_sk_t *sk);
+
+/* Verify signature + base SHA3 + apply delta + verify target SHA3 (0 = OK) */
+int    vn_delta_verify_apply(const vn_delta_hdr_t *hdr, const slh_pk_t *pk,
+                             const uint8_t *base, size_t base_len,
+                             const uint8_t *ops_comp, size_t ops_comp_len,
+                             uint8_t *target_out, size_t target_cap);
+
 #endif

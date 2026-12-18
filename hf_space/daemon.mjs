@@ -59,7 +59,7 @@ const startedAt = Date.now();
 let stopping = false;
 
 const status = {
-  version: '4.0.0-vinext',
+  version: '6.0.0-vinext',
   state: 'starting',
   cycle: 0,
   cycle_rest_ms: CYCLE_REST_MS,
@@ -454,6 +454,27 @@ async function runCycle(cycle, paths, seenFps, harness) {
     }
   }
 
+  /* ViNext v6.0 Omega: DGM Multi-Branch Archive + Meta-Objective Evolution */
+  const omegaBin = path.join(BIN_DIR, 'vinext_omega');
+  if (fs.existsSync(omegaBin)) {
+    try {
+      const dgmDb = path.join(STATE_DIR, 'dgm_archive.fdb');
+      const { stdout } = await execFileAsync(omegaBin, ['dgm', '--db', dgmDb, '--steps', '4']);
+      const dr = JSON.parse(stdout.trim());
+      status.dgm = dr.archive;
+      log(`dgm ok (nodes=${dr.archive.nodes}, acc=${dr.archive.accepted}, best=${dr.archive.best_fitness})`);
+    } catch (de) {
+      log(`dgm skipped: ${de.code ?? de.message}`);
+    }
+  }
+  const metaScript = path.join(repoRoot, 'scripts', 'meta_objective.mjs');
+  if (fs.existsSync(metaScript)) {
+    try {
+      const { stdout } = await execFileAsync('node', [metaScript]);
+      status.meta_objective = JSON.parse(stdout.trim());
+    } catch { /* ignore */ }
+  }
+
   /* Keep local unpushed receipts directory bounded (max 16 pairs = ~320 KB) */
   try {
     const shards = fs.readdirSync(paths.receiptsDir).filter((f) => f.endsWith('.shard')).sort();
@@ -489,6 +510,16 @@ function startServer() {
     if (urlPath === '/api/harness') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify(status.harness));
+      return;
+    }
+    if (urlPath === '/api/meta-objective') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(status.meta_objective || { version: '6.0.0-vinext', total_events: 0 }));
+      return;
+    }
+    if (urlPath === '/api/dgm') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(status.dgm || { nodes: 0 }));
       return;
     }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
