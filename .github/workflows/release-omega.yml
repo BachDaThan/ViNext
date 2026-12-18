@@ -42,10 +42,9 @@ jobs:
           ./build/vinext_v8 selftest
           make -C targets/firmware/phicomm_r1 ARCH=armhf OUT="$(pwd)/build/vinext-r1-armhf"
           make -C core/os_kernel clean all
-          x86_64-w64-mingw32-gcc -O2 -s -x c - -o build/vinext_win_x64.exe <<'EOF'
-          #include <stdio.h>
-          int main(void) { puts("{\"product\":\"ViNext\",\"version\":\"8.0.0\",\"edition\":\"2-launcher\",\"os\":\"windows\"}"); return 0; }
-          EOF
+          x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -Itargets \
+            targets/vinext_windows_launcher.c targets/tts_formant.c -lm -o build/vinext_win_x64.exe
+          x86_64-w64-mingw32-objdump -f build/vinext_win_x64.exe | grep -q 'pei-x86-64'
           bash scripts/digital_twin.sh --out build/digital_twin_release.json
           node -e '
             const d = JSON.parse(require("fs").readFileSync("build/digital_twin_release.json","utf8"));
@@ -66,6 +65,7 @@ jobs:
           if [ -f build/dist_rel/os/BOOTX64.EFI ]; then cp build/dist_rel/os/BOOTX64.EFI build/release_assets/BOOTX64.EFI; fi
           # Edition 2: ViNext Living App & Phantom Launcher
           cp build/dist_rel/pc/vinext.com build/release_assets/vinext.com
+          cp build/vinext_win_x64.exe build/release_assets/vinext-phantom-launcher-windows-x64.exe
           cp build/genesis_compiler build/release_assets/genesis_compiler-linux-x64
           cp build/vinext-r1-armhf build/release_assets/vinext-r1-armhf
           cp build/dist_rel/build-manifest.json build/release_assets/build-manifest.json
@@ -91,16 +91,36 @@ jobs:
             --out build/release_assets/genesis_compiler.vndelta \
             --manifest build/release_assets/ota-manifest.json
 
-      - name: Build Android APK (only when Android SDK + Gradle are present on runner)
+      - name: Set up Java 17 for Android release build
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android release toolchains
         run: |
-          if [ -n "${ANDROID_HOME:-}" ] && [ -d "${ANDROID_HOME}/platforms" ] && command -v gradle >/dev/null 2>&1; then
-            echo "Android SDK detected at $ANDROID_HOME — attempting non-invasive Phantom Launcher APK build"
-            (cd build/dist_rel/launcher/android && gradle assembleRelease --no-daemon) || echo "APK build skipped (missing NDK/deps); full Gradle source archive attached."
-            APK=$(find build/dist_rel/launcher/android -name '*.apk' | head -n 1 || true)
-            if [ -n "$APK" ]; then cp "$APK" build/release_assets/vinext-phantom-launcher.apk; fi
-          else
-            echo "Android SDK/Gradle unavailable on runner; published full Android Gradle project archive (vinext-phantom-launcher-android-src.zip)."
-          fi
+          printf 'y\n%.0s' {1..100} | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
+          echo "ANDROID_NDK_VERSION=26.3.11579264" >> "$GITHUB_ENV"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build required Android Launcher APK
+        run: |
+          (cd build/dist_rel/launcher/android && gradle --no-daemon clean assembleRelease)
+          APK=$(find build/dist_rel/launcher/android -type f -path '*/build/outputs/apk/release/*.apk' -print -quit)
+          test -n "$APK"
+          APK_ENTRIES=$(unzip -Z1 "$APK")
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            grep -Fqx "lib/$abi/libvinext.so" <<< "$APK_ENTRIES"
+          done
+          cp "$APK" build/release_assets/vinext-phantom-launcher.apk
 
       - name: Generate SHA-256 checksums
         run: |
@@ -120,6 +140,8 @@ jobs:
 
 **Edition 2 — ViNext Living App & Non-Invasive Phantom Launcher:**
 - \`vinext.com\` (APE polyglot with real MinGW PE32+ relocated Windows binary + POSIX ELF + PKZIP)
+- \`vinext-phantom-launcher-windows-x64.exe\` (native x86-64 PE; offline formant TTS)
+- \`vinext-phantom-launcher.apk\` (required Android release build; four ABIs; unsigned without production signing credentials)
 - \`genesis_compiler-linux-x64\` (Stage 1==2==3 SHA-256 verified self-hosted compiler)
 - \`vinext-web-tv-pwa.zip\`, \`vinext-phantom-launcher-android-src.zip\`, \`vinext-phantom-launcher-ios-swiftpm.zip\`, \`vinext-r1-armhf\`
 - \`vinext-living-app-ota.zip\` + FIPS 205 SLH-DSA-SHAKE-128f signed \`genesis_compiler.vndelta\`"

@@ -4,6 +4,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 static float vlen(vec3_t v) { return sqrtf(v.x * v.x + v.y * v.y + v.z * v.z); }
 static vec3_t vnorm(vec3_t v) {
@@ -33,6 +37,28 @@ float sdf_scene(vec3_t p) {
     float tr = sd_torus((vec3_t){ p.x, p.y + 0.1f, p.z }, 0.95f, 0.16f);
     float pl = p.y + 0.9f;
     return fminf(pl, smin(smin(sp, bx, 0.28f), tr, 0.18f));
+}
+
+int sdf_project_screen(vec3_t world_position, vec3_t camera_position,
+                       float vertical_fov_degrees, int width, int height,
+                       float *screen_x_out, float *screen_y_out, float *depth_out) {
+    if (!screen_x_out || !screen_y_out || !depth_out || width <= 0 || height <= 0 ||
+        !isfinite(vertical_fov_degrees) || vertical_fov_degrees < 10.0f ||
+        vertical_fov_degrees > 150.0f) return -1;
+    float depth = camera_position.z - world_position.z; /* camera looks down -Z */
+    if (!isfinite(depth) || depth <= 1.0e-4f) return -2;
+    float half_fov = vertical_fov_degrees * (float)M_PI / 360.0f;
+    float tan_half = tanf(half_fov);
+    if (!isfinite(tan_half) || tan_half <= 0.0f) return -1;
+    float dx = world_position.x - camera_position.x;
+    float dy = world_position.y - camera_position.y;
+    float aspect = (float)width / (float)height;
+    float x_ndc = dx / (depth * tan_half * aspect);
+    float y_ndc = dy / (depth * tan_half);
+    *screen_x_out = (x_ndc + 1.0f) * 0.5f * (float)width;
+    *screen_y_out = (1.0f - y_ndc) * 0.5f * (float)height;
+    *depth_out = depth;
+    return (isfinite(*screen_x_out) && isfinite(*screen_y_out)) ? 0 : -1;
 }
 
 static vec3_t calc_normal(vec3_t p) {

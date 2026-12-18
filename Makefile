@@ -20,7 +20,7 @@ PHANTOM_FEATURE_SRC := targets/phantom_launcher.c targets/phantom_voice.c target
                        targets/phantom_device.c targets/phantom_language.c core/mem_defrag.c \
                        ai_train/kolmogorov_pager.c ai_train/seal_bitnet.c compression/bitnet.c \
                        compression/entropy.c grammar/layout_flex.c graphics_physics/ntc.c \
-                       graphics_physics/pino.c security/sha3.c security/mfotl_media.c
+                       graphics_physics/pino.c graphics_physics/sdf.c security/sha3.c security/mfotl_media.c
 PHANTOM_SRC := $(PHANTOM_FEATURE_SRC) targets/tts_formant.c targets/audio_codec.c \
                targets/net_url.c targets/net_tls.c targets/emit_backends.c ai_train/hdc.c ai_train/hdc_memory.c
 

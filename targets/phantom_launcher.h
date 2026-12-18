@@ -3,7 +3,11 @@
 
 #include "../core/mem_defrag.h"
 #include "../ai_train/hdc_memory.h"
+#include "../ai_train/kolmogorov_pager.h"
+#include "../graphics_physics/gp.h"
+#include "audio_codec.h"
 #include "phantom_edition.h"
+#include "tts_formant.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -46,6 +50,20 @@ void ph_interpolate_midframe(const uint8_t *prev, const uint8_t *cur, int w, int
                              int block_sz, const ph_mv_t *mvs, uint8_t *mid_out);
 void ph_superres_2x(const uint8_t *low, int w, int h, uint8_t *hi_out);
 
+/* 10 kHz battery-temperature PID for image-sharpening power regulation. */
+typedef struct {
+    double kp, ki, kd;
+    double target_temp_c;
+    double dt_sec;
+    double integral;
+    double previous_temp_c;
+    float sharpen_scale;
+    uint64_t steps;
+    uint8_t initialized;
+} ph_sharpen_pid_t;
+void ph_sharpen_pid_init(ph_sharpen_pid_t *pid);
+float ph_sharpen_pid_step(ph_sharpen_pid_t *pid, double battery_temp_c, double battery_pct);
+
 /* (b) Predictive PID Thermal, Battery & Flash-Wear Governor */
 #define PH_WC_SLOTS 32
 typedef struct {
@@ -58,6 +76,8 @@ typedef struct {
     float  freq_scale;     /* recommended CPU/GPU clock multiplier in [0.35, 1.0] */
     float  fps_cap;        /* recommended target FPS in [24, 60] */
     int    throttled;
+    ph_sharpen_pid_t battery_pid;
+    float  sharpen_scale;
     /* Zero-allocation dirty-page Flash write coalescer */
     uint32_t dirty_pages[PH_WC_SLOTS];
     uint8_t  dirty_data[PH_WC_SLOTS][64];
@@ -70,6 +90,8 @@ typedef struct {
 void ph_gov_init(ph_thermal_gov_t *g, double target_temp_c);
 void ph_gov_step(ph_thermal_gov_t *g, double temp_c, double ambient_c,
                  double sun_lux, double battery_pct);
+void ph_gov_step_battery(ph_thermal_gov_t *g, double device_temp_c, double battery_temp_c,
+                         double ambient_c, double sun_lux, double battery_pct);
 int  ph_gov_stage_write(ph_thermal_gov_t *g, uint32_t page_id, const uint8_t data[64]);
 int  ph_gov_flush_writes(ph_thermal_gov_t *g);
 
@@ -157,5 +179,118 @@ size_t ph_delta_tile_encode(const uint8_t *prev_tile, const uint8_t *cur_tile, s
                             uint8_t *out, size_t out_cap);
 size_t ph_delta_tile_decode(const uint8_t *prev_tile, const uint8_t *comp_delta, size_t comp_len,
                             uint8_t *cur_out, size_t tile_len);
+
+/* Four isolated speech channels: expressive narrator, character-locked internal
+ * thought (light reverb), original off-screen speaker (HDC identity, PCM pass-through),
+ * and a separate notification voice. */
+#define PH_VOICE_REVERB_CAP 2048u
+#define PH_VAD_SILENCE_FRAMES_DEFAULT 30u
+#define PH_AUDIO_HISTORY_RATE 16000u
+#define PH_AUDIO_HISTORY_SECONDS 60u
+#define PH_AUDIO_HISTORY_CAP (PH_AUDIO_HISTORY_RATE * PH_AUDIO_HISTORY_SECONDS)
+#define PH_SCRUB_DEBOUNCE_MS_DEFAULT 120u
+
+typedef struct {
+    tts_voice_role_t role;
+    float gain;
+    float reverb_mix;
+    uint32_t reverb_cursor;
+    int16_t reverb_line[PH_VOICE_REVERB_CAP];
+    uint64_t samples_processed;
+} ph_voice_channel_t;
+
+typedef struct {
+    ph_voice_channel_t channels[4]; /* enum index order: narrator, thought, off-screen, system */
+    float fader[4];
+    float master_gain;
+    uint64_t mixed_samples;
+} ph_voice_mixer_t;
+
+int ph_voice_mixer_init(ph_voice_mixer_t *mixer);
+int ph_voice_mixer_set_gain(ph_voice_mixer_t *mixer, tts_voice_role_t role, float gain);
+size_t ph_voice_mixer_mix(ph_voice_mixer_t *mixer, const int16_t *const channel_inputs[4],
+                          size_t samples, int16_t *output, size_t output_capacity);
+int ph_voice_channel_init(ph_voice_channel_t *channel, tts_voice_role_t role);
+size_t ph_voice_channel_process(ph_voice_channel_t *channel, const int16_t *input,
+                                int16_t *output, size_t samples);
+size_t ph_voice_channel_synthesize(ph_voice_channel_t *channel,
+                                   const tts_cfg_t *character_cfg,
+                                   const char *utf8_text, tts_pcm_cb on_pcm, void *ctx);
+/* No voice conversion occurs: on a confident fingerprint match, exact input PCM
+ * is copied so the original speaker remains intact; unknown voices fail closed. */
+int ph_voice_route_offscreen(const hdcmem_db_t *db, const int16_t *original_pcm,
+                             size_t samples, uint32_t sample_rate,
+                             int16_t *pcm_out, size_t pcm_cap,
+                             char *speaker_id_out, size_t speaker_id_cap,
+                             float *similarity_out);
+
+/* VAD returns 1 when deep-sleep is requested, 0 while awake, and -1 on bad input.
+ * The platform callback performs the actual hardware sleep transition. */
+typedef void (*ph_deep_sleep_cb)(void *ctx);
+typedef struct {
+    uint32_t silence_frames;
+    uint32_t wake_hangover_frames;
+    uint32_t frames_below_threshold;
+    uint32_t frames_above_wake_threshold;
+    uint32_t sleep_transitions;
+    uint32_t wake_transitions;
+    uint32_t rms_threshold;
+    uint8_t sleeping;
+} ph_audio_vad_t;
+void ph_audio_vad_init(ph_audio_vad_t *vad, uint32_t rms_threshold,
+                       uint32_t silence_frames, uint32_t wake_hangover_frames);
+int ph_audio_vad_process(ph_audio_vad_t *vad, const int16_t *pcm, size_t samples,
+                         ph_deep_sleep_cb enter_sleep, ph_deep_sleep_cb leave_sleep,
+                         void *ctx);
+
+/* Battery PID scale is applied to image sharpening without changing geometry. */
+void ph_superres_2x_governed(const uint8_t *low, int width, int height, uint8_t *high,
+                             float sharpen_scale);
+
+/* Caller-owned fixed 60-second mono PCM history. Position is an absolute sample
+ * index; evicted samples return 0 instead of silently replaying a wrong segment. */
+typedef struct {
+    uint32_t sample_rate;
+    uint32_t capacity;
+    uint32_t write_index;
+    uint64_t samples_written;
+    uint32_t valid_samples;
+    int16_t *samples; /* caller supplies static storage, normally PH_AUDIO_HISTORY_CAP */
+} ph_audio_history_t;
+int ph_audio_history_init(ph_audio_history_t *history, uint32_t sample_rate,
+                          int16_t *storage, size_t storage_samples);
+size_t ph_audio_history_append(ph_audio_history_t *history, const int16_t *pcm, size_t samples);
+size_t ph_audio_history_read(const ph_audio_history_t *history, uint64_t start_sample,
+                             int16_t *pcm_out, size_t capacity);
+
+/* Debounced scrub cancels/flushes old dubbed audio immediately, then reports a
+ * stable seek once the user has been idle for debounce_ms. */
+typedef void (*ph_stop_dubbed_audio_cb)(void *ctx, uint32_t new_epoch);
+typedef struct {
+    uint32_t debounce_ms;
+    uint32_t last_event_ms;
+    uint64_t pending_position_ms;
+    uint8_t active;
+} ph_scrub_controller_t;
+void ph_scrub_init(ph_scrub_controller_t *scrub, uint32_t debounce_ms);
+int ph_scrub_update(ph_scrub_controller_t *scrub, audio_rt_ring_t *ring,
+                    uint32_t now_ms, uint64_t position_ms, int is_scrubbing,
+                    ph_stop_dubbed_audio_cb stop_stale_audio, void *ctx);
+
+/* Persist/restore app/video session context in FlashDB and invalidate pager cache
+ * on transitions. Profiles are bounded to HDCMEM_SESSION_PROFILE_MAX_BYTES. */
+int ph_session_activate(kpgr_t *pager, hdcmem_db_t *db, const char *session_id,
+                        const void *outgoing_profile, uint16_t outgoing_len,
+                        void *restored_profile, uint16_t restored_cap,
+                        uint16_t *restored_len_out, int *context_reset_out);
+
+/* Project a character's 3D scene position into screen space, then synthesize
+ * interaural delay/level differences into a binaural stereo buffer. */
+size_t ph_voice_spatialize_world(audio_spatializer_t *spatializer,
+                                 const int16_t *mono, size_t frames,
+                                 vec3_t character_world, vec3_t camera_world,
+                                 float vertical_fov_degrees, int viewport_width,
+                                 int viewport_height, int16_t *stereo_out,
+                                 size_t stereo_capacity);
 
 #endif

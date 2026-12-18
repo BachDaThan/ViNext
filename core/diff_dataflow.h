@@ -24,6 +24,9 @@ typedef struct {
     int32_t  counts[DD_MAX_KEYS];
     uint64_t delta_ops;
     int64_t  min_filter; /* incremental filter predicate: val >= min_filter */
+    uint64_t session_hash;
+    uint64_t session_generation;
+    uint8_t  session_active;
 } dd_index_t;
 
 void dd_batch_init(dd_batch_t *b);
@@ -31,7 +34,10 @@ int  dd_batch_push(dd_batch_t *b, int32_t key, int64_t val, int32_t time, int32_
 void dd_consolidate(dd_batch_t *b);
 
 void dd_index_init(dd_index_t *idx, int64_t min_filter);
+void dd_index_reset_session(dd_index_t *idx, uint64_t session_hash);
 void dd_apply_deltas(dd_index_t *idx, const dd_batch_t *b);
+/* First session-scoped apply resets any unscoped contents; hash 0 is valid. */
+void dd_apply_session_deltas(dd_index_t *idx, const dd_batch_t *b, uint64_t session_hash);
 
 /* Algebraic Lenses for lossless schema migration (GetPut, PutGet, PutPut) */
 typedef struct {

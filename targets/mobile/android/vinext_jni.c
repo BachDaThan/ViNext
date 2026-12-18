@@ -99,10 +99,12 @@ Java_ai_vinext_ViNextBridge_nativeLanguageRoute(JNIEnv *env, jclass cls, jstring
     int rc = vn_language_route(NULL, text, &route);
     (*env)->ReleaseStringUTFChars(env, jtext, text);
     if (rc != 0) return NULL;
-    jint values[4] = { (jint)route.language, (jint)lrintf(route.confidence * 1000000.0f),
-                       (jint)route.codepoints, (jint)route.decisive_script_codepoints };
-    jintArray result = (*env)->NewIntArray(env, 4);
-    if (result) (*env)->SetIntArrayRegion(env, result, 0, 4, values);
+    jint values[7] = { (jint)route.language, (jint)lrintf(route.confidence * 1000000.0f),
+                       (jint)route.codepoints, (jint)route.decisive_script_codepoints,
+                       (jint)route.accepted, (jint)lrintf(route.conformal_p_value * 1000000.0f),
+                       (jint)route.conformal_candidates };
+    jintArray result = (*env)->NewIntArray(env, 7);
+    if (result) (*env)->SetIntArrayRegion(env, result, 0, 7, values);
     return result;
 }
 

@@ -8,6 +8,9 @@
 typedef struct { float x, y, z; } vec3_t;
 
 float sdf_scene(vec3_t p);
+int   sdf_project_screen(vec3_t world_position, vec3_t camera_position,
+                         float vertical_fov_degrees, int width, int height,
+                         float *screen_x_out, float *screen_y_out, float *depth_out);
 int   sdf_render_ppm(const char *path, int width, int height, uint64_t *cache_hits, uint64_t *cache_misses);
 void  sdf_render_rgba(uint8_t *rgba, int width, int height,
                       float yaw, float pitch, float dist, float morph);

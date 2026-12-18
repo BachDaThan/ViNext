@@ -433,6 +433,11 @@ int main(int argc, char **argv) {
         }
         snprintf(dst, sizeof(dst), "%s/launcher.json", ld_pc);
         write_buf(dst, pc_cfg, (size_t)pc_cfg_len);
+        snprintf(dst, sizeof(dst), "%s/vinext_windows_launcher.c", ld_pc);
+        if (copy_file("targets/vinext_windows_launcher.c", dst, 0) != 0) {
+            fprintf(stderr, "[pack] missing Windows launcher source\n");
+            fclose(mf); return 1;
+        }
         fprintf(mf, "%s    {\"platform\":\"phantom-launcher\",\"dir\":\"launcher\","
                     "\"edition\":%u,\"os_edition\":%u,\"edition_abi\":\"0x%08x\","
                     "\"feature_mask\":\"0x%x\",\"shared_sources\":%zu,"

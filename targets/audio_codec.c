@@ -317,6 +317,261 @@ size_t audio_resample_mono(const int16_t *in, size_t in_frames, uint16_t in_ch,
     return out_n;
 }
 
+_Static_assert((AUDIO_RT_RING_CAP & (AUDIO_RT_RING_CAP - 1u)) == 0u,
+               "audio RT ring capacity must be a power of two");
+
+void audio_limiter_init(audio_limiter_t *limiter, float threshold, float knee, float ratio) {
+    if (!limiter) return;
+    memset(limiter, 0, sizeof(*limiter));
+    if (!isfinite(threshold) || threshold < 0.5f || threshold > 0.99f) threshold = 0.88f;
+    if (!isfinite(knee) || knee < 0.0f || knee > 0.5f) knee = 0.12f;
+    if (!isfinite(ratio) || ratio < 1.0f || ratio > 100.0f) ratio = 4.0f;
+    limiter->threshold = threshold;
+    limiter->knee = knee;
+    limiter->ratio = ratio;
+    /* 1 ms attack and 50 ms release at the 16 kHz live-audio rate. */
+    limiter->attack = 1.0f - expf(-1.0f / 16.0f);
+    limiter->release = 1.0f - expf(-1.0f / 800.0f);
+}
+
+static float limiter_gain(const audio_limiter_t *limiter, float level) {
+    float low = limiter->threshold - 0.5f * limiter->knee;
+    float high = limiter->threshold + 0.5f * limiter->knee;
+    if (level <= low || level <= 1.0e-8f) return 1.0f;
+    float compressed = limiter->threshold + (level - limiter->threshold) / limiter->ratio;
+    if (limiter->knee > 0.0f && level < high) {
+        float t = (level - low) / limiter->knee;
+        t = t * t * (3.0f - 2.0f * t);
+        compressed = level + (compressed - level) * t;
+    }
+    if (compressed < 0.0f) compressed = 0.0f;
+    if (compressed > level) compressed = level;
+    return compressed / level;
+}
+
+size_t audio_limiter_process(audio_limiter_t *limiter, const int16_t *input,
+                             int16_t *output, size_t samples) {
+    if (!limiter || !input || !output) return 0;
+    for (size_t i = 0; i < samples; i++) {
+        float x = (float)input[i] / 32768.0f;
+        float peak = fabsf(x);
+        if (peak > limiter->envelope)
+            limiter->envelope += limiter->attack * (peak - limiter->envelope);
+        else
+            limiter->envelope += limiter->release * (peak - limiter->envelope);
+        /* Include the instantaneous peak so a single transient cannot clip while
+         * the smoothed detector catches up. */
+        float detector = peak > limiter->envelope ? peak : limiter->envelope;
+        float gain = limiter_gain(limiter, detector);
+        output[i] = clamp16((int32_t)lrintf(x * gain * 32768.0f));
+    }
+    return samples;
+}
+
+void audio_rt_pipeline_init(audio_rt_pipeline_t *pipeline) {
+    if (!pipeline) return;
+    memset(pipeline, 0, sizeof(*pipeline));
+    audio_limiter_init(&pipeline->limiter, 0.88f, 0.12f, 4.0f);
+}
+
+size_t audio_rt_process_block(audio_rt_pipeline_t *pipeline, const int16_t *input,
+                              int16_t *output, size_t samples) {
+    if (!pipeline || !input || !output || samples == 0u || samples > AUDIO_RT_BLOCK_CAP) return 0;
+    memcpy(pipeline->scratch, input, samples * sizeof(input[0]));
+    size_t done = audio_limiter_process(&pipeline->limiter, pipeline->scratch, output, samples);
+    if (done != samples) return 0;
+    pipeline->blocks_processed++;
+    pipeline->samples_processed += samples;
+    return done;
+}
+
+void audio_rt_ring_init(audio_rt_ring_t *ring) {
+    if (!ring) return;
+    memset(ring, 0, sizeof(*ring));
+    atomic_init(&ring->head, 0u);
+    atomic_init(&ring->tail, 0u);
+    atomic_init(&ring->epoch, 1u);
+    atomic_init(&ring->fade_remaining, 0u);
+    atomic_init(&ring->fade_total, 0u);
+    atomic_init(&ring->fade_from, 0);
+    atomic_init(&ring->last_output, 0);
+    for (uint32_t i = 0; i < AUDIO_RT_RING_CAP; i++) {
+        atomic_init(&ring->samples[i], 0);
+        atomic_init(&ring->slot_epoch[i], 0u);
+    }
+}
+
+size_t audio_rt_ring_push(audio_rt_ring_t *ring, const int16_t *samples, size_t count) {
+    if (!ring || (!samples && count != 0u)) return 0;
+    uint32_t head = atomic_load_explicit(&ring->head, memory_order_relaxed);
+    uint32_t tail = atomic_load_explicit(&ring->tail, memory_order_acquire);
+    uint32_t used = head - tail;
+    if (used > AUDIO_RT_RING_CAP) return 0;
+    size_t available = (size_t)(AUDIO_RT_RING_CAP - used);
+    size_t n = count < available ? count : available;
+    uint32_t epoch = atomic_load_explicit(&ring->epoch, memory_order_acquire);
+    for (size_t i = 0; i < n; i++) {
+        uint32_t slot = (head + (uint32_t)i) & (AUDIO_RT_RING_CAP - 1u);
+        atomic_store_explicit(&ring->samples[slot], samples[i], memory_order_relaxed);
+        atomic_store_explicit(&ring->slot_epoch[slot], epoch, memory_order_release);
+    }
+    atomic_store_explicit(&ring->head, head + (uint32_t)n, memory_order_release);
+    return n;
+}
+
+static int16_t ring_crossfade_sample(audio_rt_ring_t *ring, int16_t sample) {
+    uint32_t remaining = atomic_load_explicit(&ring->fade_remaining, memory_order_acquire);
+    while (remaining > 0u) {
+        uint32_t total = atomic_load_explicit(&ring->fade_total, memory_order_acquire);
+        if (total == 0u) break;
+        int32_t from = atomic_load_explicit(&ring->fade_from, memory_order_relaxed);
+        float progress = (float)(total - remaining + 1u) / (float)total;
+        if (progress > 1.0f) progress = 1.0f;
+        int16_t mixed = clamp16((int32_t)lrintf((float)from * (1.0f - progress) +
+                                                (float)sample * progress));
+        if (atomic_compare_exchange_weak_explicit(&ring->fade_remaining, &remaining,
+                                                   remaining - 1u, memory_order_acq_rel,
+                                                   memory_order_acquire)) return mixed;
+    }
+    return sample;
+}
+
+size_t audio_rt_ring_pop(audio_rt_ring_t *ring, int16_t *samples, size_t capacity) {
+    if (!ring || (!samples && capacity != 0u)) return 0;
+    size_t produced = 0;
+    uint32_t tail = atomic_load_explicit(&ring->tail, memory_order_relaxed);
+    while (produced < capacity) {
+        uint32_t head = atomic_load_explicit(&ring->head, memory_order_acquire);
+        if (tail == head) break;
+        uint32_t epoch = atomic_load_explicit(&ring->epoch, memory_order_acquire);
+        uint32_t slot = tail & (AUDIO_RT_RING_CAP - 1u);
+        uint32_t slot_epoch = atomic_load_explicit(&ring->slot_epoch[slot], memory_order_acquire);
+        int16_t sample = atomic_load_explicit(&ring->samples[slot], memory_order_relaxed);
+        uint32_t next_tail = tail + 1u;
+        if (!atomic_compare_exchange_weak_explicit(&ring->tail, &tail, next_tail,
+                                                    memory_order_release,
+                                                    memory_order_relaxed)) continue;
+        tail = next_tail;
+        if (slot_epoch != epoch || atomic_load_explicit(&ring->epoch, memory_order_acquire) != epoch)
+            continue; /* discard data belonging to a canceled epoch */
+        int16_t out = ring_crossfade_sample(ring, sample);
+        samples[produced++] = out;
+        atomic_store_explicit(&ring->last_output, out, memory_order_release);
+    }
+    return produced;
+}
+
+void audio_rt_ring_flush(audio_rt_ring_t *ring, uint32_t crossfade_samples) {
+    if (!ring) return;
+    if (crossfade_samples > AUDIO_RT_BLOCK_CAP) crossfade_samples = AUDIO_RT_BLOCK_CAP;
+    int32_t last = atomic_load_explicit(&ring->last_output, memory_order_acquire);
+    atomic_store_explicit(&ring->fade_from, last, memory_order_relaxed);
+    atomic_store_explicit(&ring->fade_total, crossfade_samples, memory_order_relaxed);
+    atomic_store_explicit(&ring->fade_remaining, crossfade_samples, memory_order_release);
+    (void)atomic_fetch_add_explicit(&ring->epoch, 1u, memory_order_acq_rel);
+    uint32_t head = atomic_load_explicit(&ring->head, memory_order_acquire);
+    atomic_store_explicit(&ring->tail, head, memory_order_release);
+}
+
+uint32_t audio_rt_ring_epoch(const audio_rt_ring_t *ring) {
+    return ring ? atomic_load_explicit(&ring->epoch, memory_order_acquire) : 0u;
+}
+
+void audio_bt_sync_init(audio_bt_sync_t *sync, uint32_t sample_rate) {
+    if (!sync) return;
+    memset(sync, 0, sizeof(*sync));
+    sync->sample_rate = (sample_rate >= 8000u && sample_rate <= 48000u) ? sample_rate : 16000u;
+}
+
+uint32_t audio_bt_sync_observe_latency(audio_bt_sync_t *sync, uint32_t observed_ms) {
+    if (!sync || sync->sample_rate == 0u) return 0u;
+    uint32_t max_ms = (uint32_t)(((uint64_t)AUDIO_BT_DELAY_MAX_SAMPLES * 1000u) / sync->sample_rate);
+    if (observed_ms > max_ms) observed_ms = max_ms;
+    sync->latency_ms[sync->observation_pos] = observed_ms;
+    sync->observation_pos = (sync->observation_pos + 1u) % 8u;
+    if (sync->observation_count < 8u) sync->observation_count++;
+    uint32_t sorted[8];
+    for (uint32_t i = 0; i < sync->observation_count; i++) sorted[i] = sync->latency_ms[i];
+    for (uint32_t i = 1; i < sync->observation_count; i++) {
+        uint32_t key = sorted[i], j = i;
+        while (j > 0u && sorted[j - 1u] > key) { sorted[j] = sorted[j - 1u]; j--; }
+        sorted[j] = key;
+    }
+    uint32_t median = sorted[sync->observation_count / 2u];
+    uint64_t delay = ((uint64_t)median * sync->sample_rate + 500u) / 1000u;
+    if (delay > AUDIO_BT_DELAY_MAX_SAMPLES) delay = AUDIO_BT_DELAY_MAX_SAMPLES;
+    sync->delay_samples = (uint32_t)delay;
+    return sync->delay_samples;
+}
+
+size_t audio_bt_sync_process(audio_bt_sync_t *sync, const int16_t *input,
+                             int16_t *output, size_t samples) {
+    if (!sync || !input || !output || sync->sample_rate == 0u ||
+        sync->delay_samples > AUDIO_BT_DELAY_MAX_SAMPLES) return 0;
+    for (size_t i = 0; i < samples; i++) {
+        uint32_t slot = (uint32_t)(sync->cursor % AUDIO_BT_DELAY_RING_CAP);
+        int16_t current = input[i];
+        sync->delay_ring[slot] = current;
+        if (sync->delay_samples == 0u) output[i] = current;
+        else if (sync->cursor >= sync->delay_samples) {
+            uint32_t read = (uint32_t)((sync->cursor - sync->delay_samples) % AUDIO_BT_DELAY_RING_CAP);
+            output[i] = sync->delay_ring[read];
+        } else output[i] = 0;
+        sync->cursor++;
+    }
+    return samples;
+}
+
+void audio_spatializer_init(audio_spatializer_t *spatializer, uint32_t sample_rate) {
+    if (!spatializer) return;
+    memset(spatializer, 0, sizeof(*spatializer));
+    spatializer->sample_rate = (sample_rate >= 8000u && sample_rate <= 48000u) ? sample_rate : 16000u;
+}
+
+size_t audio_spatialize_binaural(audio_spatializer_t *spatializer,
+                                 const int16_t *mono, size_t frames,
+                                 float screen_x, float depth,
+                                 int16_t *stereo_out, size_t stereo_capacity) {
+    if (!spatializer || !mono || !stereo_out || spatializer->sample_rate == 0u ||
+        frames > SIZE_MAX / 2u || stereo_capacity < frames * 2u ||
+        !isfinite(screen_x) || !isfinite(depth)) return 0;
+    if (screen_x < -1.0f) screen_x = -1.0f;
+    if (screen_x > 1.0f) screen_x = 1.0f;
+    if (depth < 0.0f) depth = 0.0f;
+    if (depth > 200.0f) depth = 200.0f;
+    float pan = fabsf(screen_x);
+    uint32_t delay = (uint32_t)lrintf(pan * 0.00065f * (float)spatializer->sample_rate);
+    if (delay >= AUDIO_SPATIAL_DELAY_CAP) delay = AUDIO_SPATIAL_DELAY_CAP - 1u;
+    float far_gain = 1.0f - 0.35f * pan;
+    float distance_gain = 1.0f / (1.0f + 0.035f * depth);
+    uint64_t cursor = spatializer->cursor;
+    for (size_t i = 0; i < frames; i++) {
+        uint32_t slot = (uint32_t)(cursor % AUDIO_SPATIAL_DELAY_CAP);
+        spatializer->ear_history[0][slot] = mono[i];
+        spatializer->ear_history[1][slot] = mono[i];
+        int16_t delayed = 0;
+        if (cursor >= delay) {
+            uint32_t read = (uint32_t)((cursor - delay) % AUDIO_SPATIAL_DELAY_CAP);
+            delayed = spatializer->ear_history[0][read];
+        }
+        float left, right;
+        if (screen_x > 0.0f) {
+            left = (float)delayed * far_gain;
+            right = (float)mono[i];
+        } else if (screen_x < 0.0f) {
+            left = (float)mono[i];
+            right = (float)delayed * far_gain;
+        } else {
+            left = right = (float)mono[i];
+        }
+        stereo_out[i * 2u] = clamp16((int32_t)lrintf(left * distance_gain));
+        stereo_out[i * 2u + 1u] = clamp16((int32_t)lrintf(right * distance_gain));
+        cursor++;
+    }
+    spatializer->cursor = cursor;
+    return frames * 2u;
+}
+
 static void resolve_url_portable(const char *base, const char *ref, char *out, size_t cap) {
 #ifndef ESP_PLATFORM
     if (base && base[0] && net_resolve_relative_url(base, ref, out, cap) == NET_OK) return;

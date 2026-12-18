@@ -12,6 +12,6 @@ int         vinext_ios_phantom_contract(char *out, size_t cap);
 int         vinext_ios_device_profile(int device, int width, int height, int out_values[7]);
 int         vinext_ios_route_input(int device, int input, int action, int code,
                                   int x, int y, int axis_x, int axis_y, int out_values[7]);
-int         vinext_ios_language_route(const char *utf8, int out_values[4]);
+int         vinext_ios_language_route(const char *utf8, int out_values[7]);
 
 #endif

@@ -276,11 +276,24 @@ typedef enum {
 
 typedef struct {
     vn_language_t language;
-    float confidence;
+    float confidence; /* heuristic score; conformal p-value is separate */
     uint64_t ipa_fingerprint[4];
     uint32_t codepoints;
     uint32_t decisive_script_codepoints;
+    float class_scores[VN_LANGUAGE_COUNT];
+    float conformal_p_value;
+    uint8_t accepted; /* only an unambiguous supported route may auto-translate */
+    uint8_t conformal_candidates;
 } vn_language_route_t;
+
+/* Rolling class-conditional conformal calibration. Auto-dubbing accepts only a
+ * singleton prediction set at alpha=0.10; unobserved classes remain in-set. */
+#define VN_LANGUAGE_CALIBRATION_CAP 32u
+typedef struct {
+    float nonconformity[VN_LANGUAGE_COUNT][VN_LANGUAGE_CALIBRATION_CAP];
+    uint8_t counts[VN_LANGUAGE_COUNT];
+    uint8_t next[VN_LANGUAGE_COUNT];
+} vn_language_calibration_t;
 
 #define VN_TRANSLATION_TEXT_MAX 512u
 typedef struct {
@@ -306,6 +319,13 @@ int vn_language_seed_install(kpgr_t *pager);
 const uint8_t *vn_language_seed_fetch(kpgr_t *pager, vn_language_t language,
                                       uint32_t *length_out);
 int vn_language_route(kpgr_t *pager, const char *utf8_text, vn_language_route_t *route);
+int vn_language_route_calibrated(kpgr_t *pager, const char *utf8_text,
+                                 const vn_language_calibration_t *calibration,
+                                 vn_language_route_t *route);
+void vn_language_calibration_init(vn_language_calibration_t *calibration);
+int vn_language_calibration_add(vn_language_calibration_t *calibration,
+                                const float class_scores[VN_LANGUAGE_COUNT],
+                                vn_language_t true_language);
 int vn_ipa_fingerprint_utf8(const char *utf8_text, uint64_t fingerprint_out[4]);
 int vn_language_lock_set(hdcmem_db_t *db, const char *app_or_game_id,
                          vn_language_t source, vn_language_t target, uint32_t *record_id_out);
@@ -318,5 +338,11 @@ int vn_translate_and_dub(kpgr_t *pager, const char *app_or_game_id,
                           hdcmem_db_t *db, size_t persona, vn_media_context_t context,
                           const char *utf8_text, int16_t *pcm_out, size_t pcm_cap,
                           size_t *pcm_samples_out, vn_translation_result_t *translation_out);
+int vn_translate_and_dub_calibrated(kpgr_t *pager, const char *app_or_game_id,
+                                    hdcmem_db_t *db, size_t persona, vn_media_context_t context,
+                                    const vn_language_calibration_t *calibration,
+                                    const char *utf8_text, int16_t *pcm_out, size_t pcm_cap,
+                                    size_t *pcm_samples_out,
+                                    vn_translation_result_t *translation_out);
 
 #endif

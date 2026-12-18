@@ -68,6 +68,10 @@ public struct PhantomLanguageRoute: Sendable {
     public let confidence: Float
     public let codepoints: Int
     public let decisiveScriptCodepoints: Int
+    public let accepted: Bool
+    /// Conformal p-value; zero means no calibration set was supplied.
+    public let conformalPValue: Float
+    public let conformalCandidates: Int
 }
 
 public enum PhantomLauncher {
@@ -121,7 +125,7 @@ public enum PhantomLauncher {
     }
 
     public static func languageRoute(_ text: String) -> PhantomLanguageRoute? {
-        var values = [Int32](repeating: 0, count: 4)
+        var values = [Int32](repeating: 0, count: 7)
         let rc = text.withCString { utf8 in
             values.withUnsafeMutableBufferPointer { ptr -> Int32 in
                 guard let base = ptr.baseAddress else { return -1 }
@@ -132,6 +136,9 @@ public enum PhantomLauncher {
         return PhantomLanguageRoute(language: Int(values[0]),
                                     confidence: Float(values[1]) / 1_000_000.0,
                                     codepoints: Int(values[2]),
-                                    decisiveScriptCodepoints: Int(values[3]))
+                                    decisiveScriptCodepoints: Int(values[3]),
+                                    accepted: values[4] != 0,
+                                    conformalPValue: Float(values[5]) / 1_000_000.0,
+                                    conformalCandidates: Int(values[6]))
     }
 }

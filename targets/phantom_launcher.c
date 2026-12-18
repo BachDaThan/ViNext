@@ -97,8 +97,11 @@ void ph_interpolate_midframe(const uint8_t *prev, const uint8_t *cur, int w, int
     }
 }
 
-void ph_superres_2x(const uint8_t *low, int w, int h, uint8_t *hi_out) {
+static void ph_superres_2x_impl(const uint8_t *low, int w, int h, uint8_t *hi_out,
+                                float sharpen_scale) {
     if (!low || !hi_out || w <= 0 || h <= 0) return;
+    if (!isfinite(sharpen_scale) || sharpen_scale < 0.0f) sharpen_scale = 0.0f;
+    if (sharpen_scale > 1.0f) sharpen_scale = 1.0f;
     int hw = w * 2, hh = h * 2;
     /* Bilinear upscale + edge-aware unsharp mask detail boost (0 malloc) */
     for (int y = 0; y < hh; y++) {
@@ -118,12 +121,60 @@ void ph_superres_2x(const uint8_t *low, int w, int h, uint8_t *hi_out) {
             float mn = fminf(fminf(p00, p10), fminf(p01, p11));
             float mx = fmaxf(fmaxf(p00, p10), fmaxf(p01, p11));
             float avg = 0.25f * (p00 + p10 + p01 + p11);
-            float sharp = base + 0.28f * (base - avg);
+            float sharp = base + 0.28f * sharpen_scale * (base - avg);
             if (sharp < mn) sharp = mn;
             if (sharp > mx) sharp = mx;
             hi_out[y * hw + x] = clamp_u8_f(sharp);
         }
     }
+}
+
+void ph_superres_2x(const uint8_t *low, int w, int h, uint8_t *hi_out) {
+    ph_superres_2x_impl(low, w, h, hi_out, 1.0f);
+}
+
+void ph_superres_2x_governed(const uint8_t *low, int width, int height, uint8_t *high,
+                             float sharpen_scale) {
+    ph_superres_2x_impl(low, width, height, high, sharpen_scale);
+}
+
+void ph_sharpen_pid_init(ph_sharpen_pid_t *pid) {
+    if (!pid) return;
+    memset(pid, 0, sizeof(*pid));
+    pid->kp = 0.08;
+    pid->ki = 0.02;
+    pid->kd = 0.00002;
+    pid->target_temp_c = 39.0;
+    pid->dt_sec = 0.0001; /* 10 kHz update */
+    pid->sharpen_scale = 0.82f;
+}
+
+float ph_sharpen_pid_step(ph_sharpen_pid_t *pid, double battery_temp_c, double battery_pct) {
+    if (!pid) return 0.0f;
+    if (!isfinite(battery_temp_c)) return pid->sharpen_scale;
+    if (!isfinite(battery_pct)) battery_pct = 50.0;
+    if (battery_pct < 0.0) battery_pct = 0.0;
+    if (battery_pct > 100.0) battery_pct = 100.0;
+    double error = pid->target_temp_c - battery_temp_c;
+    if (!pid->initialized) {
+        pid->previous_temp_c = battery_temp_c;
+        pid->initialized = 1u;
+    }
+    double derivative = (pid->previous_temp_c - battery_temp_c) / pid->dt_sec;
+    pid->previous_temp_c = battery_temp_c;
+    pid->integral += error * pid->dt_sec;
+    if (pid->integral < -20.0) pid->integral = -20.0;
+    if (pid->integral > 20.0) pid->integral = 20.0;
+    double scale = 0.82 + pid->kp * error + pid->ki * pid->integral + pid->kd * derivative;
+    if (battery_pct < 20.0 && scale > 0.75) scale = 0.75;
+    if (battery_pct < 10.0 && scale > 0.55) scale = 0.55;
+    if (battery_temp_c >= 43.0 && scale > 0.35) scale = 0.35;
+    if (battery_temp_c >= 46.0) scale = 0.0;
+    if (scale < 0.0) scale = 0.0;
+    if (scale > 1.0) scale = 1.0;
+    pid->sharpen_scale = (float)scale;
+    pid->steps++;
+    return pid->sharpen_scale;
 }
 
 /* (b) Predictive PID Thermal, Battery & Flash-Wear Governor */
@@ -137,6 +188,8 @@ void ph_gov_init(ph_thermal_gov_t *g, double target_temp_c) {
     g->dt_sec = 0.0001; /* 10 kHz control tick */
     g->freq_scale = 1.0f;
     g->fps_cap = 60.0f;
+    ph_sharpen_pid_init(&g->battery_pid);
+    g->sharpen_scale = g->battery_pid.sharpen_scale;
 }
 
 void ph_gov_step(ph_thermal_gov_t *g, double temp_c, double ambient_c,
@@ -165,6 +218,13 @@ void ph_gov_step(ph_thermal_gov_t *g, double temp_c, double ambient_c,
     g->freq_scale = (float)scale;
     g->fps_cap = (float)(24.0 + 36.0 * ((scale - 0.35) / 0.65));
     g->throttled = (scale < 0.90) ? 1 : 0;
+}
+
+void ph_gov_step_battery(ph_thermal_gov_t *g, double device_temp_c, double battery_temp_c,
+                         double ambient_c, double sun_lux, double battery_pct) {
+    if (!g) return;
+    ph_gov_step(g, device_temp_c, ambient_c, sun_lux, battery_pct);
+    g->sharpen_scale = ph_sharpen_pid_step(&g->battery_pid, battery_temp_c, battery_pct);
 }
 
 int ph_gov_stage_write(ph_thermal_gov_t *g, uint32_t page_id, const uint8_t data[64]) {
@@ -392,4 +452,340 @@ size_t ph_delta_tile_decode(const uint8_t *prev_tile, const uint8_t *comp_delta,
     if (dlen != tile_len) return 0;
     for (size_t i = 0; i < tile_len; i++) cur_out[i] ^= prev_tile[i];
     return tile_len;
+}
+
+int ph_voice_channel_init(ph_voice_channel_t *channel, tts_voice_role_t role) {
+    if (!channel || role < TTS_ROLE_NARRATOR || role > TTS_ROLE_SYSTEM_NOTIFICATION) return -1;
+    memset(channel, 0, sizeof(*channel));
+    channel->role = role;
+    channel->gain = 1.0f;
+    switch (role) {
+    case TTS_ROLE_NARRATOR:
+        channel->gain = 0.92f;
+        break;
+    case TTS_ROLE_INTERNAL_THOUGHT:
+        channel->gain = 0.76f;
+        channel->reverb_mix = 0.14f;
+        break;
+    case TTS_ROLE_OFFSCREEN_DIALOGUE:
+        channel->gain = 1.0f;
+        break;
+    case TTS_ROLE_SYSTEM_NOTIFICATION:
+        channel->gain = 0.76f;
+        break;
+    }
+    return 0;
+}
+
+int ph_voice_mixer_init(ph_voice_mixer_t *mixer) {
+    if (!mixer) return -1;
+    memset(mixer, 0, sizeof(*mixer));
+    mixer->master_gain = 1.0f;
+    for (int i = 0; i < 4; i++) {
+        mixer->fader[i] = 1.0f;
+        if (ph_voice_channel_init(&mixer->channels[i], (tts_voice_role_t)i) != 0) return -1;
+    }
+    return 0;
+}
+
+int ph_voice_mixer_set_gain(ph_voice_mixer_t *mixer, tts_voice_role_t role, float gain) {
+    if (!mixer || role < TTS_ROLE_NARRATOR || role > TTS_ROLE_SYSTEM_NOTIFICATION ||
+        !isfinite(gain) || gain < 0.0f || gain > 2.0f) return -1;
+    mixer->fader[(unsigned)role] = gain;
+    return 0;
+}
+
+size_t ph_voice_mixer_mix(ph_voice_mixer_t *mixer, const int16_t *const channel_inputs[4],
+                          size_t samples, int16_t *output, size_t output_capacity) {
+    if (!mixer || !channel_inputs || !output || samples == 0u || output_capacity < samples ||
+        !isfinite(mixer->master_gain)) return 0;
+    int16_t rendered[4][AUDIO_RT_BLOCK_CAP];
+    int32_t mix[AUDIO_RT_BLOCK_CAP];
+    float master = mixer->master_gain;
+    if (master < 0.0f) master = 0.0f;
+    if (master > 2.0f) master = 2.0f;
+    size_t offset = 0u;
+    while (offset < samples) {
+        size_t count = samples - offset;
+        if (count > AUDIO_RT_BLOCK_CAP) count = AUDIO_RT_BLOCK_CAP;
+        memset(mix, 0, count * sizeof(mix[0]));
+        for (size_t channel = 0; channel < 4u; channel++) {
+            if (!channel_inputs[channel]) continue;
+            if (ph_voice_channel_process(&mixer->channels[channel], channel_inputs[channel] + offset,
+                                         rendered[channel], count) != count) return 0;
+            float gain = mixer->fader[channel];
+            if (!isfinite(gain) || gain < 0.0f) gain = 0.0f;
+            if (gain > 2.0f) gain = 2.0f;
+            for (size_t i = 0; i < count; i++)
+                mix[i] += (int32_t)lrintf((float)rendered[channel][i] * gain * master);
+        }
+        for (size_t i = 0; i < count; i++) output[offset + i] = clamp_i16_f((float)mix[i]);
+        offset += count;
+    }
+    mixer->mixed_samples += samples;
+    return samples;
+}
+
+size_t ph_voice_channel_process(ph_voice_channel_t *channel, const int16_t *input,
+                                int16_t *output, size_t samples) {
+    if (!channel || !input || !output) return 0;
+    if (channel->role == TTS_ROLE_OFFSCREEN_DIALOGUE) {
+        memmove(output, input, samples * sizeof(input[0]));
+        channel->samples_processed += samples;
+        return samples;
+    }
+    if (channel->gain < 0.0f) channel->gain = 0.0f;
+    if (channel->gain > 1.5f) channel->gain = 1.5f;
+    if (channel->reverb_mix < 0.0f) channel->reverb_mix = 0.0f;
+    if (channel->reverb_mix > 0.35f) channel->reverb_mix = 0.35f;
+    for (size_t i = 0; i < samples; i++) {
+        float dry = (float)input[i];
+        float wet = 0.0f;
+        if (channel->role == TTS_ROLE_INTERNAL_THOUGHT && channel->reverb_mix > 0.0f) {
+            uint32_t delay_index = (channel->reverb_cursor + PH_VOICE_REVERB_CAP - 557u) % PH_VOICE_REVERB_CAP;
+            wet = (float)channel->reverb_line[delay_index];
+            channel->reverb_line[channel->reverb_cursor] = clamp_i16_f(dry + wet * 0.28f);
+            channel->reverb_cursor = (channel->reverb_cursor + 1u) % PH_VOICE_REVERB_CAP;
+        }
+        float mixed = (dry * (1.0f - channel->reverb_mix) + wet * channel->reverb_mix) * channel->gain;
+        output[i] = clamp_i16_f(mixed);
+    }
+    channel->samples_processed += samples;
+    return samples;
+}
+
+typedef struct {
+    ph_voice_channel_t *channel;
+    tts_pcm_cb output;
+    void *ctx;
+    int failed;
+    int16_t chunk[AUDIO_RT_BLOCK_CAP];
+} ph_voice_synth_ctx_t;
+
+static int ph_voice_synth_pcm_cb(const int16_t *pcm, size_t samples, void *ctx) {
+    ph_voice_synth_ctx_t *state = (ph_voice_synth_ctx_t *)ctx;
+    if (!state || !state->channel || !state->output) return -1;
+    size_t offset = 0;
+    while (offset < samples) {
+        size_t chunk = samples - offset;
+        if (chunk > AUDIO_RT_BLOCK_CAP) chunk = AUDIO_RT_BLOCK_CAP;
+        if (ph_voice_channel_process(state->channel, pcm + offset, state->chunk, chunk) != chunk ||
+            state->output(state->chunk, chunk, state->ctx) != 0) {
+            state->failed = 1;
+            return -1;
+        }
+        offset += chunk;
+    }
+    return 0;
+}
+
+size_t ph_voice_channel_synthesize(ph_voice_channel_t *channel,
+                                   const tts_cfg_t *character_cfg,
+                                   const char *utf8_text, tts_pcm_cb on_pcm, void *ctx) {
+    if (!channel || !utf8_text || !on_pcm || channel->role == TTS_ROLE_OFFSCREEN_DIALOGUE) return 0;
+    tts_cfg_t cfg;
+    if (character_cfg) cfg = *character_cfg;
+    else tts_default_cfg(&cfg);
+    if (tts_cfg_set_role(&cfg, channel->role, character_cfg) != 0) return 0;
+    ph_voice_synth_ctx_t state;
+    memset(&state, 0, sizeof(state));
+    state.channel = channel;
+    state.output = on_pcm;
+    state.ctx = ctx;
+    size_t emitted = tts_synthesize_stream(utf8_text, &cfg, ph_voice_synth_pcm_cb, &state);
+    return state.failed ? 0u : emitted;
+}
+
+int ph_voice_route_offscreen(const hdcmem_db_t *db, const int16_t *original_pcm,
+                             size_t samples, uint32_t sample_rate,
+                             int16_t *pcm_out, size_t pcm_cap,
+                             char *speaker_id_out, size_t speaker_id_cap,
+                             float *similarity_out) {
+    if (!db || !original_pcm || !pcm_out || samples == 0u || samples > pcm_cap ||
+        !speaker_id_out || speaker_id_cap == 0u) return -1;
+    speaker_id_out[0] = '\0';
+    if (similarity_out) *similarity_out = 0.0f;
+    float similarity = 0.0f;
+    int matched = hdcmem_speaker_match_pcm(db, original_pcm, samples, sample_rate,
+                                           speaker_id_out, speaker_id_cap, &similarity, NULL);
+    if (similarity_out) *similarity_out = similarity;
+    if (matched != 1) {
+        speaker_id_out[0] = '\0';
+        return matched < 0 ? -1 : 0;
+    }
+    memmove(pcm_out, original_pcm, samples * sizeof(original_pcm[0]));
+    return 1;
+}
+
+void ph_audio_vad_init(ph_audio_vad_t *vad, uint32_t rms_threshold,
+                       uint32_t silence_frames, uint32_t wake_hangover_frames) {
+    if (!vad) return;
+    memset(vad, 0, sizeof(*vad));
+    vad->rms_threshold = rms_threshold > 0u ? rms_threshold : 420u;
+    vad->silence_frames = silence_frames > 0u ? silence_frames : PH_VAD_SILENCE_FRAMES_DEFAULT;
+    vad->wake_hangover_frames = wake_hangover_frames > 0u ? wake_hangover_frames : 3u;
+}
+
+int ph_audio_vad_process(ph_audio_vad_t *vad, const int16_t *pcm, size_t samples,
+                         ph_deep_sleep_cb enter_sleep, ph_deep_sleep_cb leave_sleep,
+                         void *ctx) {
+    if (!vad || !pcm || samples == 0u || samples > AUDIO_RT_BLOCK_CAP * 16u) return -1;
+    uint64_t sum_squares = 0u;
+    for (size_t i = 0; i < samples; i++) {
+        int32_t value = pcm[i];
+        sum_squares += (uint64_t)(value * value);
+    }
+    uint32_t rms = (uint32_t)sqrt((double)sum_squares / (double)samples);
+    uint64_t wake_threshold = (uint64_t)vad->rms_threshold * 2u;
+    if (!vad->sleeping) {
+        if (rms < vad->rms_threshold) {
+            if (vad->frames_below_threshold < UINT32_MAX) vad->frames_below_threshold++;
+        } else {
+            vad->frames_below_threshold = 0u;
+        }
+        if (vad->frames_below_threshold >= vad->silence_frames) {
+            vad->sleeping = 1u;
+            vad->frames_above_wake_threshold = 0u;
+            vad->sleep_transitions++;
+            if (enter_sleep) enter_sleep(ctx);
+            return 1;
+        }
+        return 0;
+    }
+    if (rms >= wake_threshold) {
+        if (vad->frames_above_wake_threshold < UINT32_MAX) vad->frames_above_wake_threshold++;
+    } else {
+        vad->frames_above_wake_threshold = 0u;
+    }
+    if (vad->frames_above_wake_threshold >= vad->wake_hangover_frames) {
+        vad->sleeping = 0u;
+        vad->frames_below_threshold = 0u;
+        vad->frames_above_wake_threshold = 0u;
+        vad->wake_transitions++;
+        if (leave_sleep) leave_sleep(ctx);
+        return 0;
+    }
+    return 1;
+}
+
+int ph_audio_history_init(ph_audio_history_t *history, uint32_t sample_rate,
+                          int16_t *storage, size_t storage_samples) {
+    if (!history) return -1;
+    memset(history, 0, sizeof(*history));
+    if (!storage || sample_rate < 8000u || sample_rate > 48000u ||
+        storage_samples > UINT32_MAX || storage_samples < (size_t)sample_rate * PH_AUDIO_HISTORY_SECONDS)
+        return -1;
+    history->sample_rate = sample_rate;
+    history->capacity = (uint32_t)((size_t)sample_rate * PH_AUDIO_HISTORY_SECONDS);
+    history->samples = storage;
+    memset(storage, 0, history->capacity * sizeof(storage[0]));
+    return 0;
+}
+
+size_t ph_audio_history_append(ph_audio_history_t *history, const int16_t *pcm, size_t samples) {
+    if (!history || !history->samples || history->capacity == 0u || (!pcm && samples != 0u)) return 0;
+    if (samples > UINT64_MAX - history->samples_written) return 0;
+    size_t copy_start = samples > history->capacity ? samples - history->capacity : 0u;
+    size_t copy_count = samples - copy_start;
+    uint32_t initial = (uint32_t)(copy_start % history->capacity);
+    uint32_t write = (history->write_index + initial) % history->capacity;
+    for (size_t i = 0; i < copy_count; i++) {
+        history->samples[write] = pcm[copy_start + i];
+        write++;
+        if (write == history->capacity) write = 0u;
+    }
+    history->write_index = (history->write_index + (uint32_t)(samples % history->capacity)) % history->capacity;
+    history->samples_written += samples;
+    if (samples >= history->capacity || samples >= (size_t)(history->capacity - history->valid_samples))
+        history->valid_samples = history->capacity;
+    else
+        history->valid_samples += (uint32_t)samples;
+    return copy_count;
+}
+
+size_t ph_audio_history_read(const ph_audio_history_t *history, uint64_t start_sample,
+                             int16_t *pcm_out, size_t capacity) {
+    if (!history || !history->samples || !pcm_out || capacity == 0u || history->valid_samples == 0u)
+        return 0;
+    uint64_t earliest = history->samples_written - history->valid_samples;
+    if (start_sample < earliest || start_sample >= history->samples_written) return 0;
+    uint64_t available = history->samples_written - start_sample;
+    size_t count = (available < capacity) ? (size_t)available : capacity;
+    uint32_t oldest = (history->write_index + history->capacity - history->valid_samples) % history->capacity;
+    uint32_t offset = (uint32_t)(start_sample - earliest);
+    uint32_t read = (oldest + offset) % history->capacity;
+    for (size_t i = 0; i < count; i++) {
+        pcm_out[i] = history->samples[read];
+        read++;
+        if (read == history->capacity) read = 0u;
+    }
+    return count;
+}
+
+void ph_scrub_init(ph_scrub_controller_t *scrub, uint32_t debounce_ms) {
+    if (!scrub) return;
+    memset(scrub, 0, sizeof(*scrub));
+    scrub->debounce_ms = debounce_ms > 0u ? debounce_ms : PH_SCRUB_DEBOUNCE_MS_DEFAULT;
+}
+
+int ph_scrub_update(ph_scrub_controller_t *scrub, audio_rt_ring_t *ring,
+                    uint32_t now_ms, uint64_t position_ms, int is_scrubbing,
+                    ph_stop_dubbed_audio_cb stop_stale_audio, void *ctx) {
+    if (!scrub || !ring) return -1;
+    if (is_scrubbing) {
+        scrub->active = 1u;
+        scrub->last_event_ms = now_ms;
+        scrub->pending_position_ms = position_ms;
+        audio_rt_ring_flush(ring, 80u); /* short 5 ms transition at 16 kHz */
+        if (stop_stale_audio) stop_stale_audio(ctx, audio_rt_ring_epoch(ring));
+        return 0;
+    }
+    if (!scrub->active) return 0;
+    scrub->pending_position_ms = position_ms;
+    if ((uint32_t)(now_ms - scrub->last_event_ms) < scrub->debounce_ms) return 0;
+    scrub->active = 0u;
+    return 1; /* stable seek is available in pending_position_ms */
+}
+
+int ph_session_activate(kpgr_t *pager, hdcmem_db_t *db, const char *session_id,
+                        const void *outgoing_profile, uint16_t outgoing_len,
+                        void *restored_profile, uint16_t restored_cap,
+                        uint16_t *restored_len_out, int *context_reset_out) {
+    if (!pager || !db) return -1;
+    uint64_t prior_hash = db->active_session_hash;
+    uint8_t prior_valid = db->active_session_valid;
+    char prior_id[sizeof(db->active_session_id)];
+    memcpy(prior_id, db->active_session_id, sizeof(prior_id));
+    int rc = hdcmem_session_switch(db, session_id, outgoing_profile, outgoing_len,
+                                   restored_profile, restored_cap, restored_len_out,
+                                   context_reset_out);
+    if (rc != 0) return rc;
+    int changed = !prior_valid || strcmp(prior_id, db->active_session_id) != 0;
+    if (changed && prior_hash != db->active_session_hash) {
+        kpgr_set_session(pager, db->active_session_hash);
+    } else if (changed) {
+        /* Even an improbable 64-bit session-hash collision must not reuse pages. */
+        kpgr_evict_all(pager);
+        pager->session_hash = db->active_session_hash;
+    }
+    return 0;
+}
+
+size_t ph_voice_spatialize_world(audio_spatializer_t *spatializer,
+                                 const int16_t *mono, size_t frames,
+                                 vec3_t character_world, vec3_t camera_world,
+                                 float vertical_fov_degrees, int viewport_width,
+                                 int viewport_height, int16_t *stereo_out,
+                                 size_t stereo_capacity) {
+    if (!spatializer || !mono || !stereo_out) return 0;
+    float screen_x_px = 0.0f, screen_y_px = 0.0f, depth = 0.0f;
+    if (sdf_project_screen(character_world, camera_world, vertical_fov_degrees,
+                           viewport_width, viewport_height, &screen_x_px, &screen_y_px, &depth) != 0)
+        return 0;
+    (void)screen_y_px;
+    float screen_x = (screen_x_px / (float)viewport_width) * 2.0f - 1.0f;
+    if (screen_x < -1.0f) screen_x = -1.0f;
+    if (screen_x > 1.0f) screen_x = 1.0f;
+    return audio_spatialize_binaural(spatializer, mono, frames, screen_x, depth,
+                                     stereo_out, stereo_capacity);
 }

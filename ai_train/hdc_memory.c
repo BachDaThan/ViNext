@@ -9,6 +9,7 @@
 #endif
 #include "hdc_memory.h"
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -232,7 +233,9 @@ size_t hdcmem_recall(const hdcmem_db_t *db, const char *query, size_t top_k, hdc
     hdc_encode_text_utf8(query, &qv);
     size_t found = 0;
     for (size_t i = 0; i < db->count; i++) {
-        if (db->entries[i].deleted) continue;
+        if (db->entries[i].deleted || db->entries[i].kind == MEM_SPEAKER_PROFILE ||
+            db->entries[i].kind == MEM_AUDIO_OUTPUT_PROFILE ||
+            db->entries[i].kind == MEM_SESSION_PROFILE) continue;
         int d = hdc_hamming(&qv, &db->entries[i].vec);
         hdcmem_hit_t h = { i, d, 1.0f - ((float)d / 2048.0f) };
         size_t pos = found;
@@ -291,6 +294,351 @@ size_t hdcmem_format_context(const hdcmem_db_t *db, const char *query, size_t to
         pos += (size_t)w;
     }
     return pos;
+}
+
+#define HDCMEM_FINGERPRINT_BANDS 32u
+#define HDCMEM_FINGERPRINT_WINDOW_MAX 1024u
+#define HDCMEM_PROFILE_MIN_SIMILARITY 0.70f
+
+static int append_custom_vector(hdcmem_db_t *db, uint8_t kind, const char *text,
+                                const hdc_vec_t *vec, uint32_t *id_out) {
+    if (!db || !db->path[0] || !text || !vec) return -1;
+    size_t len = strlen(text);
+    if (len >= HDCMEM_MAX_TEXT) return -1;
+    hdcmem_entry_t entry;
+    memset(&entry, 0, sizeof(entry));
+    entry.id = db->next_id;
+    entry.timestamp = (uint64_t)time(NULL);
+    entry.kind = kind;
+    entry.text_len = (uint16_t)len;
+    memcpy(entry.text, text, len + 1u);
+    entry.vec = *vec;
+    FILE *f = fopen(db->path, "ab");
+    if (!f) return -1;
+    int rc = write_record(f, &entry);
+    sync_file(f);
+    if (fclose(f) != 0) rc = -1;
+    if (rc != 0 || push_entry(db, &entry) != 0) return -1;
+    if (id_out) *id_out = entry.id;
+    return 0;
+}
+
+static uint64_t fingerprint_mix64(uint64_t x) {
+    x ^= x >> 30;
+    x *= 0xbf58476d1ce4e5b9ULL;
+    x ^= x >> 27;
+    x *= 0x94d049bb133111ebULL;
+    return x ^ (x >> 31);
+}
+
+int hdcmem_spectral_fingerprint_pcm(const int16_t *pcm, size_t samples, uint32_t sample_rate,
+                                    hdc_vec_t *fingerprint_out) {
+    if (!pcm || !fingerprint_out || samples < 256u || sample_rate < 8000u || sample_rate > 192000u)
+        return -1;
+    size_t count = samples < HDCMEM_FINGERPRINT_WINDOW_MAX ? samples : HDCMEM_FINGERPRINT_WINDOW_MAX;
+    size_t start = (samples - count) / 2u;
+    double effective_rate = (double)sample_rate;
+    double nyquist_limit = effective_rate * 0.45;
+    if (nyquist_limit <= 90.0) return -1;
+
+    double mean = 0.0;
+    for (size_t i = 0; i < count; i++) mean += (double)pcm[start + i] / 32768.0;
+    mean /= (double)count;
+    double centered_energy = 0.0;
+    for (size_t i = 0; i < count; i++) {
+        double centered = (double)pcm[start + i] / 32768.0 - mean;
+        centered_energy += centered * centered;
+    }
+    if (centered_energy / (double)count < 1.0e-8) return -2;
+
+    float log_power[HDCMEM_FINGERPRINT_BANDS];
+    double window_step_cos = count > 1u
+        ? cos(2.0 * 3.14159265358979323846 / (double)(count - 1u)) : 1.0;
+    double low_hz = 70.0;
+    for (uint32_t band = 0; band < HDCMEM_FINGERPRINT_BANDS; band++) {
+        double fraction = ((double)band + 0.5) / (double)HDCMEM_FINGERPRINT_BANDS;
+        double hz = low_hz * pow(nyquist_limit / low_hz, fraction);
+        double omega = 2.0 * 3.14159265358979323846 * hz / effective_rate;
+        double coeff = 2.0 * cos(omega);
+        double s1 = 0.0, s2 = 0.0;
+        double window_cos = 1.0, window_cos_next = window_step_cos;
+        for (size_t i = 0; i < count; i++) {
+            double x = (double)pcm[start + i] / 32768.0 - mean;
+            double window = count > 1u ? 0.54 - 0.46 * window_cos : 1.0;
+            double s0 = x * window + coeff * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+            double window_cos_after = 2.0 * window_step_cos * window_cos_next - window_cos;
+            window_cos = window_cos_next;
+            window_cos_next = window_cos_after;
+        }
+        double power = s1 * s1 + s2 * s2 - coeff * s1 * s2;
+        if (!isfinite(power) || power < 1.0e-18) power = 1.0e-18;
+        log_power[band] = (float)log(power);
+    }
+
+    float average = 0.0f;
+    for (uint32_t band = 0; band < HDCMEM_FINGERPRINT_BANDS; band++) average += log_power[band];
+    average /= (float)HDCMEM_FINGERPRINT_BANDS;
+    float variance = 0.0f;
+    for (uint32_t band = 0; band < HDCMEM_FINGERPRINT_BANDS; band++) {
+        float centered = log_power[band] - average;
+        variance += centered * centered;
+    }
+    float scale = sqrtf(variance / (float)HDCMEM_FINGERPRINT_BANDS);
+    if (!isfinite(scale) || scale < 1.0e-4f) scale = 1.0f;
+    float features[HDCMEM_FINGERPRINT_BANDS];
+    for (uint32_t band = 0; band < HDCMEM_FINGERPRINT_BANDS; band++) {
+        features[band] = (log_power[band] - average) / scale;
+        if (features[band] < -3.0f) features[band] = -3.0f;
+        if (features[band] > 3.0f) features[band] = 3.0f;
+    }
+
+    /* Regenerate one 2048-bit band vector at a time per output word. This keeps
+     * the embedded call stack below 1 KB instead of retaining 32 vectors (8 KB).
+     * Per-bit additions remain in the same band order as the full-matrix form. */
+    memset(fingerprint_out, 0, sizeof(*fingerprint_out));
+    hdc_vec_t band_vector;
+    for (uint32_t word = 0; word < HDC_WORDS; word++) {
+        float projection[64] = { 0.0f };
+        for (uint32_t band = 0; band < HDCMEM_FINGERPRINT_BANDS; band++) {
+            uint64_t seed = 0x76696e6578744155ULL ^ ((uint64_t)band * 0x9e3779b97f4a7c15ULL);
+            hdc_random(&band_vector, fingerprint_mix64(seed));
+            uint64_t bits = band_vector.w[word];
+            for (uint32_t bit = 0; bit < 64u; bit++) {
+                float sign = ((bits >> bit) & 1ULL) ? 1.0f : -1.0f;
+                projection[bit] += features[band] * sign;
+            }
+        }
+        for (uint32_t bit = 0; bit < 64u; bit++) {
+            if (projection[bit] >= 0.0f) fingerprint_out->w[word] |= 1ULL << bit;
+        }
+    }
+    return 0;
+}
+
+static int profile_id_ascii_alnum(unsigned char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+}
+
+static int valid_profile_id(const char *id, size_t max_len) {
+    if (!id || !id[0]) return 0;
+    size_t len = 0;
+    for (; id[len]; len++) {
+        unsigned char c = (unsigned char)id[len];
+        if (len >= max_len || !(profile_id_ascii_alnum(c) || c == '.' || c == '_' ||
+                                c == '-' || c == '/')) return 0;
+    }
+    return len > 0u;
+}
+
+int hdcmem_speaker_enroll(hdcmem_db_t *db, const char *speaker_id,
+                          const int16_t *pcm, size_t samples, uint32_t sample_rate,
+                          uint32_t *record_id_out) {
+    if (!valid_profile_id(speaker_id, HDCMEM_SPEAKER_ID_MAX) || strlen(speaker_id) >= HDCMEM_SPEAKER_ID_MAX + 1u)
+        return -1;
+    hdc_vec_t fingerprint;
+    if (hdcmem_spectral_fingerprint_pcm(pcm, samples, sample_rate, &fingerprint) != 0) return -1;
+    char text[HDCMEM_SPEAKER_ID_MAX + 8u];
+    int n = snprintf(text, sizeof(text), "SPK|%s", speaker_id);
+    if (n <= 0 || (size_t)n >= sizeof(text)) return -1;
+    return append_custom_vector(db, MEM_SPEAKER_PROFILE, text, &fingerprint, record_id_out);
+}
+
+static int match_profile(const hdcmem_db_t *db, const hdc_vec_t *query, uint8_t kind,
+                         const char *prefix, size_t prefix_len, char *id_out, size_t id_cap,
+                         float *similarity_out, int *distance_out,
+                         hdcmem_audio_output_kind_t *output_kind_out) {
+    if (id_out && id_cap) id_out[0] = '\0';
+    if (similarity_out) *similarity_out = 0.0f;
+    if (distance_out) *distance_out = HDC_WORDS * 64;
+    if (output_kind_out) *output_kind_out = HDCMEM_AUDIO_OUTPUT_UNKNOWN;
+    if (!db || !query || !id_out || id_cap == 0u) return -1;
+    size_t scanned = 0;
+    int best_dist = HDC_WORDS * 64 + 1;
+    size_t best_index = 0;
+    size_t best_id_offset = 0;
+    hdcmem_audio_output_kind_t best_kind = HDCMEM_AUDIO_OUTPUT_UNKNOWN;
+    for (size_t i = db->count; i > 0u && scanned < HDCMEM_MAX_PROFILE_MATCHES; i--) {
+        const hdcmem_entry_t *entry = &db->entries[i - 1u];
+        if (entry->deleted || entry->kind != kind || strncmp(entry->text, prefix, prefix_len) != 0) continue;
+        scanned++;
+        size_t id_offset = prefix_len;
+        hdcmem_audio_output_kind_t this_kind = HDCMEM_AUDIO_OUTPUT_UNKNOWN;
+        if (kind == MEM_AUDIO_OUTPUT_PROFILE) {
+            if (entry->text[id_offset] < '1' || entry->text[id_offset] > '4' || entry->text[id_offset + 1u] != '|') continue;
+            this_kind = (hdcmem_audio_output_kind_t)(entry->text[id_offset] - '0');
+            id_offset += 2u;
+        }
+        int dist = hdc_hamming(query, &entry->vec);
+        if (dist < best_dist) {
+            best_dist = dist;
+            best_index = i - 1u;
+            best_id_offset = id_offset;
+            best_kind = this_kind;
+        }
+    }
+    if (best_dist > HDC_WORDS * 64) return 0;
+    float similarity = 1.0f - (float)best_dist / 2048.0f;
+    if (similarity_out) *similarity_out = similarity;
+    if (distance_out) *distance_out = best_dist;
+    if (similarity < HDCMEM_PROFILE_MIN_SIMILARITY) return 0;
+    const hdcmem_entry_t *best = &db->entries[best_index];
+    const char *id = best->text + best_id_offset;
+    size_t id_len = strlen(id);
+    if (id_len == 0u || id_len >= id_cap) return -1;
+    memcpy(id_out, id, id_len + 1u);
+    if (output_kind_out) *output_kind_out = best_kind;
+    return 1;
+}
+
+int hdcmem_speaker_match_pcm(const hdcmem_db_t *db, const int16_t *pcm, size_t samples,
+                             uint32_t sample_rate, char *speaker_id_out, size_t id_cap,
+                             float *similarity_out, int *distance_out) {
+    if (!speaker_id_out || id_cap == 0u) return -1;
+    speaker_id_out[0] = '\0';
+    hdc_vec_t fingerprint;
+    if (hdcmem_spectral_fingerprint_pcm(pcm, samples, sample_rate, &fingerprint) != 0) return -1;
+    return match_profile(db, &fingerprint, MEM_SPEAKER_PROFILE, "SPK|", 4u,
+                         speaker_id_out, id_cap, similarity_out, distance_out, NULL);
+}
+
+int hdcmem_audio_output_enroll(hdcmem_db_t *db, hdcmem_audio_output_kind_t kind,
+                               const char *device_id, const int16_t *calibration_pcm,
+                               size_t samples, uint32_t sample_rate, uint32_t *record_id_out) {
+    if (kind < HDCMEM_AUDIO_OUTPUT_SPEAKER || kind > HDCMEM_AUDIO_OUTPUT_LE_AUDIO ||
+        !valid_profile_id(device_id, HDCMEM_SPEAKER_ID_MAX) || strlen(device_id) > HDCMEM_SPEAKER_ID_MAX)
+        return -1;
+    hdc_vec_t fingerprint;
+    if (hdcmem_spectral_fingerprint_pcm(calibration_pcm, samples, sample_rate, &fingerprint) != 0)
+        return -1;
+    char text[HDCMEM_SPEAKER_ID_MAX + 16u];
+    int n = snprintf(text, sizeof(text), "OUT|%u|%s", (unsigned)kind, device_id);
+    if (n <= 0 || (size_t)n >= sizeof(text)) return -1;
+    return append_custom_vector(db, MEM_AUDIO_OUTPUT_PROFILE, text, &fingerprint, record_id_out);
+}
+
+int hdcmem_audio_output_match_pcm(const hdcmem_db_t *db, const int16_t *calibration_pcm,
+                                  size_t samples, uint32_t sample_rate,
+                                  hdcmem_audio_output_kind_t *kind_out,
+                                  char *device_id_out, size_t id_cap,
+                                  float *similarity_out, int *distance_out) {
+    if (!device_id_out || id_cap == 0u || !kind_out) return -1;
+    device_id_out[0] = '\0';
+    *kind_out = HDCMEM_AUDIO_OUTPUT_UNKNOWN;
+    hdc_vec_t fingerprint;
+    if (hdcmem_spectral_fingerprint_pcm(calibration_pcm, samples, sample_rate, &fingerprint) != 0)
+        return -1;
+    return match_profile(db, &fingerprint, MEM_AUDIO_OUTPUT_PROFILE, "OUT|", 4u,
+                         device_id_out, id_cap, similarity_out, distance_out, kind_out);
+}
+
+static int valid_session_id(const char *id) {
+    return valid_profile_id(id, 95u);
+}
+
+uint64_t hdcmem_session_hash(const char *session_id) {
+    if (!valid_session_id(session_id)) return 0u;
+    uint64_t hash = fnv1a_u64((const uint8_t *)session_id, strlen(session_id), 0x53455353494f4eULL);
+    return hash ? hash : 1u;
+}
+
+static int hex_value(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static int parse_session_profile(const char *text, const char *session_id, uint64_t hash,
+                                uint8_t payload[HDCMEM_SESSION_PROFILE_MAX_BYTES],
+                                uint16_t *payload_len_out) {
+    if (!text || strncmp(text, "SES|", 4u) != 0) return 0;
+    const char *p = text + 4u;
+    uint64_t stored_hash = 0u;
+    for (unsigned i = 0; i < 16u; i++) {
+        int h = hex_value(p[i]);
+        if (h < 0) return 0;
+        stored_hash = (stored_hash << 4) | (uint64_t)h;
+    }
+    if (p[16] != '|') return 0;
+    p += 17u;
+    const char *sep = strchr(p, '|');
+    if (!sep || (size_t)(sep - p) != strlen(session_id) ||
+        memcmp(p, session_id, (size_t)(sep - p)) != 0 || stored_hash != hash) return 0;
+    p = sep + 1u;
+    size_t hex_len = strlen(p);
+    if ((hex_len & 1u) != 0u || hex_len / 2u > HDCMEM_SESSION_PROFILE_MAX_BYTES) return 0;
+    size_t payload_len = hex_len / 2u;
+    for (size_t i = 0; i < payload_len; i++) {
+        int hi = hex_value(p[i * 2u]), lo = hex_value(p[i * 2u + 1u]);
+        if (hi < 0 || lo < 0) return 0;
+        payload[i] = (uint8_t)((hi << 4) | lo);
+    }
+    if (payload_len_out) *payload_len_out = (uint16_t)payload_len;
+    return 1;
+}
+
+static int find_session_profile(const hdcmem_db_t *db, const char *session_id, uint64_t hash,
+                                uint8_t payload[HDCMEM_SESSION_PROFILE_MAX_BYTES],
+                                uint16_t *payload_len_out) {
+    if (!db) return 0;
+    for (size_t i = db->count; i > 0u; i--) {
+        const hdcmem_entry_t *entry = &db->entries[i - 1u];
+        if (entry->deleted || entry->kind != MEM_SESSION_PROFILE) continue;
+        uint16_t len = 0;
+        if (parse_session_profile(entry->text, session_id, hash, payload, &len)) {
+            if (payload_len_out) *payload_len_out = len;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int hdcmem_session_switch(hdcmem_db_t *db, const char *session_id,
+                          const void *outgoing_profile, uint16_t outgoing_len,
+                          void *restored_profile, uint16_t restored_cap,
+                          uint16_t *restored_len_out, int *context_reset_out) {
+    if (restored_len_out) *restored_len_out = 0u;
+    if (context_reset_out) *context_reset_out = 0;
+    if (!db || !valid_session_id(session_id) || outgoing_len > HDCMEM_SESSION_PROFILE_MAX_BYTES ||
+        (outgoing_len > 0u && !outgoing_profile)) return -1;
+    uint64_t new_hash = hdcmem_session_hash(session_id);
+    if (db->active_session_valid && db->active_session_hash == new_hash &&
+        strcmp(db->active_session_id, session_id) == 0) return 0;
+
+    uint8_t restored[HDCMEM_SESSION_PROFILE_MAX_BYTES];
+    uint16_t restored_len = 0u;
+    int found = find_session_profile(db, session_id, new_hash, restored, &restored_len);
+    if (found && restored_len > restored_cap) return -2;
+    if (found && restored_len > 0u && !restored_profile) return -2;
+
+    if (db->active_session_valid && outgoing_len > 0u) {
+        char text[HDCMEM_MAX_TEXT];
+        size_t pos = 0u;
+        int wrote = snprintf(text, sizeof(text), "SES|%016llx|%s|",
+                             (unsigned long long)db->active_session_hash, db->active_session_id);
+        if (wrote <= 0 || (size_t)wrote >= sizeof(text)) return -3;
+        pos = (size_t)wrote;
+        static const char HEX[] = "0123456789abcdef";
+        const uint8_t *src = (const uint8_t *)outgoing_profile;
+        for (uint16_t i = 0; i < outgoing_len; i++) {
+            text[pos++] = HEX[src[i] >> 4];
+            text[pos++] = HEX[src[i] & 0x0fu];
+        }
+        text[pos] = '\0';
+        hdc_vec_t tag;
+        hdc_encode_text_utf8(text, &tag);
+        if (append_custom_vector(db, MEM_SESSION_PROFILE, text, &tag, NULL) != 0) return -3;
+    }
+
+    if (found && restored_len > 0u) memcpy(restored_profile, restored, restored_len);
+    db->active_session_hash = new_hash;
+    snprintf(db->active_session_id, sizeof(db->active_session_id), "%s", session_id);
+    db->active_session_valid = 1u;
+    if (restored_len_out) *restored_len_out = found ? restored_len : 0u;
+    if (context_reset_out) *context_reset_out = found ? 0 : 1;
+    return 0;
 }
 
 /* ---- Immortal Causal Actors (HFCL records) ---- */

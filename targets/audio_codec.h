@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdatomic.h>
 
 typedef enum {
     AUDIO_FMT_UNKNOWN = 0,
@@ -56,6 +57,86 @@ int    audio_write_wav(const char *path, const int16_t *pcm, size_t frames, uint
 /* Stereo-to-mono downmix + linear resampler (e.g. 44100/48000 -> 16000 Hz) */
 size_t audio_resample_mono(const int16_t *in, size_t in_frames, uint16_t in_ch,
                            uint32_t in_sr, int16_t *out, size_t out_cap, uint32_t out_sr);
+
+/* Fixed-memory real-time PCM path: no malloc, FILE I/O, or temporary flash writes.
+ * The caller owns this state for the lifetime of the audio stream. */
+#define AUDIO_RT_BLOCK_CAP 256u
+#define AUDIO_RT_RING_CAP 8192u /* power of two */
+#define AUDIO_BT_DELAY_MAX_SAMPLES 4000u /* 250 ms at 16 kHz */
+#define AUDIO_BT_DELAY_RING_CAP (AUDIO_BT_DELAY_MAX_SAMPLES + 1u)
+#define AUDIO_SPATIAL_DELAY_CAP 32u
+
+typedef struct {
+    float envelope;
+    float threshold; /* normalized full-scale, e.g. 0.88 */
+    float knee;      /* normalized width, e.g. 0.12 */
+    float ratio;     /* >= 1, e.g. 4 */
+    float attack;
+    float release;
+} audio_limiter_t;
+
+void audio_limiter_init(audio_limiter_t *limiter, float threshold, float knee, float ratio);
+size_t audio_limiter_process(audio_limiter_t *limiter, const int16_t *input,
+                             int16_t *output, size_t samples);
+
+typedef struct {
+    audio_limiter_t limiter;
+    int16_t scratch[AUDIO_RT_BLOCK_CAP];
+    uint64_t blocks_processed;
+    uint64_t samples_processed;
+} audio_rt_pipeline_t;
+
+void audio_rt_pipeline_init(audio_rt_pipeline_t *pipeline);
+size_t audio_rt_process_block(audio_rt_pipeline_t *pipeline, const int16_t *input,
+                              int16_t *output, size_t samples);
+
+typedef struct {
+    _Atomic uint32_t head;
+    _Atomic uint32_t tail;
+    _Atomic uint32_t epoch;
+    _Atomic uint32_t fade_remaining;
+    _Atomic uint32_t fade_total;
+    _Atomic int32_t fade_from;
+    _Atomic int32_t last_output;
+    _Atomic int16_t samples[AUDIO_RT_RING_CAP];
+    _Atomic uint32_t slot_epoch[AUDIO_RT_RING_CAP];
+} audio_rt_ring_t;
+
+void audio_rt_ring_init(audio_rt_ring_t *ring);
+size_t audio_rt_ring_push(audio_rt_ring_t *ring, const int16_t *samples, size_t count);
+size_t audio_rt_ring_pop(audio_rt_ring_t *ring, int16_t *samples, size_t capacity);
+/* O(1) epoch change. crossfade_samples is normally 5 ms at the active rate. */
+void audio_rt_ring_flush(audio_rt_ring_t *ring, uint32_t crossfade_samples);
+uint32_t audio_rt_ring_epoch(const audio_rt_ring_t *ring);
+
+typedef struct {
+    uint32_t sample_rate;
+    uint32_t delay_samples;
+    uint64_t cursor;
+    uint32_t observation_count;
+    uint32_t observation_pos;
+    uint32_t latency_ms[8];
+    int16_t delay_ring[AUDIO_BT_DELAY_RING_CAP];
+} audio_bt_sync_t;
+
+void audio_bt_sync_init(audio_bt_sync_t *sync, uint32_t sample_rate);
+/* Adds a latency observation and returns the rolling-median delay in samples. */
+uint32_t audio_bt_sync_observe_latency(audio_bt_sync_t *sync, uint32_t observed_ms);
+size_t audio_bt_sync_process(audio_bt_sync_t *sync, const int16_t *input,
+                             int16_t *output, size_t samples);
+
+typedef struct {
+    uint32_t sample_rate;
+    uint64_t cursor;
+    int16_t ear_history[2][AUDIO_SPATIAL_DELAY_CAP];
+} audio_spatializer_t;
+
+void audio_spatializer_init(audio_spatializer_t *spatializer, uint32_t sample_rate);
+/* screen_x is normalized to [-1,+1] (left/right), depth is positive camera-space Z. */
+size_t audio_spatialize_binaural(audio_spatializer_t *spatializer,
+                                 const int16_t *mono, size_t frames,
+                                 float screen_x, float depth,
+                                 int16_t *stereo_out, size_t stereo_capacity);
 
 /* Stream URL extraction (HLS .m3u8 master/media, M3U, PLS) */
 #define AUDIO_MAX_STREAMS 32

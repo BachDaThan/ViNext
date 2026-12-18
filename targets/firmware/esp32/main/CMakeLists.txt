@@ -18,6 +18,7 @@ idf_component_register(
         "../../../../grammar/layout_flex.c"
         "../../../../graphics_physics/ntc.c"
         "../../../../graphics_physics/pino.c"
+        "../../../../graphics_physics/sdf.c"
         "../../../../security/mfotl_media.c"
         "../../../../security/sha3.c"
         "../../../../targets/phantom_launcher.c"

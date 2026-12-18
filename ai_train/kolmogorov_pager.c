@@ -111,6 +111,12 @@ void kpgr_evict_all(kpgr_t *p) {
     p->ram_used = 0;
 }
 
+void kpgr_set_session(kpgr_t *p, uint64_t session_hash) {
+    if (!p || p->session_hash == session_hash) return;
+    kpgr_evict_all(p);
+    p->session_hash = session_hash;
+}
+
 int kpgr_put(kpgr_t *p, const char *key, const char *hdc_desc,
              const uint8_t *raw, uint32_t raw_len, uint8_t *mode_out, uint32_t *comp_out) {
     if (!p || !key || !key[0] || (!raw && raw_len > 0)) return -1;

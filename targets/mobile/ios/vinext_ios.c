@@ -75,7 +75,7 @@ int vinext_ios_route_input(int device, int input, int action, int code,
     return 0;
 }
 
-int vinext_ios_language_route(const char *utf8, int out_values[4]) {
+int vinext_ios_language_route(const char *utf8, int out_values[7]) {
     if (!utf8 || !out_values) return -1;
     vn_language_route_t route;
     if (vn_language_route(NULL, utf8, &route) != 0 || !isfinite(route.confidence)) return -2;
@@ -83,6 +83,9 @@ int vinext_ios_language_route(const char *utf8, int out_values[4]) {
     out_values[1] = (int)lrintf(route.confidence * 1000000.0f);
     out_values[2] = (int)route.codepoints;
     out_values[3] = (int)route.decisive_script_codepoints;
+    out_values[4] = (int)route.accepted;
+    out_values[5] = (int)lrintf(route.conformal_p_value * 1000000.0f);
+    out_values[6] = (int)route.conformal_candidates;
     return 0;
 }
 

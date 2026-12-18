@@ -9,6 +9,9 @@
 #define HDCMEM_CAUSAL_MAGIC 0x4c434648u /* "HFCL" — causal actor log record */
 #define HDCMEM_MAX_TEXT    512
 #define HDCMEM_MAX_PAYLOAD 512
+#define HDCMEM_MAX_PROFILE_MATCHES 32u
+#define HDCMEM_SESSION_PROFILE_MAX_BYTES 176u
+#define HDCMEM_SPEAKER_ID_MAX 63u
 
 typedef enum {
     MEM_FACT = 1,
@@ -18,6 +21,9 @@ typedef enum {
     MEM_KG_TRIPLE = 5,
     MEM_DGM_NODE = 6,
     MEM_SKILL_SEED = 7,
+    MEM_SPEAKER_PROFILE = 8,
+    MEM_AUDIO_OUTPUT_PROFILE = 9,
+    MEM_SESSION_PROFILE = 10,
     MEM_TOMBSTONE = 0xff
 } hdcmem_kind_t;
 
@@ -38,6 +44,9 @@ typedef struct {
     size_t          cap;
     uint32_t        next_id;
     size_t          corrupt_tail_skipped;
+    char            active_session_id[96];
+    uint64_t        active_session_hash;
+    uint8_t         active_session_valid;
 } hdcmem_db_t;
 
 typedef struct {
@@ -55,6 +64,44 @@ int    hdcmem_forget(hdcmem_db_t *db, uint32_t id);
 size_t hdcmem_recall(const hdcmem_db_t *db, const char *query, size_t top_k, hdcmem_hit_t *hits);
 int    hdcmem_compact(hdcmem_db_t *db);
 size_t hdcmem_format_context(const hdcmem_db_t *db, const char *query, size_t top_k, char *out, size_t cap);
+
+/* Voice/device identity: normalized 32-band spectral features (bounded to a
+ * central 1024-sample window) are projected to a 2048-bit HDC vector. Enrollment
+ * is explicit; matching returns 1 only at >=0.70 similarity, 0 if unrecognized,
+ * and -1 on invalid input. FlashDB profile scans are bounded to 32 recent entries. */
+typedef enum {
+    HDCMEM_AUDIO_OUTPUT_UNKNOWN = 0,
+    HDCMEM_AUDIO_OUTPUT_SPEAKER = 1,
+    HDCMEM_AUDIO_OUTPUT_WIRED_DAC = 2,
+    HDCMEM_AUDIO_OUTPUT_BLUETOOTH = 3,
+    HDCMEM_AUDIO_OUTPUT_LE_AUDIO = 4
+} hdcmem_audio_output_kind_t;
+
+int hdcmem_spectral_fingerprint_pcm(const int16_t *pcm, size_t samples, uint32_t sample_rate,
+                                    hdc_vec_t *fingerprint_out);
+int hdcmem_speaker_enroll(hdcmem_db_t *db, const char *speaker_id,
+                          const int16_t *pcm, size_t samples, uint32_t sample_rate,
+                          uint32_t *record_id_out);
+int hdcmem_speaker_match_pcm(const hdcmem_db_t *db, const int16_t *pcm, size_t samples,
+                             uint32_t sample_rate, char *speaker_id_out, size_t id_cap,
+                             float *similarity_out, int *distance_out);
+int hdcmem_audio_output_enroll(hdcmem_db_t *db, hdcmem_audio_output_kind_t kind,
+                               const char *device_id, const int16_t *calibration_pcm,
+                               size_t samples, uint32_t sample_rate, uint32_t *record_id_out);
+int hdcmem_audio_output_match_pcm(const hdcmem_db_t *db, const int16_t *calibration_pcm,
+                                  size_t samples, uint32_t sample_rate,
+                                  hdcmem_audio_output_kind_t *kind_out,
+                                  char *device_id_out, size_t id_cap,
+                                  float *similarity_out, int *distance_out);
+
+/* Session-scoped HDC FlashDB v2 profiles. IDs are 1-95 ASCII letters/digits or
+ * '.', '_', '-', '/'. A transition saves outgoing state and restores by exact ID;
+ * context_reset=1 means first visit and caller must clear contextual state. */
+uint64_t hdcmem_session_hash(const char *session_id);
+int hdcmem_session_switch(hdcmem_db_t *db, const char *session_id,
+                          const void *outgoing_profile, uint16_t outgoing_len,
+                          void *restored_profile, uint16_t restored_cap,
+                          uint16_t *restored_len_out, int *context_reset_out);
 
 /* ViNext v4.0 — Immortal Causal Actors (HFCL append-only log in HDC FlashDB v2) */
 typedef enum {

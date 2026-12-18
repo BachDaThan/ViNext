@@ -500,10 +500,51 @@ void tts_default_cfg(tts_cfg_t *cfg) {
     cfg->volume = 0.82f;
     cfg->formant_scale = 1.0f;
     cfg->breathiness = 0.015f;
-    cfg->emotion_contour = 0.0f;
+    cfg->emotion_contour = 0.35f; /* expressive narrator default */
     cfg->pause_comma_ms = 95;
     cfg->pause_sentence_ms = 240;
     cfg->breath_pause_ms = 0;
+    cfg->role = TTS_ROLE_NARRATOR;
+}
+
+int tts_cfg_set_role(tts_cfg_t *cfg, tts_voice_role_t role,
+                     const tts_cfg_t *character_cfg) {
+    if (!cfg || role < TTS_ROLE_NARRATOR || role > TTS_ROLE_SYSTEM_NOTIFICATION) return -1;
+    if (role == TTS_ROLE_INTERNAL_THOUGHT && character_cfg) *cfg = *character_cfg;
+    else if (role == TTS_ROLE_SYSTEM_NOTIFICATION) tts_default_cfg(cfg);
+    cfg->role = role;
+    switch (role) {
+    case TTS_ROLE_NARRATOR:
+        cfg->speed *= 0.96f;
+        cfg->formant_scale *= 1.015f;
+        if (!isfinite(cfg->emotion_contour) || fabsf(cfg->emotion_contour) < 0.15f)
+            cfg->emotion_contour = 0.42f;
+        break;
+    case TTS_ROLE_INTERNAL_THOUGHT:
+        /* Keep the character's pitch/formants/persona; only lower projection and
+         * soften phrasing. The Launcher adds a short, bounded light reverb. */
+        cfg->volume *= 0.76f;
+        cfg->speed *= 0.97f;
+        cfg->emotion_contour *= 0.68f;
+        cfg->breathiness *= 0.82f;
+        break;
+    case TTS_ROLE_OFFSCREEN_DIALOGUE:
+        /* This role identifies the route only; external original PCM is copied
+         * through the HDC identity path and is never text-to-speech synthesized. */
+        break;
+    case TTS_ROLE_SYSTEM_NOTIFICATION:
+        cfg->base_f0_hz = 218.0f;
+        cfg->speed = 1.10f;
+        cfg->volume = 0.70f;
+        cfg->formant_scale = 0.92f;
+        cfg->breathiness = 0.0f;
+        cfg->emotion_contour = 0.10f;
+        cfg->pause_comma_ms = 45;
+        cfg->pause_sentence_ms = 115;
+        cfg->breath_pause_ms = 0;
+        break;
+    }
+    return 0;
 }
 
 static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
@@ -512,6 +553,9 @@ size_t tts_synthesize_stream(const char *utf8_text, const tts_cfg_t *cfg_in, tts
     if (!utf8_text) return 0;
     tts_cfg_t cfg;
     if (cfg_in) cfg = *cfg_in; else tts_default_cfg(&cfg);
+    if (cfg.role < TTS_ROLE_NARRATOR || cfg.role > TTS_ROLE_SYSTEM_NOTIFICATION)
+        cfg.role = TTS_ROLE_NARRATOR;
+    if (cfg.role == TTS_ROLE_OFFSCREEN_DIALOGUE) return 0; /* preserve original PCM instead */
     if (cfg.sample_rate < 8000u || cfg.sample_rate > 48000u) cfg.sample_rate = 16000u;
     if (!isfinite(cfg.base_f0_hz) || cfg.base_f0_hz < 60.0f || cfg.base_f0_hz > 500.0f) cfg.base_f0_hz = 138.0f;
     if (!isfinite(cfg.speed) || cfg.speed < 0.4f || cfg.speed > 3.0f) cfg.speed = 1.0f;
