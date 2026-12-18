@@ -779,7 +779,7 @@ int main(int argc, char **argv) {
     if (out_path) {
         FILE *f = fopen(out_path, "wb");
         if (!f) { perror("world_sim out"); return 1; }
-        fprintf(f, "{\n  \"version\": \"6.0.0-vinext\",\n  \"seed\": %llu,\n"
+        fprintf(f, "{\n  \"version\": \"8.0.0-vinext\",\n  \"seed\": %llu,\n"
                    "  \"total_episodes\": %d,\n  \"hard_failures\": %d,\n"
                    "  \"loss_sum\": %.6f,\n  \"loss_bound_B\": 1.0,\n"
                    "  \"crc_upper_bound\": %.8f,\n  \"domains\": {\n",

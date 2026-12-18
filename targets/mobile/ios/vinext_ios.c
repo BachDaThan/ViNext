@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-const char *vinext_ios_version(void) { return "6.0.0-vinext-apple"; }
+const char *vinext_ios_version(void) { return "8.0.0-vinext-apple"; }
 
 size_t vinext_ios_tts(const char *utf8, float f0_hz, float speed, int16_t *out, size_t cap) {
     if (!utf8 || !out || cap == 0) return 0;

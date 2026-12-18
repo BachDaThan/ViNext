@@ -1,7 +1,7 @@
 import Foundation
 import CViNext
 
-/// Swift wrapper around ViNext 6.0.0 Omega C11 core (iOS / macOS / tvOS).
+/// Swift wrapper around ViNext 8.0.0 Omega C11 core (iOS / macOS / tvOS).
 /// Crash telemetry is strictly opt-in (optIn = false by default).
 public enum ViNextKit {
     public static var version: String { String(cString: vinext_ios_version()) }

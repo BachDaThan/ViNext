@@ -1,5 +1,5 @@
 {
-  "version": "5.0.0-vinext",
+  "version": "8.0.0-vinext",
   "sig_alg": "SLH-DSA-SHAKE-128f",
   "count": 6,
   "packages": [

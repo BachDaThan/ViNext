@@ -42,7 +42,7 @@ async function testPackaging() {
   await execFileAsync(path.join(BUILD, 'vinext_pack'), packArgs, { cwd: ROOT });
 
   const mf = JSON.parse(fs.readFileSync(path.join(DIST, 'build-manifest.json'), 'utf8'));
-  assert.equal(mf.version, '6.0.0-vinext');
+  assert.equal(mf.version, '8.0.0-vinext');
   assert.ok(mf.artifacts.length >= 4);
 
   /* 1a. APE polyglot binary */
@@ -67,7 +67,7 @@ async function testPackaging() {
     const { stdout, stderr } = await execFileAsync(cmd, args);
     assert.equal(stderr.trim(), '', `unexpected stderr from ${cmd}`);
     const st = JSON.parse(stdout.trim());
-    assert.equal(st.version, '6.0.0');
+    assert.equal(st.version, '8.0.0');
     assert.equal(st.telemetry_default, 'off');
   }
   console.log(`[v3.1] PASS APE polyglot (${buf.length} B, MZ+PE32+ at 0x400, ZIP CRC32 ok, direct/sh/bash exec ok)`);

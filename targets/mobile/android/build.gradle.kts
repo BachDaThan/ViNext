@@ -11,7 +11,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = 600
-        versionName = "6.0.0-vinext"
+        versionName = "8.0.0-vinext"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     externalNativeBuild {

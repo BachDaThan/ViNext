@@ -210,6 +210,30 @@ int pg_make_display_tile_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id
     return 0;
 }
 
+int pg_make_matter_plan_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
+                              uint16_t catom_count, uint16_t shape_id,
+                              uint32_t mean_err_um, uint32_t thermal_q16,
+                              const int16_t *xyz_mm, size_t n_coords) {
+    /* Header: 12 B (catom_count u16, shape_id u16, mean_err_um u32, thermal_q16 u32)
+     * + coords: n_coords * 2 B (up to 480 int16s = 960 B) + SHA3-256 digest: 32 B <= 1024 B */
+    if (!s || !xyz_mm || catom_count == 0 || n_coords > 480u) return -1;
+    uint32_t body_len = 12u + (uint32_t)(n_coords * 2u);
+    if (body_len + 32u > PG_MAX_PAYLOAD) return -1;
+    uint8_t *p = s->payload;
+    p[0] = (uint8_t)catom_count; p[1] = (uint8_t)(catom_count >> 8);
+    p[2] = (uint8_t)shape_id;    p[3] = (uint8_t)(shape_id >> 8);
+    for (int i = 0; i < 4; i++) p[4 + i] = (uint8_t)(mean_err_um >> (i * 8));
+    for (int i = 0; i < 4; i++) p[8 + i] = (uint8_t)(thermal_q16 >> (i * 8));
+    for (size_t i = 0; i < n_coords; i++) {
+        uint16_t u = (uint16_t)xyz_mm[i];
+        p[12u + i * 2u] = (uint8_t)u;
+        p[12u + i * 2u + 1u] = (uint8_t)(u >> 8);
+    }
+    sha3_256(p, body_len, p + body_len);
+    finalize_shard_hdr(s, PG_MATTER_PLAN, job_id, shard_id, body_len + 32u);
+    return 0;
+}
+
 int pg_parse_skill_bundle(const uint8_t *buf, uint32_t len, pg_skill_bundle_t *out) {
     if (!buf || len < 48u || len > PG_MAX_PAYLOAD) return 0;
     uint32_t nl = get32(buf + 0), ml = get32(buf + 4);
@@ -334,6 +358,15 @@ pg_status_t pg_solve_shard(const pg_shard_t *s, const slh_sk_t *worker_key, pg_r
         memcpy(r->output + 8, h, 32);
         memcpy(r->output + 40, s->payload + 40, comp_len);
         r->output_len = 40u + comp_len;
+    } else if (s->kind == PG_MATTER_PLAN) {
+        if (s->payload_len < 44u || s->payload_len > PG_MAX_PAYLOAD) return PG_ERR_FORMAT;
+        uint32_t body_len = s->payload_len - 32u;
+        if (((body_len - 12u) & 1u) != 0u) return PG_ERR_FORMAT;
+        uint8_t chk[32];
+        sha3_256(s->payload, body_len, chk);
+        if (memcmp(chk, s->payload + body_len, 32) != 0) return PG_ERR_BAD_PROOF;
+        memcpy(r->output, s->payload, s->payload_len);
+        r->output_len = s->payload_len;
     } else {
         return PG_ERR_FORMAT;
     }
@@ -446,6 +479,14 @@ pg_status_t pg_verify_receipt(const pg_shard_t *s, const pg_receipt_t *r, const 
         sha3_256(dec, raw_len, h);
         return (memcmp(h, r->output + 8, 32) == 0) ? PG_OK : PG_ERR_BAD_PROOF;
     }
+    if (s->kind == PG_MATTER_PLAN) {
+        if (r->output_len != s->payload_len || s->payload_len < 44u) return PG_ERR_BAD_PROOF;
+        if (memcmp(r->output, s->payload, s->payload_len) != 0) return PG_ERR_BAD_PROOF;
+        uint32_t body_len = s->payload_len - 32u;
+        uint8_t chk[32];
+        sha3_256(r->output, body_len, chk);
+        return (memcmp(chk, r->output + body_len, 32) == 0) ? PG_OK : PG_ERR_BAD_PROOF;
+    }
     return PG_ERR_FORMAT;
 }
 
@@ -468,6 +509,7 @@ const char *pg_kind_str(uint32_t kind) {
     case PG_EVOLVE_DISCOVERY: return "evolve_discovery";
     case PG_SKILL_BUNDLE: return "skill_bundle";
     case PG_DISPLAY_TILE: return "display_tile";
+    case PG_MATTER_PLAN: return "matter_plan";
     default: return "unknown";
     }
 }

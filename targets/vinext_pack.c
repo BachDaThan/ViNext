@@ -83,10 +83,12 @@ int main(int argc, char **argv) {
     ape_spec_t spec;
     memset(&spec, 0, sizeof(spec));
     spec.app_name = app_name;
-    int do_pc = 0, do_mobile = 0, do_web = 0, do_embedded = 0, do_launcher = 0, do_ota = 0;
+    int do_pc = 0, do_mobile = 0, do_web = 0, do_embedded = 0, do_launcher = 0, do_ota = 0, do_os = 0, explicit_os = 0;
 
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--all") == 0) do_pc = do_mobile = do_web = do_embedded = do_launcher = do_ota = 1;
+        if (strcmp(argv[i], "--all") == 0) do_pc = do_mobile = do_web = do_embedded = do_launcher = do_ota = do_os = 1;
+        else if (strcmp(argv[i], "--dual") == 0) do_os = explicit_os = do_pc = do_web = do_mobile = do_launcher = do_ota = 1;
+        else if (strcmp(argv[i], "--os") == 0) { do_os = 1; explicit_os = 1; }
         else if (strcmp(argv[i], "--pc") == 0) do_pc = 1;
         else if (strcmp(argv[i], "--mobile") == 0) do_mobile = 1;
         else if (strcmp(argv[i], "--web") == 0) do_web = 1;
@@ -102,13 +104,13 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--macos-x64") == 0 && i + 1 < argc) spec.macos_x64 = argv[++i];
         else if (strcmp(argv[i], "--macos-arm64") == 0 && i + 1 < argc) spec.macos_arm64 = argv[++i];
         else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: vinext_pack [--all|--pc|--mobile|--web|--embedded|--launcher|--ota] [--out dir]\n"
+            printf("Usage: vinext_pack [--all|--dual|--os|--pc|--mobile|--web|--embedded|--launcher|--ota] [--out dir]\n"
                    "  [--linux-x64 bin] [--linux-armv7 bin] [--windows exe] [--macos-x64 bin] [--macos-arm64 bin]\n");
             return 0;
         }
     }
-    if (!do_pc && !do_mobile && !do_web && !do_embedded && !do_launcher && !do_ota) {
-        do_pc = do_mobile = do_web = do_embedded = do_launcher = do_ota = 1;
+    if (!do_pc && !do_mobile && !do_web && !do_embedded && !do_launcher && !do_ota && !do_os) {
+        do_pc = do_mobile = do_web = do_embedded = do_launcher = do_ota = do_os = 1;
     }
     if (!spec.linux_x64 && file_exists("build/vinext_assistant")) spec.linux_x64 = "build/vinext_assistant";
     if (!spec.linux_armv7 && file_exists("build/vinext-r1-armhf")) spec.linux_armv7 = "build/vinext-r1-armhf";
@@ -180,11 +182,28 @@ int main(int argc, char **argv) {
     snprintf(mf_path, sizeof(mf_path), "%s/build-manifest.json", out_dir);
     FILE *mf = fopen(mf_path, "wb");
     if (!mf) { perror("manifest"); return 1; }
-    fprintf(mf, "{\n  \"version\": \"6.0.0-vinext\",\n"
-                "  \"architecture\": \"living-app-decoupled-shell-core\",\n"
-                "  \"futamura_cogen\": {\"name\":\"%s\",\"nodes_before\":%d,\"nodes_after\":%d,\"folded_branches\":%d},\n"
-                "  \"artifacts\": [\n",
+    fprintf(mf, "{\n  \"version\": \"8.0.0-vinext\",\n"
+                "  \"architecture\": \"dual-edition-os-and-living-app\",\n"
+                "  \"futamura_cogen\": {\"name\":\"%s\",\"nodes_before\":%d,\"nodes_after\":%d,\"folded_branches\":%d},\n",
                 cogen_rep.name, cogen_rep.nodes_before, cogen_rep.nodes_after, cogen_rep.folded_branches);
+    if (file_exists("build/meta_objective.json")) {
+        FILE *mo = fopen("build/meta_objective.json", "rb");
+        if (mo) {
+            if (fseek(mo, 0, SEEK_END) == 0) {
+                long msz = ftell(mo);
+                if (msz > 0 && msz < 16384) {
+                    rewind(mo);
+                    char *mb = (char *)calloc(1, (size_t)msz + 1u);
+                    if (mb && fread(mb, 1, (size_t)msz, mo) == (size_t)msz) {
+                        fprintf(mf, "  \"meta_objective\": %s,\n", mb);
+                    }
+                    free(mb);
+                }
+            }
+            fclose(mo);
+        }
+    }
+    fprintf(mf, "  \"artifacts\": [\n");
     int first = 1;
 
     if (do_pc) {
@@ -322,7 +341,8 @@ int main(int argc, char **argv) {
         const char *pc_cfg =
             "{\n"
             "  \"product\": \"ViNext Phantom Launcher\",\n"
-            "  \"version\": \"6.0.0-vinext\",\n"
+            "  \"edition\": 2,\n"
+            "  \"version\": \"8.0.0-vinext\",\n"
             "  \"invasive_memory_access\": false,\n"
             "  \"anti_cheat_safe\": true,\n"
             "  \"modules\": [\n"
@@ -358,7 +378,7 @@ int main(int argc, char **argv) {
             copy_file("core/std.vn", dst, 0);
         }
         snprintf(dst, sizeof(dst), "%s/shell-meta.json", ota_shell);
-        const char *sm = "{\"shell_version\":\"6.0.0\",\"core_hot_swappable\":true,"
+        const char *sm = "{\"shell_version\":\"8.0.0\",\"core_hot_swappable\":true,"
                          "\"signature\":\"SLH-DSA-SHAKE-128f\",\"rollback\":\"HERACLES-HFCL\"}\n";
         write_buf(dst, sm, strlen(sm));
         fprintf(mf, "%s    {\"platform\":\"living-app-ota\",\"dir\":\"ota\","
@@ -366,6 +386,61 @@ int main(int argc, char **argv) {
                 first ? "" : ",\n");
         first = 0;
         printf("[pack] Living App OTA layout: %s/ota/{shell,core}/\n", out_dir);
+    }
+
+    if (do_os) {
+        char os_dir[540], dst[600];
+        snprintf(os_dir, sizeof(os_dir), "%s/os", out_dir);
+        mkdir_p(os_dir);
+        int have_iso = file_exists("build/os/ViNext-OS-x64.iso");
+        int have_arm64 = file_exists("build/os/ViNext-OS-arm64.img");
+        if (explicit_os && (!have_iso || !have_arm64)) {
+            fprintf(stderr, "[pack] --os requires build/os/{ViNext-OS-x64.iso,ViNext-OS-arm64.img} (run `make -C core/os_kernel`)\n");
+            fclose(mf);
+            return 1;
+        }
+        size_t iso_sz = 0, arm_sz = 0;
+        char iso_hex[65] = "", arm_hex[65] = "";
+        if (have_iso) {
+            snprintf(dst, sizeof(dst), "%s/ViNext-OS-x64.iso", os_dir);
+            copy_file("build/os/ViNext-OS-x64.iso", dst, 0);
+            (void)hash_file_hex(dst, iso_hex, &iso_sz);
+        }
+        if (have_arm64) {
+            snprintf(dst, sizeof(dst), "%s/ViNext-OS-arm64.img", os_dir);
+            copy_file("build/os/ViNext-OS-arm64.img", dst, 0);
+            (void)hash_file_hex(dst, arm_hex, &arm_sz);
+        }
+        if (file_exists("build/os/vinext_os_x64.elf")) {
+            snprintf(dst, sizeof(dst), "%s/vinext_os_x64.elf", os_dir);
+            copy_file("build/os/vinext_os_x64.elf", dst, 0);
+        }
+        if (file_exists("build/os/BOOTX64.EFI")) {
+            snprintf(dst, sizeof(dst), "%s/BOOTX64.EFI", os_dir);
+            copy_file("build/os/BOOTX64.EFI", dst, 0);
+        }
+        if (file_exists("build/os/vinext_os_rv64.elf")) {
+            snprintf(dst, sizeof(dst), "%s/vinext_os_rv64.elf", os_dir);
+            copy_file("build/os/vinext_os_rv64.elf", dst, 0);
+        }
+        if (have_iso || have_arm64) {
+            char em[1024];
+            snprintf(em, sizeof(em),
+                     "{\n  \"edition\": 1,\n  \"product\": \"ViNext-OS\",\n  \"version\": \"8.0.0-vinext-os\",\n"
+                     "  \"libc\": 0,\n  \"boot_shell\": \"phantom_launcher\",\n"
+                     "  \"x64_iso_bytes\": %zu,\n  \"x64_iso_sha3\": \"%s\",\n"
+                     "  \"arm64_img_bytes\": %zu,\n  \"arm64_img_sha3\": \"%s\"\n}\n",
+                     iso_sz, iso_hex, arm_sz, arm_hex);
+            snprintf(dst, sizeof(dst), "%s/edition1-os.json", os_dir);
+            write_buf(dst, em, strlen(em));
+            fprintf(mf, "%s    {\"platform\":\"vinext-os-edition1\",\"edition\":1,\"dir\":\"os\","
+                        "\"x64_iso_bytes\":%zu,\"arm64_img_bytes\":%zu,"
+                        "\"x64_iso_sha3\":\"%s\",\"arm64_img_sha3\":\"%s\",\"libc\":0}",
+                    first ? "" : ",\n", iso_sz, arm_sz, iso_hex, arm_hex);
+            first = 0;
+            printf("[pack] Edition 1 Standalone ViNext-OS: %s/os/ (x64.iso=%zu B, arm64.img=%zu B)\n",
+                   out_dir, iso_sz, arm_sz);
+        }
     }
 
     fprintf(mf, "\n  ]\n}\n");

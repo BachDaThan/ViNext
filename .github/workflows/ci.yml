@@ -28,7 +28,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Build & run full 9-directory + v4.0 verification suite
+      - name: Build & run full 9-directory + v8.0 Genesis-Reality verification suite
         run: |
           set -o pipefail
           chmod +x vinext
@@ -36,19 +36,29 @@ jobs:
           make all 2>&1 | tee build/ci_report.txt
           make test 2>&1 | tee -a build/ci_report.txt
 
-      - name: Cross-compile ARMv7 & Windows PE32+ + QEMU Digital Twin emulation
+      - name: Cross-compile ARMv7, ARM64, Windows PE32+ + QEMU OS & Digital Twin boot
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc-arm-linux-gnueabihf libc6-armhf-cross qemu-user gcc-mingw-w64-x86-64
+          sudo apt-get install -y -qq gcc-arm-linux-gnueabihf libc6-armhf-cross gcc-aarch64-linux-gnu qemu-user qemu-system-x86 qemu-system-arm gcc-mingw-w64-x86-64
           make -C targets/firmware/phicomm_r1 ARCH=armhf OUT="$(pwd)/build/vinext-r1-armhf"
           file build/vinext-r1-armhf
+          make -C core/os_kernel clean all
+          ls -lh build/os/
           x86_64-w64-mingw32-gcc -O2 -s -x c - -o build/vinext_win_test.exe <<'EOF'
           #include <stdio.h>
-          int main(void) { puts("{\"version\":\"4.0.0\",\"os\":\"windows\"}"); return 0; }
+          int main(void) { puts("{\"version\":\"8.0.0\",\"os\":\"windows\"}"); return 0; }
           EOF
           file build/vinext_win_test.exe
           bash scripts/digital_twin.sh --out build/digital_twin_report.json
           cat build/digital_twin_report.json
+          node -e '
+            const d = JSON.parse(require("fs").readFileSync("build/digital_twin_report.json","utf8"));
+            for (const req of ["vinext-os-x64-qemu", "vinext-os-arm64-qemu"]) {
+              const t = d.targets.find(x => x.name === req);
+              if (!t || t.status !== "pass") { console.error("REQUIRED QEMU OS BOOT FAILED:", req, t); process.exit(1); }
+            }
+            console.log("Both ViNext-OS x86_64 ISO & ARM64 Image booted cleanly on real QEMU!");
+          '
           node tests/test_v31_suite.mjs
           grep -q '"native_pe32plus_relocated"' build/dist_test/build-manifest.json
           echo "Real MinGW PE32+ relocation inside pc/vinext.com verified!"
@@ -135,7 +145,10 @@ jobs:
               echo "- **3D SDF Wasm 1.0 engine**: $(wc -c < build/sdf_engine.wasm) bytes"
             fi
             if [ -f build/vinext_assistant ]; then
-              echo "- **ViNext v3.1 Assistant CLI**: $(wc -c < build/vinext_assistant) bytes"
+              echo "- **ViNext v8.0 Assistant CLI**: $(wc -c < build/vinext_assistant) bytes"
+            fi
+            if [ -f build/os/ViNext-OS-x64.iso ]; then
+              echo "- **Edition 1 ViNext-OS (0 libc)**: \`ViNext-OS-x64.iso\`=$(wc -c < build/os/ViNext-OS-x64.iso)B, \`ViNext-OS-arm64.img\`=$(wc -c < build/os/ViNext-OS-arm64.img 2>/dev/null || echo 0)B, flat x64 kernel=$(wc -c < build/os/vinext_os_x64.bin 2>/dev/null || echo 0)B"
             fi
             if [ -f build/dist_test/pc/vinext.com ]; then
               echo "- **PC APE Polyglot (\`vinext.com\`)**: $(wc -c < build/dist_test/pc/vinext.com) bytes (MZ+PE32+ relocated + PKZIP + POSIX exec)"
@@ -143,7 +156,7 @@ jobs:
             if [ -f build/conformal_certificate.json ]; then
               node -e '
                 const c = JSON.parse(require("fs").readFileSync("build/conformal_certificate.json","utf8"));
-                console.log(`- **v3.1 Conformal Risk Control Gate**: ${c.status} — n=${c.calibration.n_trials}, hard_fail=${c.calibration.hard_failures}, CRC_ub=${c.calibration.crc_upper_bound}, CP99_ub=${c.calibration.clopper_pearson_upper}`);
+                console.log(`- **v8.0 Conformal Risk Control Gate**: ${c.status} — n=${c.calibration.n_trials}, hard_fail=${c.calibration.hard_failures}, CRC_ub=${c.calibration.crc_upper_bound}, CP99_ub=${c.calibration.clopper_pearson_upper}`);
               '
             fi
             if [ -f build/digital_twin_report.json ]; then
@@ -207,6 +220,11 @@ jobs:
             build/sdf_engine.wasm
             build/vinext-r1-armhf
             build/genesis_add64.v
+            build/os/ViNext-OS-x64.iso
+            build/os/ViNext-OS-arm64.img
+            build/qemu_x64.log
+            build/qemu_arm64.log
+            build/driver_forge_report.json
             tests/regressions/fuzz_fail_*.vn
           if-no-files-found: ignore
 

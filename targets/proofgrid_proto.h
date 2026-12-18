@@ -23,7 +23,8 @@ typedef enum {
     PG_SDF_TILE         = 4, /* 3D SDF tile (tw*th <= 256) -> Fiat-Shamir spot-check verified */
     PG_EVOLVE_DISCOVERY = 5, /* Verified SOAR / Novelty Search bytecode batch -> deterministic re-exec */
     PG_SKILL_BUNDLE     = 6, /* ViNext v5.0: Swarm skill bundle (SKILL.md + quantized MeZO weights) */
-    PG_DISPLAY_TILE     = 7  /* ViNext v6.0: Hybrid Swarm Display Offload XOR-delta compressed tile */
+    PG_DISPLAY_TILE     = 7, /* ViNext v6.0: Hybrid Swarm Display Offload XOR-delta compressed tile */
+    PG_MATTER_PLAN      = 8  /* ViNext v8.0: Programmable Matter catom swarm pose plan + SHA3 digest */
 } pg_kind_t;
 
 typedef enum {
@@ -102,6 +103,10 @@ int  pg_make_skill_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
 int  pg_make_display_tile_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
                                 uint16_t tx, uint16_t ty, uint16_t raw_len,
                                 const uint8_t *comp_delta, uint16_t comp_len);
+int  pg_make_matter_plan_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
+                               uint16_t catom_count, uint16_t shape_id,
+                               uint32_t mean_err_um, uint32_t thermal_q16,
+                               const int16_t *xyz_mm, size_t n_coords);
 int  pg_parse_skill_bundle(const uint8_t *buf, uint32_t len, pg_skill_bundle_t *out);
 int  pg_mesh_fedavg_weights(const pg_skill_bundle_t *bundles, size_t count,
                             int16_t *out_q10, uint32_t *out_loss_q16);

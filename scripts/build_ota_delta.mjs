@@ -53,7 +53,7 @@ function main() {
   }
 
   const manifest = {
-    version: '6.0.0-vinext',
+    version: '8.0.0-vinext',
     algorithm: 'vcdiff-copy-add+lz77-rans+slh-dsa-shake-128f',
     base_bytes: enc.base_bytes,
     target_bytes: enc.target_bytes,

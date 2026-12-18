@@ -311,7 +311,7 @@ const TOOLS = [
   },
   {
     name: 'vinext_frontier_distill',
-    description: 'Verify a frontier AI solution/rewrite rule via E-Graph/SMT & differential checks, rejecting invalid claims, then distill accepted rules permanently into SEAL-BitNet 1.58-bit ternary weights for offline use.',
+    description: 'Verify a frontier AI solution/rewrite rule via E-Graph/SMT & 64-bit differential RPN checks (requires lhs_rpn & rhs_rpn witness unless allow_unverified=true), rejecting invalid claims, then distill accepted rules permanently into SEAL-BitNet 1.58-bit ternary weights.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -320,6 +320,7 @@ const TOOLS = [
         opcode_class: { type: 'integer', minimum: 0, maximum: 9 },
         lhs_rpn: { type: 'string' },
         rhs_rpn: { type: 'string' },
+        allow_unverified: { type: 'boolean' },
       },
       required: ['rule_text', 'opcode_class'],
     },
@@ -331,8 +332,45 @@ const TOOLS = [
   },
   {
     name: 'vinext_omega_status',
-    description: 'Return live status of ViNext v6.0 Omega subsystems (DGM archive, SEAL-BitNet, Kolmogorov-HDC Pager, Speculative MoE, Holographic Engine, Phantom Launcher, OTA, Health).',
+    description: 'Return live status of ViNext v8.0 Genesis-Reality subsystems (OS kernel, DGM archive, SEAL-BitNet, Kolmogorov-HDC Pager, Speculative MoE, Holographic Engine, Phantom Launcher, OTA, Health).',
     inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'vinext_os_status',
+    description: 'Run ViNext-OS v8.0 Edition 1 freestanding kernel checks (MMU W^X, SipHash-128 caps, 10 kHz RT scheduler, FDT, POSIX ABI), HERACLES driver isolation (<1 ms restart), and inspect built ISO/ARM64 OS images.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'vinext_hardware_compile',
+    description: 'Compile BitNet b1.58 to Thermodynamic Ising/p-bit SPICE netlist or decompose a unitary matrix into a Photonic MZI waveguide mesh (.phn) with 1550 nm optical logic gate verification.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        substrate: { type: 'string', enum: ['thermo', 'photonic'] },
+        modes: { type: 'integer', minimum: 2, maximum: 8 },
+        gate: { type: 'string', enum: ['XOR', 'AND', 'OR', 'NOT'] },
+      },
+      required: ['substrate'],
+    },
+  },
+  {
+    name: 'vinext_wetware_encode',
+    description: 'Encode a 2048-bit HDC vector into an MEA-64 AER spike train, verify lossless round-trip, run LIF+STDP simulation, and enforce biphasic charge-balanced Shannon safety limits (k <= 1.5).',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'vinext_quantum_matter',
+    description: 'Run Fault-Tolerant Quantum-Classical Hybrid compilation (SVD + H2 VQE + 3-qubit QEC + OpenQASM 3.0 + SLH-DSA), Programmable Matter 128-catom SDF+PINO+PID assembly (PG_MATTER_PLAN), or 6-DOF IMU + 24^3 TSDF sensor fusion.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['quantum', 'matter', 'fusion'] },
+        shape: { type: 'string', enum: ['sphere', 'torus', 'box', 'scene'] },
+        catoms: { type: 'integer', minimum: 4, maximum: 128 },
+        inject_err: { type: 'integer', minimum: -1, maximum: 2 },
+      },
+      required: ['mode'],
+    },
   },
 ];
 
@@ -520,7 +558,7 @@ export function callTool(name, args = {}) {
         }
       }
     } catch { /* ignore */ }
-    const out = { version: '6.0.0-vinext', offline_default: true, count: Math.min(limit, problems.length), problems: problems.slice(0, limit) };
+    const out = { version: '8.0.0-vinext', offline_default: true, count: Math.min(limit, problems.length), problems: problems.slice(0, limit) };
     try {
       fs.mkdirSync(BIN_DIR, { recursive: true });
       fs.writeFileSync(path.join(BIN_DIR, 'frontier_queue.json'), JSON.stringify(out, null, 2) + '\n', 'utf8');
@@ -533,10 +571,11 @@ export function callTool(name, args = {}) {
     if (!rule || !Number.isInteger(cls) || cls < 0 || cls > 9) {
       throw new Error('rule_text (non-empty) and opcode_class (0..9) are required');
     }
-    // Optional differential algebraic check on lhs_rpn vs rhs_rpn before accepting
-    let verified = true;
-    let checkDetail = 'rule_text_accepted';
+    // Require algebraic differential RPN witness unless caller explicitly opts into allow_unverified
+    let verified = false;
+    let checkDetail = 'missing_rpn_witness_lhs_rhs';
     if (args.lhs_rpn && args.rhs_rpn) {
+      verified = true;
       const evalRpn = (expr, v0, v1) => {
         const st = [];
         for (const tok of String(expr).trim().split(/\s+/)) {
@@ -567,33 +606,77 @@ export function callTool(name, args = {}) {
         }
       }
       if (verified) checkDetail = 'rpn_diff_verified';
+    } else if (args.allow_unverified === true) {
+      checkDetail = 'unverified_text_only';
     }
-    if (!verified) {
+    if (!verified && args.allow_unverified !== true) {
       return JSON.stringify({ accepted: false, verified: false, reason: checkDetail });
     }
     const omega = path.join(BIN_DIR, 'vinext_omega');
     if (!fs.existsSync(omega)) {
-      return JSON.stringify({ accepted: true, verified: true, check: checkDetail, seal: 'omega_binary_not_built' });
+      return JSON.stringify({ accepted: true, verified, check: checkDetail, seal: 'omega_binary_not_built' });
     }
     const sealDb = path.join(BIN_DIR, 'seal_weights.bin');
     const sraw = execFileSync(omega, ['seal-distill', sealDb, rule, String(cls)], { encoding: 'utf8', timeout: 5000 }).trim();
-    return JSON.stringify({ accepted: true, verified: true, check: checkDetail, problem_id: args.problem_id || null, seal: JSON.parse(sraw) });
+    return JSON.stringify({ accepted: true, verified, check: checkDetail, problem_id: args.problem_id || null, seal: JSON.parse(sraw) });
   }
   if (name === 'vinext_meta_objective') {
     return JSON.stringify(computeFitnessWeights(loadTelemetry()));
   }
   if (name === 'vinext_omega_status') {
     const omega = path.join(BIN_DIR, 'vinext_omega');
+    const v8 = path.join(BIN_DIR, 'vinext_v8');
     return JSON.stringify({
-      version: '6.0.0-vinext',
-      codename: 'Omega',
+      version: '8.0.0-vinext',
+      codename: 'Genesis-Reality',
       tools: TOOLS.length,
       resources: RESOURCES.length,
       omega_binary_ready: fs.existsSync(omega),
+      v8_binary_ready: fs.existsSync(v8),
+      os_iso_ready: fs.existsSync(path.join(BIN_DIR, 'os', 'ViNext-OS-x64.iso')),
       seal_weights_present: fs.existsSync(path.join(BIN_DIR, 'seal_weights.bin')),
       dgm_archive_present: fs.existsSync(path.join(BIN_DIR, 'dgm_archive.fdb')),
       meta_objective: computeFitnessWeights(loadTelemetry()),
     });
+  }
+  if (name === 'vinext_os_status') {
+    const v8 = path.join(BIN_DIR, 'vinext_v8');
+    const iso = path.join(BIN_DIR, 'os', 'ViNext-OS-x64.iso');
+    const arm = path.join(BIN_DIR, 'os', 'ViNext-OS-arm64.img');
+    return JSON.stringify({
+      version: '8.0.0-vinext-os',
+      kernel: fs.existsSync(v8) ? JSON.parse(execFileSync(v8, ['os-check'], { encoding: 'utf8', timeout: 5000 })) : null,
+      heracles_drivers: fs.existsSync(v8) ? JSON.parse(execFileSync(v8, ['heracles-drv-test'], { encoding: 'utf8', timeout: 5000 })) : null,
+      images: {
+        x64_iso_bytes: fs.existsSync(iso) ? fs.statSync(iso).size : 0,
+        arm64_img_bytes: fs.existsSync(arm) ? fs.statSync(arm).size : 0,
+      },
+    });
+  }
+  if (name === 'vinext_hardware_compile') {
+    const v8 = path.join(BIN_DIR, 'vinext_v8');
+    if (args.substrate === 'photonic') {
+      const m = String(Math.min(8, Math.max(2, Number(args.modes || 4))));
+      const g = ['XOR', 'AND', 'OR', 'NOT'].includes(args.gate) ? args.gate : 'XOR';
+      return execFileSync(v8, ['photonic-compile', '--n', m, '--gate', g], { encoding: 'utf8', timeout: 5000 }).trim();
+    }
+    return execFileSync(v8, ['thermo-compile'], { encoding: 'utf8', timeout: 5000 }).trim();
+  }
+  if (name === 'vinext_wetware_encode') {
+    return execFileSync(path.join(BIN_DIR, 'vinext_v8'), ['wetware-sim'], { encoding: 'utf8', timeout: 5000 }).trim();
+  }
+  if (name === 'vinext_quantum_matter') {
+    const v8 = path.join(BIN_DIR, 'vinext_v8');
+    if (args.mode === 'matter') {
+      const sh = ['sphere', 'torus', 'box', 'scene'].includes(args.shape) ? args.shape : 'sphere';
+      const c = String(Math.min(128, Math.max(4, Number(args.catoms || 64))));
+      return execFileSync(v8, ['matter-sim', '--shape', sh, '--catoms', c], { encoding: 'utf8', timeout: 10000 }).trim();
+    }
+    if (args.mode === 'fusion') {
+      return execFileSync(v8, ['sensor-fusion'], { encoding: 'utf8', timeout: 10000 }).trim();
+    }
+    const inj = String(Math.min(2, Math.max(-1, Number(args.inject_err ?? 1))));
+    return execFileSync(v8, ['quantum-vqe', '--inject-err', inj], { encoding: 'utf8', timeout: 10000 }).trim();
   }
   throw new Error(`Unknown tool: ${name}`);
 }
@@ -610,7 +693,7 @@ function handle(msg) {
         result: {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: 'infinite-genesis-mcp', version: '6.0.0' },
+          serverInfo: { name: 'infinite-genesis-mcp', version: '8.0.0' },
         },
       });
     }
