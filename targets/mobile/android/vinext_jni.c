@@ -15,7 +15,7 @@
 JNIEXPORT jstring JNICALL
 Java_ai_vinext_ViNextBridge_nativeVersion(JNIEnv *env, jclass cls) {
     (void)cls;
-    return (*env)->NewStringUTF(env, "6.0.0-vinext-android");
+    return (*env)->NewStringUTF(env, "8.0.0-vinext-android");
 }
 
 JNIEXPORT jshortArray JNICALL

@@ -2,16 +2,16 @@
   "schema": "a2a-agent-card/v1",
   "name": "INFINITE-GENESIS",
   "product": "ViNext",
-  "version": "6.0.0",
-  "tagline": "ViNext v6.0 Omega — Darwinian Self-Rewriting, Holographic Cognitive & Living App Organism",
-  "description": "Self-hosted (<150 KB, 0 LLVM/GCC/libc) multilingual & V-Wire native compiler (0.6.0-vinext, TPDE 2-pass regalloc, HERACLES provable self-healing, pure-ViNext ELF64 FFI), universal transpiler (C11/Rust/TS/WASI 0.3), Darwin Gödel Machine multi-branch archive, SEAL-BitNet 1.58-bit self-adapting ternary weights, Neuro-Symbolic Reflex Loop + Whole-Module AlphaEvolve, Infinite Kolmogorov-HDC Paging, Sub-1-bit Speculative MoE (0.50 bpw), Holographic PBR/Radiance/E-Graph Shader engine, non-invasive Phantom Launcher, SLH-DSA-SHAKE-128f Living App delta OTA, zero-fragmentation compacting arena, and native MCP server.",
+  "version": "8.0.0",
+  "tagline": "ViNext v8.0 Genesis-Reality — Dual-Edition ViNext-OS & Universal Substrate Compiler",
+  "description": "Self-hosted (<150 KB, 0 LLVM/GCC/libc) multilingual & V-Wire native compiler (0.8.0-vinext, TPDE 2-pass regalloc, HERACLES provable self-healing, pure-ViNext ELF64 FFI), Edition 1 standalone bare-metal ViNext-OS (x86-64 El Torito/Multiboot2/UEFI, ARM64/RISC-V FDT, 4-level W^X MMU, SipHash-128 capabilities, 10 kHz RT scheduler, POSIX ABI, HERACLES <1 ms driver isolation, 5 SACTOR-forged 0-libc drivers), Edition 2 Living App & non-invasive Phantom Launcher, universal multi-substrate compiler (Thermodynamic Ising/p-bit SPICE, Photonic MZI waveguide mesh, MEA-64 Wetware SNN/AER + LIF/STDP + Shannon safety, Fault-Tolerant Quantum-Classical Hybrid SVD/OpenQASM 3.0/H2 VQE/3-qubit QEC/SLH-DSA), and Programmable Matter 128-catom SDF+PINO+PID + 6-DOF IMU/TSDF VLA reflex interface.",
   "repository": "https://github.com/BachDaThan/ViNext",
   "protocols": {
     "mcp": {
       "transport": "stdio",
       "command": "./vinext mcp",
       "version": "2024-11-05",
-      "tools_count": 20
+      "tools_count": 24
     },
     "proofgrid": {
       "version": 2,
@@ -23,24 +23,28 @@
     "compile-native-elf64-zero-libc",
     "universal-transpile-c11-rust-ts-wasi03",
     "vwire-isomorphic-token-minified-syntax",
+    "standalone-bare-metal-vinext-os-zero-libc",
+    "heracles-driver-isolation-sub-ms-restart",
+    "sactor-forged-permissive-hardware-drivers",
+    "dual-edition-os-and-living-app-release",
     "darwin-godel-machine-multi-branch-archive",
     "seal-bitnet-1.58bit-mezo-ff-self-adaptation",
-    "neuro-symbolic-reflex-loop-alphaevolve-module",
-    "asynchronous-frontier-distillation-mcp",
     "infinite-kolmogorov-hdc-paging",
-    "meta-objective-local-utility-evolution",
-    "sub-1-bit-speculative-moe-top2",
-    "holographic-pbr-ntc-radiance-egraph-shader",
-    "zero-alloc-flexbox-grid-layout",
     "non-invasive-phantom-launcher-anti-cheat-safe",
-    "living-app-slh-dsa-delta-ota",
-    "zero-fragmentation-compacting-arena"
+    "thermodynamic-ising-pbit-spice-compiler",
+    "photonic-mzi-givens-waveguide-compiler",
+    "wetware-mea64-aer-lif-stdp-shannon-safe",
+    "quantum-classical-hybrid-svd-openqasm3-qec-slhdsa",
+    "programmable-matter-sdf-pino-pid-proofgrid",
+    "embodied-imu-tsdf-sensor-fusion-vla-reflex"
   ],
   "surfaces": ["en", "vi", "ja", "ko", "v-wire"],
   "artifacts": {
     "llms_txt": "llms.txt",
     "gbnf": "grammar/vinext.gbnf",
     "dataset_exporter": "scripts/export_dataset.mjs",
+    "os_x64_iso": "build/os/ViNext-OS-x64.iso",
+    "os_arm64_img": "build/os/ViNext-OS-arm64.img",
     "ape_bundle": "build/dist/pc/vinext.com"
   },
   "signature_metadata": {

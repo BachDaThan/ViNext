@@ -16,7 +16,29 @@ export const DEFAULT_TELEMETRY_PATH = path.join(ROOT, 'build', 'utility_telemetr
 export const AXES = ['fuzz', 'stoke', 'novelty', 'poet', 'forge', 'graphics', 'audio'];
 
 const EVENT_TO_AXIS = {
-  // MCP tools
+  // MCP tools (legacy aliases + live 24-tool v8.0 names)
+  compile_vinext: 'fuzz',
+  run_vinext: 'fuzz',
+  parse_multilingual: 'fuzz',
+  verify_diff_bound: 'fuzz',
+  hash_blake3: 'fuzz',
+  evolve_optimize: 'stoke',
+  vinext_ast_slice: 'fuzz',
+  vinext_export_gbnf: 'fuzz',
+  vinext_auto_repair: 'fuzz',
+  vinext_fmt_wire: 'fuzz',
+  vinext_vericode_check: 'poet',
+  vinext_bench_c: 'stoke',
+  vinext_emit_target: 'forge',
+  vinext_kg_query: 'novelty',
+  vinext_pkg_search: 'forge',
+  vinext_anti_unify: 'stoke',
+  vinext_omega_status: 'poet',
+  vinext_meta_objective: 'novelty',
+  vinext_os_status: 'poet',
+  vinext_hardware_compile: 'forge',
+  vinext_wetware_encode: 'novelty',
+  vinext_quantum_matter: 'graphics',
   vinext_compile: 'fuzz',
   vinext_verify: 'fuzz',
   vinext_fuzz: 'fuzz',
@@ -48,7 +70,7 @@ const EVENT_TO_AXIS = {
 
 export function loadTelemetry(filePath = DEFAULT_TELEMETRY_PATH) {
   const base = {
-    version: '6.0.0-vinext',
+    version: '8.0.0-vinext',
     local_only: true,
     pii_collected: false,
     updated_at: new Date().toISOString(),
@@ -101,7 +123,7 @@ export function computeFitnessWeights(telemetry, { floor = 0.05, prior = 2.0 } =
   weights[topAxis] = Number((weights[topAxis] + (1.0 - wSum)).toFixed(4));
   const entropy = -Object.values(weights).reduce((acc, p) => acc + (p > 0 ? p * Math.log2(p) : 0), 0);
   return {
-    version: '6.0.0-vinext',
+    version: '8.0.0-vinext',
     local_only: true,
     total_events: telemetry?.total_events || 0,
     floor,

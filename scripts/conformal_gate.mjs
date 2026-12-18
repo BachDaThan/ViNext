@@ -91,12 +91,13 @@ function readJsonIf(p) {
 
 function main() {
   const args = process.argv.slice(2);
-  let worldPath = null, fuzzPath = null, twinPath = null, outPath = null;
-  let alpha = 0.01, delta = 0.01, maxHard = 0, cpMax = 0.015;
+  let worldPath = null, fuzzPath = null, twinPath = null, driversPath = null, outPath = null;
+  let alpha = 0.01, delta = 0.01, maxHard = 0, cpMax = 0.01;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--world' && args[i + 1]) worldPath = args[++i];
     else if (args[i] === '--fuzz' && args[i + 1]) fuzzPath = args[++i];
     else if (args[i] === '--twin' && args[i + 1]) twinPath = args[++i];
+    else if (args[i] === '--drivers' && args[i + 1]) driversPath = args[++i];
     else if (args[i] === '--out' && args[i + 1]) outPath = args[++i];
     else if (args[i] === '--alpha' && args[i + 1]) alpha = Number(args[++i]);
     else if (args[i] === '--delta' && args[i + 1]) delta = Number(args[++i]);
@@ -143,6 +144,16 @@ function main() {
     sources.digital_twin = { executed: tn, failures: tk, skipped: twin.targets.length - tn };
   }
 
+  const drv = readJsonIf(driversPath);
+  if (drv) {
+    const dn = Number(drv.total_cases || 0);
+    const dk = Number(drv.total_diffs || 0) + (drv.all_passed === false ? 1 : 0) + (drv.gpl_probe_rejected === false ? 1 : 0);
+    n += dn;
+    hard += dk;
+    lossSum += dk;
+    sources.driver_forge = { drivers: drv.forged_drivers || 0, cases: dn, diffs: drv.total_diffs || 0, gpl_rejected: !!drv.gpl_probe_rejected };
+  }
+
   const B = 1.0;
   const empMean = n > 0 ? lossSum / n : 1.0;
   const crcUpper = (lossSum + B) / (n + 1);
@@ -165,7 +176,7 @@ function main() {
   const passed = reasons.length === 0;
 
   const cert = {
-    version: '6.0.0-vinext',
+    version: '8.0.0-vinext',
     theorem: 'Conformal Risk Control (Angelopoulos et al., ICLR 2024) + exact Clopper-Pearson UCB',
     guarantee_note: 'Finite-sample probabilistic guarantee E[L_{n+1}] <= alpha under exchangeability (B=1); not absolute zero-failure under arbitrary distribution shift.',
     status: passed ? 'PASS' : 'REJECT',

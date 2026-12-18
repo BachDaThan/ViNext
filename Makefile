@@ -38,13 +38,27 @@ OMEGA_SRC := core/vinext_omega_tool.c core/dgm_archive.c core/mem_defrag.c core/
              security/hotpatch.c security/sha3.c security/pq_sig.c \
              targets/phantom_launcher.c targets/proofgrid.c targets/proofgrid_shards.c
 
-.PHONY: all bootstrap test asan evolve pack ui portal mcp clean
+V8_SRC    := core/vinext_v8_tool.c \
+             core/os_kernel/kernel.c core/os_kernel/mmu_cap.c core/os_kernel/sched_rt.c \
+             core/os_kernel/fdt.c core/os_kernel/syscall_posix.c core/os_kernel/phantom_shell.c \
+             security/heracles.c security/sha3.c security/pq_sig.c \
+             ai_train/hdc.c ai_train/hdc_memory.c \
+             compression/bitnet.c compression/entropy.c compression/tensor_net.c \
+             graphics_physics/sdf.c graphics_physics/pino.c \
+             targets/transcendent_hw.c targets/embodied_vla.c \
+             targets/proofgrid.c targets/proofgrid_shards.c
+
+.PHONY: all os-images bootstrap test asan evolve pack ui portal mcp clean
 
 all: $(BUILD)/genesis_stage0 $(BUILD)/genesis_compiler $(BUILD)/evolve_engine $(BUILD)/genesis_cli \
-     $(BUILD)/vinext_v4_tool $(BUILD)/vinext_omega $(BUILD)/proofgrid_node $(BUILD)/vinext_assistant $(BUILD)/vinext-r1 $(BUILD)/sdf_engine.wasm \
+     $(BUILD)/vinext_v4_tool $(BUILD)/vinext_omega $(BUILD)/vinext_v8 os-images \
+     $(BUILD)/proofgrid_node $(BUILD)/vinext_assistant $(BUILD)/vinext-r1 $(BUILD)/sdf_engine.wasm \
      $(BUILD)/vinext_pack $(BUILD)/world_sim $(BUILD)/test_arm_twin \
      $(BUILD)/test_core $(BUILD)/test_compression $(BUILD)/test_grammar $(BUILD)/test_gp \
      $(BUILD)/test_ai $(BUILD)/test_security $(BUILD)/test_targets $(BUILD)/test_v2_stack
+
+os-images: | $(BUILD)
+	$(MAKE) -s -C core/os_kernel all
 
 $(BUILD):
 	@mkdir -p $(BUILD)
@@ -65,6 +79,9 @@ $(BUILD)/vinext_v4_tool: $(V4_SRC) core/ffi_runtime.h core/vericode.h core/smocq
 	$(CC) $(CFLAGS) -pthread $(filter %.c,$^) -lm -ldl -o $@
 
 $(BUILD)/vinext_omega: $(OMEGA_SRC) core/dgm_archive.h core/mem_defrag.h ai_train/seal_bitnet.h ai_train/kolmogorov_pager.h compression/spec_moe.h grammar/layout_flex.h graphics_physics/holo_engine.h targets/phantom_launcher.h targets/proofgrid_proto.h security/hotpatch.h | $(BUILD)
+	$(CC) $(CFLAGS) -pthread $(filter %.c,$^) -lm -o $@
+
+$(BUILD)/vinext_v8: $(V8_SRC) core/os_kernel/kernel.h security/heracles.h targets/transcendent_hw.h targets/embodied_vla.h targets/proofgrid_proto.h | $(BUILD)
 	$(CC) $(CFLAGS) -pthread $(filter %.c,$^) -lm -o $@
 
 $(BUILD)/evolve_engine: core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c core/evolve_isa.h | $(BUILD)
@@ -169,8 +186,11 @@ test: all
 	node tests/test_v5_suite.mjs
 	./$(BUILD)/vinext_omega selftest
 	node tests/test_v6_omega_suite.mjs
+	./$(BUILD)/vinext_v8 selftest
+	node scripts/forge_library.mjs --drivers --inject-bug-demo --out $(BUILD)/driver_forge_report.json >/dev/null
+	node tests/test_v8_reality_suite.mjs
 	@echo "========================================"
-	@echo "ALL 9 DIRECTORIES + v4.0 + v5.0 + v6.0 OMEGA: PASS"
+	@echo "ALL 9 DIRECTORIES + v4.0 + v5.0 + v6.0 + v8.0 GENESIS-REALITY: PASS"
 	@echo "========================================"
 
 asan: | $(BUILD)
@@ -189,6 +209,7 @@ asan: | $(BUILD)
 	$(CC) $(ASAN) core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c -lm -o $(BUILD)/ev_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ev_asan --fast --fuzz 100 --standalone 10 --seed 99 --compiler $(BUILD)/s1_asan --ref-compiler $(BUILD)/genesis_stage0_asan --out $(BUILD)/ev_asan.json
 	$(CC) $(ASAN) -pthread $(V4_SRC) -lm -ldl -o $(BUILD)/v4_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/v4_asan selftest
 	$(CC) $(ASAN) -pthread $(OMEGA_SRC) -lm -o $(BUILD)/omega_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/omega_asan selftest
+	$(CC) $(ASAN) -pthread $(V8_SRC) -lm -o $(BUILD)/v8_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/v8_asan selftest
 	$(CC) $(ASAN) -pthread $(PG_SRC) -lm -o $(BUILD)/pg_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/pg_asan selftest --opt-in
 	$(CC) $(ASAN) -pthread $(WS_SRC) -lm -ldl -o $(BUILD)/ws_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ws_asan --fast --seed 42 --out $(BUILD)/ws_asan.json
 	$(CC) $(ASAN) tests/test_arm_twin.c $(CT_LIB) targets/tts_formant.c targets/audio_codec.c targets/emit_backends.c targets/net_tls.c ai_train/hdc.c ai_train/hdc_memory.c -lm -ldl -o $(BUILD)/at_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/at_asan

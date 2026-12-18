@@ -302,7 +302,7 @@ export async function runHarvester({
   }
 
   const report = {
-    version: '5.0.0-vinext',
+    version: '8.0.0-vinext',
     timestamp: new Date().toISOString(),
     mode: live ? (liveCount > 0 ? 'live+offline' : 'offline-fallback') : 'offline',
     live_discovered: liveCount,

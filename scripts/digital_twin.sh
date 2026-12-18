@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ViNext v3.1 — Hardware Digital Twin Runner (x86_64, ARMv7, ESP32)
+# ViNext v8.0 — Hardware & Bare-Metal OS Digital Twin Runner (x86_64, ARMv7, ARM64, ESP32)
 # Honestly reports: "pass", "fail", or "skipped_unavailable" (never fabricates passes!).
 set -euo pipefail
 
@@ -27,8 +27,8 @@ FAIL=0
 # 1. Native x86_64 self-hosted compiler + example
 if [ -x build/genesis_compiler ] && [ -x build/vinext_assistant ]; then
   if build/genesis_compiler examples/v2_showcase_vi.vn -o build/dt_vi_x64 && build/dt_vi_x64 >/dev/null && \
-     build/vinext_assistant status | grep -q '"6.0.0"'; then
-    add_entry "x86_64-native" "x86_64" "native" "pass" "genesis_compiler + v2_showcase_vi + assistant 6.0.0"
+     build/vinext_assistant status | grep -q '"8.0.0"'; then
+    add_entry "x86_64-native" "x86_64" "native" "pass" "genesis_compiler + v2_showcase_vi + assistant 8.0.0"
   else
     add_entry "x86_64-native" "x86_64" "native" "fail" "native execution failed"
     FAIL=1
@@ -103,5 +103,40 @@ else
   add_entry "esp32-renode" "xtensa" "renode/qemu" "skipped_unavailable" "renode/qemu-system-xtensa/ESP-IDF ELF not installed (renode_esp32.resc ready)"
 fi
 
-printf '{"version":"6.0.0-vinext","targets":[%s]}\n' "$ENTRIES" > "$OUT"
+# 5. ViNext-OS v8.0 Edition 1 — Real Bare-Metal x86-64 ISO boot under QEMU
+if command -v qemu-system-x86_64 >/dev/null 2>&1 && [ -f build/os/ViNext-OS-x64.iso ]; then
+  rm -f build/qemu_x64.log build/qemu_x64_dbg.log
+  T0=$(date +%s%3N 2>/dev/null || echo 0)
+  timeout 12 qemu-system-x86_64 -cdrom build/os/ViNext-OS-x64.iso -boot d -m 64M -nic none \
+    -nographic -monitor none -serial file:build/qemu_x64.log -no-reboot \
+    -d cpu_reset,guest_errors -D build/qemu_x64_dbg.log >/dev/null 2>&1 || true
+  T1=$(date +%s%3N 2>/dev/null || echo 0)
+  if [ -f build/qemu_x64.log ] && grep -q 'VINEXT_OS_BOOT_READY' build/qemu_x64.log; then
+    add_entry "vinext-os-x64-qemu" "x86_64" "qemu-sys-x64" "pass" "ElTorito ISO booted to Phantom Launcher (window=$((T1-T0))ms)"
+  else
+    add_entry "vinext-os-x64-qemu" "x86_64" "qemu-sys-x64" "fail" "VINEXT_OS_BOOT_READY missing in build/qemu_x64.log (window=$((T1-T0))ms)"
+    FAIL=1
+  fi
+else
+  add_entry "vinext-os-x64-qemu" "x86_64" "qemu-sys-x64" "skipped_unavailable" "qemu-system-x86_64 or build/os/ViNext-OS-x64.iso absent"
+fi
+
+# 6. ViNext-OS v8.0 Edition 1 — Real Bare-Metal ARM64 Image boot under QEMU
+if command -v qemu-system-aarch64 >/dev/null 2>&1 && [ -f build/os/ViNext-OS-arm64.img ]; then
+  rm -f build/qemu_arm64.log
+  T0=$(date +%s%3N 2>/dev/null || echo 0)
+  timeout 12 qemu-system-aarch64 -M virt -cpu cortex-a57 -m 64M \
+    -nographic -monitor none -kernel build/os/ViNext-OS-arm64.img -serial file:build/qemu_arm64.log -no-reboot >/dev/null 2>&1 || true
+  T1=$(date +%s%3N 2>/dev/null || echo 0)
+  if [ -f build/qemu_arm64.log ] && grep -q 'VINEXT_OS_BOOT_READY' build/qemu_arm64.log; then
+    add_entry "vinext-os-arm64-qemu" "arm64" "qemu-sys-a64" "pass" "ARM64 Image+FDT booted to Phantom Launcher (window=$((T1-T0))ms)"
+  else
+    add_entry "vinext-os-arm64-qemu" "arm64" "qemu-sys-a64" "fail" "VINEXT_OS_BOOT_READY missing in build/qemu_arm64.log"
+    FAIL=1
+  fi
+else
+  add_entry "vinext-os-arm64-qemu" "arm64" "qemu-sys-a64" "skipped_unavailable" "qemu-system-aarch64 or build/os/ViNext-OS-arm64.img absent"
+fi
+
+printf '{"version":"8.0.0-vinext","targets":[%s]}\n' "$ENTRIES" > "$OUT"
 exit "$FAIL"

@@ -2234,7 +2234,7 @@ fn print_dec(v) {
 }
 
 fn print_regmap() {
-    print_str("{\"backend\":\"tpde-two-pass-linear-scan\",\"version\":\"0.6.0-vinext\",\"x86_64\":{\"scratch\":[\"rax\",\"rcx\",\"rdx\"],\"op_cache\":[\"r8\",\"r9\",\"r10\",\"r11\",\"rsi\",\"rdi\"],\"callee_saved\":[\"rbx\",\"r12\",\"r13\",\"r14\",\"r15\"],\"frame\":[\"rbp\",\"rsp\"]},\"arm64\":{\"args\":[\"x0\",\"x1\",\"x2\",\"x3\",\"x4\",\"x5\",\"x6\",\"x7\"],\"op_cache\":[\"x9\",\"x10\",\"x11\",\"x12\",\"x13\",\"x14\",\"x15\"],\"callee_saved\":[\"x19\",\"x20\",\"x21\",\"x22\",\"x23\",\"x24\",\"x25\",\"x26\",\"x27\",\"x28\"],\"frame\":[\"x29\",\"x30\",\"sp\"]},\"armv7\":{\"args\":[\"r0\",\"r1\",\"r2\",\"r3\"],\"scratch\":[\"r12\"],\"callee_saved\":[\"r4\",\"r5\",\"r6\",\"r7\",\"r8\",\"r9\",\"r10\",\"r11\"],\"frame\":[\"r11\",\"r14\",\"r13\"]}}\n");
+    print_str("{\"backend\":\"tpde-two-pass-linear-scan\",\"version\":\"0.8.0-vinext\",\"x86_64\":{\"scratch\":[\"rax\",\"rcx\",\"rdx\"],\"op_cache\":[\"r8\",\"r9\",\"r10\",\"r11\",\"rsi\",\"rdi\"],\"callee_saved\":[\"rbx\",\"r12\",\"r13\",\"r14\",\"r15\"],\"frame\":[\"rbp\",\"rsp\"]},\"arm64\":{\"args\":[\"x0\",\"x1\",\"x2\",\"x3\",\"x4\",\"x5\",\"x6\",\"x7\"],\"op_cache\":[\"x9\",\"x10\",\"x11\",\"x12\",\"x13\",\"x14\",\"x15\"],\"callee_saved\":[\"x19\",\"x20\",\"x21\",\"x22\",\"x23\",\"x24\",\"x25\",\"x26\",\"x27\",\"x28\"],\"frame\":[\"x29\",\"x30\",\"sp\"]},\"armv7\":{\"args\":[\"r0\",\"r1\",\"r2\",\"r3\"],\"scratch\":[\"r12\"],\"callee_saved\":[\"r4\",\"r5\",\"r6\",\"r7\",\"r8\",\"r9\",\"r10\",\"r11\"],\"frame\":[\"r11\",\"r14\",\"r13\"]}}\n");
 }
 
 fn main() {
@@ -2252,7 +2252,7 @@ fn main() {
     while (i < ac) {
         let a = load64(av + i * 8);
         if (cstreq(a, "--version")) {
-            print_str("INFINITE-GENESIS 0.6.0-vinext (self-hosted, tpde-regalloc, vwire, dsl, heal, dce, x86-64)\n");
+            print_str("INFINITE-GENESIS 0.8.0-vinext (self-hosted, tpde-regalloc, vwire, dsl, heal, dce, x86-64)\n");
             return 0;
         } else if (cstreq(a, "--regmap")) {
             print_regmap();
@@ -2321,7 +2321,7 @@ fn main() {
     optimize_lir();
     compile_to_elf(out_path, bss_size);
     if (stats_flag) {
-        print_str("{\"version\":\"0.6.0-vinext\",\"code_bytes\":"); print_dec(code_len);
+        print_str("{\"version\":\"0.8.0-vinext\",\"code_bytes\":"); print_dec(code_len);
         print_str(",\"rodata_bytes\":"); print_dec(rodata_len);
         print_str(",\"reg_locals\":"); print_dec(opt_reg_locals);
         print_str(",\"spill_locals\":"); print_dec(opt_spill_locals);

@@ -107,7 +107,7 @@ export function evolveGrammar({ minCount = 3, updateGbnf = true } = {}) {
   // Verify bijection strictly
   const bijective = usedWire.size === keywords.length && usedVi.size === keywords.length;
   const registry = {
-    version: '5.0.0-vinext',
+    version: '8.0.0-vinext',
     generated_by: 'scripts/evolve_grammar.mjs',
     files_mined: files.length,
     min_count: minCount,

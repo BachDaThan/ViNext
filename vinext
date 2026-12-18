@@ -22,10 +22,10 @@ case "$cmd" in
         mkdir -p "$dir"
         if [ ! -f "$dir/main.vn" ]; then
             cat > "$dir/main.vn" <<'VNEOF'
-// ViNext v5.0 starter (0-libc native ELF64)
+// ViNext v8.0 Genesis-Reality starter (0-libc native ELF64)
 // Compile: ./vinext run main.vn  |  Emit C11: ./vinext emit main.vn --emit c -o main.c
 fn main() {
-    print_str("Hello from ViNext v5.0 CSEL!\n");
+    print_str("Hello from ViNext v8.0 Genesis-Reality!\n");
     return 0;
 }
 VNEOF
@@ -35,7 +35,7 @@ VNEOF
 {
   "name": "$(basename "$(cd "$dir" && pwd)")",
   "version": "0.1.0",
-  "vinext": "5.0.0",
+  "vinext": "8.0.0",
   "entry": "main.vn",
   "dependencies": {}
 }
@@ -53,8 +53,8 @@ VNEOF
         "$ROOT/build/genesis_compiler" "$src" -o "$tmp" "${extra[@]}"
         ;;
     doctor)
-        echo "=== ViNext v6.0 Omega Doctor ==="
-        for b in gcc g++ node python3 openssl readelf objdump zip rustc wasm-tools wasmtime docker qemu-arm; do
+        echo "=== ViNext v8.0 Genesis-Reality Doctor ==="
+        for b in gcc g++ node python3 openssl readelf objdump zip rustc wasm-tools wasmtime docker qemu-arm qemu-system-x86_64 qemu-system-aarch64 aarch64-linux-gnu-gcc riscv64-linux-gnu-gcc; do
             if command -v "$b" >/dev/null 2>&1; then
                 echo "  [OK]   $b ($(command -v "$b"))"
             else
@@ -66,6 +66,7 @@ VNEOF
         else
             echo "  [MISS] build/genesis_compiler (run: ./vinext setup)"
         fi
+        [ -f "$ROOT/build/os/ViNext-OS-x64.iso" ] && echo "  [OK]   ViNext-OS-x64.iso ($(wc -c < "$ROOT/build/os/ViNext-OS-x64.iso") B)" || echo "  [MISS] build/os/ViNext-OS-x64.iso (run: ./vinext os-build)"
         [ -f "$ROOT/packages/index.json" ] && echo "  [OK]   packages/index.json" || echo "  [MISS] packages/index.json"
         ;;
     emit)
@@ -196,7 +197,28 @@ VNEOF
     pack|package)
         ensure_build
         [ -x "$ROOT/build/vinext_pack" ] || make -C "$ROOT" build/vinext_pack >/dev/null
+        for arg in "$@"; do
+            if [ "$arg" = "--os" ] || [ "$arg" = "--dual" ] || [ "$arg" = "--all" ]; then
+                make -s -C "$ROOT" os-images
+                break
+            fi
+        done
         exec "$ROOT/build/vinext_pack" "$@"
+        ;;
+    os-build)
+        exec make -C "$ROOT/core/os_kernel" "$@"
+        ;;
+    forge-drivers)
+        ensure_build
+        exec node "$ROOT/scripts/forge_library.mjs" --drivers "$@"
+        ;;
+    os-check|heracles-drv-test|thermo-compile|photonic-compile|wetware-sim|quantum-vqe|matter-sim|sensor-fusion)
+        [ -x "$ROOT/build/vinext_v8" ] || make -C "$ROOT" build/vinext_v8 >/dev/null
+        exec "$ROOT/build/vinext_v8" "$cmd" "$@"
+        ;;
+    v8-selftest)
+        [ -x "$ROOT/build/vinext_v8" ] || make -C "$ROOT" build/vinext_v8 >/dev/null
+        exec "$ROOT/build/vinext_v8" selftest
         ;;
     telemetry)
         ensure_build
@@ -245,13 +267,13 @@ VNEOF
         exec node "$ROOT/scripts/oracle_gradient.mjs" --module "$@"
         ;;
     version|--version|-v)
-        echo "ViNext 6.0.0 (genesis 0.6.0-vinext)"
+        echo "ViNext 8.0.0 (genesis 0.8.0-vinext)"
         ;;
     *)
         cat <<'EOF'
-ViNext v6.0 Omega — Darwinian Self-Rewriting, Holographic Cognitive & Living App Organism CLI
-  ./vinext setup                        Build & verify the entire v5.0 stack (1 command)
-  ./vinext init [dir]                   Scaffold a new ViNext v5.0 project (main.vn + vinext.json)
+ViNext v8.0 Genesis-Reality — Dual-Edition OS, Living App & Universal Substrate Compiler CLI
+  ./vinext setup                        Build & verify the entire v8.0 stack (1 command)
+  ./vinext init [dir]                   Scaffold a new ViNext v8.0 project (main.vn + vinext.json)
   ./vinext check <file.vn|.vnw>         Syntax/compile check with --stats (no output left behind)
   ./vinext doctor                       Inspect local toolchain & ViNext runtime readiness
   ./vinext run <file.vn|.vnw>           Compile & execute ViNext / V-Wire (zero libc)
@@ -264,7 +286,7 @@ ViNext v6.0 Omega — Darwinian Self-Rewriting, Holographic Cognitive & Living A
   ./vinext evolve-grammar               Mine DSL motifs -> grammar/dsl_registry.json + GBNF
   ./vinext kg-query <db> <q> [hops]     Query HDC FlashDB v2 Knowledge Graph (1-3 hops)
   ./vinext fmt --wire|--vi|--check-iso  Lossless VI <-> V-Wire formatter (same ELF64 SHA-256)
-  ./vinext mcp                          Start native MCP stdio server (20 tools, 10 resources)
+  ./vinext mcp                          Start native MCP stdio server (24 tools, 10 resources)
   ./vinext verify <file.vn>             Dual-track vericoding (@intent/@require/@ensure + SMT)
   ./vinext cov <orig_hex> <cand_hex>    Smocq-CoV x86-64 binary equivalence check
   ./vinext liquid-emit <op> <prefix>    Emit WGSL (WebGPU) + Wasm 1.0 parallel kernel
@@ -272,7 +294,17 @@ ViNext v6.0 Omega — Darwinian Self-Rewriting, Holographic Cognitive & Living A
   ./vinext oracle [--quick]             Multi-oracle CPU-cycle gradient benchmark vs gcc -O3
   ./vinext assimilate                   Run 1-to-1 differential tests on pure-ViNext std libs
   ./vinext export-dataset [--out file]  Export compile-verified LoRA JSONL dataset
-  ./vinext pack [--all|--launcher|--ota] Package APE vinext.com, Phantom Launcher, OTA & targets
+  ./vinext pack [--dual|--os|--launcher|--ota] Package Edition 1 (ViNext-OS) & Edition 2 (Launcher/APE/OTA)
+  ./vinext os-build                     Build bare-metal ViNext-OS (x64 ISO, ARM64 img, MB2 ELF, 0 libc)
+  ./vinext os-check                     Verify freestanding OS kernel (MMU W^X, caps, 10kHz RT, FDT, POSIX)
+  ./vinext heracles-drv-test            Test HERACLES driver isolation (<1 ms checkpoint restart, breaker)
+  ./vinext forge-drivers [--inject-bug-demo] SACTOR-forge 5 0-libc hardware drivers + SPDX firewall + CRC
+  ./vinext thermo-compile               Compile BitNet b1.58 to Thermodynamic Ising/p-bit SPICE netlist
+  ./vinext photonic-compile [--n N]     Decompose unitary to Photonic MZI mesh (.phn) + 1550nm gates
+  ./vinext wetware-sim                  Encode 2048-bit HDC -> MEA-64 AER + LIF/STDP + Shannon safety
+  ./vinext quantum-vqe                  SVD partitioner + H2 VQE + 3-qubit QEC + OpenQASM 3.0 + SLH-DSA
+  ./vinext matter-sim [--shape torus]   128-catom SDF+PINO+PID Programmable Matter + ProofGrid shard
+  ./vinext sensor-fusion                6-DOF IMU quaternion + 24^3 TSDF fusion + VLA reflex guard
   ./vinext dgm [--steps N]              Darwin Gödel Machine multi-branch self-rewriting archive
   ./vinext seal <db> <rule> <cls>       SEAL-BitNet 1.58-bit Self-Edit ternary weight distillation
   ./vinext pager [store.kpgr]           Infinite Kolmogorov-HDC Paging demo (8 KB static RAM)

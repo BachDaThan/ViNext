@@ -36,7 +36,7 @@ try {
 
   // 2. Stage 1.1: Compiler version, size < 150 KB, TPDE regalloc stats, --regmap
   const ver = execFileSync(CC2, ['--version'], { encoding: 'utf8' }).trim();
-  assert.ok(ver.includes('0.6.0'), `unexpected compiler version: ${ver}`);
+  assert.ok(ver.includes('0.8.0-vinext'), `unexpected compiler version: ${ver}`);
   const ccBytes = fs.statSync(CC2).size;
   assert.ok(ccBytes < 150 * 1024, `compiler too big: ${ccBytes}`);
   const rm = JSON.parse(execFileSync(CC2, ['--regmap'], { encoding: 'utf8' }));
@@ -168,7 +168,7 @@ hàm main() {
   const rpc = (method, params = {}) => new Promise((res) => { const id = mid++; pending.set(id, res); proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); });
   try {
     const init = await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'v4', version: '4' } });
-    assert.equal(init.result.serverInfo.version, '6.0.0');
+    assert.equal(init.result.serverInfo.version, '8.0.0');
     const tl = await rpc('tools/list');
     assert.ok(tl.result.tools.length >= 12);
 
@@ -204,7 +204,7 @@ hàm main() {
   assert.equal(vres.ok, true);
   // Check tamper fails
   const badCard = path.join(tmp, 'bad_agent.json');
-  fs.writeFileSync(badCard, fs.readFileSync(path.join(ROOT, 'mcp/agent.json'), 'utf8').replace('6.0.0', '9.9.9'));
+  fs.writeFileSync(badCard, fs.readFileSync(path.join(ROOT, 'mcp/agent.json'), 'utf8').replace('8.0.0', '9.9.9'));
   let tamperRejected = false;
   try { execFileSync(V4, ['verify-file', pkHex, badCard, path.join(ROOT, 'mcp/agent.json.slhsig')], { stdio: 'pipe' }); }
   catch { tamperRejected = true; }
@@ -218,7 +218,7 @@ hàm main() {
       assert.ok(zlist.includes(req), `APE missing ${req}`);
     }
     const apeVer = execFileSync(ape, ['--compile', '--version'], { encoding: 'utf8' }).trim();
-    assert.ok(apeVer.includes('0.6.0'), `APE --compile failed: ${apeVer}`);
+    assert.ok(apeVer.includes('0.8.0-vinext'), `APE --compile failed: ${apeVer}`);
     console.log(`[v4] PASS Stage 5.14 Dataset (${ds.rows} verified rows), SLH-DSA agent.json, APE vinext.com (${fs.statSync(ape).size} B, --compile ok)`);
   } else {
     console.log(`[v4] PASS Stage 5.14 Dataset (${ds.rows} verified rows), SLH-DSA agent.json`);

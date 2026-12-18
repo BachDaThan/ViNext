@@ -59,7 +59,7 @@ const startedAt = Date.now();
 let stopping = false;
 
 const status = {
-  version: '6.0.0-vinext',
+  version: '8.0.0-vinext',
   state: 'starting',
   cycle: 0,
   cycle_rest_ms: CYCLE_REST_MS,
@@ -514,7 +514,7 @@ function startServer() {
     }
     if (urlPath === '/api/meta-objective') {
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify(status.meta_objective || { version: '6.0.0-vinext', total_events: 0 }));
+      res.end(JSON.stringify(status.meta_objective || { version: '8.0.0-vinext', total_events: 0 }));
       return;
     }
     if (urlPath === '/api/dgm') {

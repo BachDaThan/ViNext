@@ -13,7 +13,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#define GENESIS_VERSION "0.6.0-vinext"
+#define GENESIS_VERSION "0.8.0-vinext"
 #define ELF_VADDR       0x400000ULL
 #define HDR_SIZE        176
 #define DEFAULT_BSS     851968  /* 832 KB (< 1 MB total footprint with text) */

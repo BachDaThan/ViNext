@@ -57,7 +57,7 @@ int main(int argc, char **argv) {
     const char *cmd = argv[1];
 
     if (strcmp(cmd, "status") == 0) {
-        printf("{\"version\":\"6.0.0\",\"tls_available\":%s,\"telemetry_default\":\"off\",\"native_codecs\":[\"wav\",\"adpcm\",\"ulaw\",\"alaw\",\"au\"],\"tts\":\"klatt-formant-vi-en\"}\n",
+        printf("{\"version\":\"8.0.0\",\"tls_available\":%s,\"telemetry_default\":\"off\",\"native_codecs\":[\"wav\",\"adpcm\",\"ulaw\",\"alaw\",\"au\"],\"tts\":\"klatt-formant-vi-en\"}\n",
                net_tls_available() ? "true" : "false");
         return 0;
     }

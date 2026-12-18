@@ -234,7 +234,7 @@ function packageExtra({ emitInbox = false } = {}) {
       entries.push({ name: m.name, version: m.version, spdx: m.spdx, pk: pkHex, sha3_256: m.sha3_256, bytes: m.bytes, skill_tokens: m.skill_tokens, path: `packages/${d}` });
     }
   }
-  const index = { version: '5.0.0-vinext', sig_alg: 'SLH-DSA-SHAKE-128f', count: entries.length, packages: entries };
+  const index = { version: '8.0.0-vinext', sig_alg: 'SLH-DSA-SHAKE-128f', count: entries.length, packages: entries };
   fs.writeFileSync(path.join(PKGS_DIR, 'index.json'), JSON.stringify(index, null, 2) + '\n', 'utf8');
   if (emitInbox) {
     const inbox = path.join(ROOT, 'receipts_inbox');
@@ -288,7 +288,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const scan = scanAutophagy();
   const kvz = verifyKvCompressed();
   const idx = packageExtra({ emitInbox: args.includes('--emit-inbox') });
-  const report = { version: '5.0.0-vinext', autophagy: scan, cross_breed_kv_compressed: kvz, index: idx };
+  const report = { version: '8.0.0-vinext', autophagy: scan, cross_breed_kv_compressed: kvz, index: idx };
   const outPath = args.includes('--out') ? args[args.indexOf('--out') + 1] : path.join(ROOT, 'build', 'autophagy_report.json');
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, JSON.stringify(report, null, 2) + '\n', 'utf8');

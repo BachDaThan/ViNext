@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: ISC
+// ViNext-OS v8.0 — 0-libc Memory-Safe USB HID Boot-Protocol Driver (SACTOR-forged)
+// Parses 8-byte boot keyboard reports & 3/4-byte boot mouse reports into bounded state.
+// State layout (128 B): [0]=mods, [8]=last_key, [16]=key_events, [24]=mouse_x, [32]=mouse_y, [40]=buttons
+
+fn hid_init(st, max_x, max_y) {
+  if (max_x <= 0 || max_y <= 0) { return -1; }
+  let i = 0;
+  while (i < 64) { store8(st + i, 0); i += 1; }
+  store64(st + 24, max_x / 2);
+  store64(st + 32, max_y / 2);
+  store64(st + 48, max_x);
+  store64(st + 56, max_y);
+  return 0;
+}
+
+// Keyboard report: [0]=modifiers, [1]=reserved, [2..7]=up to 6 HID usage codes
+// Returns active key count (0..6), -1 on bad len, -2 on phantom rollover (0x01)
+fn hid_parse_kbd(st, rep, len) {
+  if (len != 8) { return -1; }
+  let i = 2;
+  let count = 0;
+  let first_key = 0;
+  while (i < 8) {
+    let k = load8(rep + i);
+    if (k == 1) { return -2; } // ErrorRollOver -> ignore report
+    if (k >= 4 && k <= 231) {
+      if (first_key == 0) { first_key = k; }
+      count += 1;
+    }
+    i += 1;
+  }
+  store64(st + 0, load8(rep + 0));
+  store64(st + 8, first_key);
+  if (count > 0) { store64(st + 16, load64(st + 16) + count); }
+  return count;
+}
+
+// Mouse report: [0]=buttons (bits 0..2), [1]=dx (signed i8), [2]=dy (signed i8)
+fn hid_parse_mouse(st, rep, len) {
+  if (len < 3 || len > 8) { return -1; }
+  let btn = load8(rep + 0) & 7;
+  let dx = load8(rep + 1);
+  let dy = load8(rep + 2);
+  if (dx >= 128) { dx = dx - 256; }
+  if (dy >= 128) { dy = dy - 256; }
+  let nx = load64(st + 24) + dx;
+  let ny = load64(st + 32) + dy;
+  let mx = load64(st + 48) - 1;
+  let my = load64(st + 56) - 1;
+  if (nx < 0) { nx = 0; }
+  if (nx > mx) { nx = mx; }
+  if (ny < 0) { ny = 0; }
+  if (ny > my) { ny = my; }
+  store64(st + 24, nx);
+  store64(st + 32, ny);
+  store64(st + 40, btn);
+  return (nx << 16) | ny;
+}

@@ -216,7 +216,7 @@ int ape_pack_build(const ape_spec_t *spec, const char *out_path, ape_result_t *r
         return -5;
     }
     int w0 = snprintf(manifest, mcap,
-        "{\"format\":\"vinext-ape-polyglot-v1\",\"app\":\"%s\",\"version\":\"6.0.0\","
+        "{\"format\":\"vinext-ape-polyglot-v1\",\"app\":\"%s\",\"version\":\"8.0.0\","
         "\"windows_pe\":\"%s\",\"components\":[\"compiler\",\"sdf_studio\",\"vi_tts\",\"ffi\"],\"targets\":[",
         spec->app_name, is_native_pe ? "native_pe32plus_relocated" : "header_stub_only");
     size_t mp = (w0 > 0 && (size_t)w0 < mcap) ? (size_t)w0 : 0;

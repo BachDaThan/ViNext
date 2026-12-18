@@ -27,7 +27,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vinext-v5-'));
 try {
   // 1. Compiler version 0.5.0-vinext & --stats & < 131072 B
   const ver = run(CC, ['--version']);
-  assert.match(ver, /0\.6\.0-vinext/, `expected 0.6.0-vinext, got ${ver}`);
+  assert.match(ver, /0\.8\.0-vinext/, `expected 0.8.0-vinext, got ${ver}`);
   const ccSz = fs.statSync(CC).size;
   assert.ok(ccSz <= 131072, `genesis_compiler too large: ${ccSz} B`);
   console.log(`[v5] PASS 1/12 Compiler ${ver} (${ccSz} B <= 131072 B)`);
@@ -228,7 +228,7 @@ fn main() { print_int(sum_odd(10)); return 0; }
   const wsOut = path.join(tmp, 'ws.json');
   run(WS, ['--fast', '--seed', '5001', '--out', wsOut]);
   const ws = JSON.parse(fs.readFileSync(wsOut, 'utf8'));
-  assert.equal(ws.version, '6.0.0-vinext');
+  assert.equal(ws.version, '8.0.0-vinext');
   assert.equal(ws.hard_failures, 0);
   assert.ok(ws.poet_forge.niches_created >= 4 && ws.poet_forge.safety_violations === 0);
   console.log(`[v5] PASS 9/12 OMNI-EPIC/POET Forge (niches=${ws.poet_forge.niches_created}, max_I=${ws.poet_forge.max_interestingness.toFixed(4)})`);
@@ -292,10 +292,10 @@ fn main() {
   const initDir = path.join(tmp, 'proj');
   run(CLI, ['init', initDir]);
   const chk = JSON.parse(run(CLI, ['check', path.join(initDir, 'main.vn')]));
-  assert.ok(chk.code_bytes > 0 && chk.version === '0.6.0-vinext');
+  assert.ok(chk.code_bytes > 0 && chk.version === '0.8.0-vinext');
   const doc = run(CLI, ['doctor']);
-  assert.match(doc, /ViNext v[56]\.0 (?:Omega )?Doctor/);
-  assert.equal(run(CLI, ['version']), 'ViNext 6.0.0 (genesis 0.6.0-vinext)');
+  assert.match(doc, /ViNext v[568]\.0 (?:Omega |Genesis-Reality )?Doctor/);
+  assert.equal(run(CLI, ['version']), 'ViNext 8.0.0 (genesis 0.8.0-vinext)');
   console.log('[v5] PASS 12/12 Swarm Mesh, MCP v5.0 (16 tools/8 res), ./vinext init/check/doctor/version');
   console.log('=== ALL 12/12 VINEXT v5.0 CSEL TESTS PASSED ===');
 } finally {

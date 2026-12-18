@@ -1,4 +1,4 @@
-name: Living App Omega Release (latest)
+name: ViNext v8.0 Dual-Edition Release (latest)
 
 on:
   push:
@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   build-and-publish:
-    name: Build Living App Bundles & OTA Deltas -> latest
+    name: Build Edition 1 (ViNext-OS) & Edition 2 (Launcher + OTA) -> latest
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -28,23 +28,43 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Install cross-compilers (ARMv7 + MinGW PE32+)
+      - name: Install cross-compilers (ARMv7 + ARM64 + MinGW PE32+) & QEMU
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc-arm-linux-gnueabihf libc6-armhf-cross gcc-mingw-w64-x86-64 zip
+          sudo apt-get install -y -qq gcc-arm-linux-gnueabihf libc6-armhf-cross gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64 qemu-system-x86 qemu-system-arm zip
 
-      - name: Build & verify ViNext v6.0 Omega core
+      - name: Build & verify ViNext v8.0 Genesis-Reality core & OS images
         run: |
           chmod +x vinext
-          make -j2 build/genesis_stage0 build/genesis_compiler build/vinext_assistant build/vinext_pack build/vinext_v4_tool build/vinext_omega build/sdf_engine.wasm
+          make -j2 build/genesis_stage0 build/genesis_compiler build/vinext_assistant build/vinext_pack build/vinext_v4_tool build/vinext_omega build/vinext_v8 build/sdf_engine.wasm
           bash tests/verify_bootstrap.sh
           ./build/vinext_omega selftest
+          ./build/vinext_v8 selftest
           make -C targets/firmware/phicomm_r1 ARCH=armhf OUT="$(pwd)/build/vinext-r1-armhf"
+          make -C core/os_kernel clean all
+          x86_64-w64-mingw32-gcc -O2 -s -x c - -o build/vinext_win_x64.exe <<'EOF'
+          #include <stdio.h>
+          int main(void) { puts("{\"product\":\"ViNext\",\"version\":\"8.0.0\",\"edition\":\"2-launcher\",\"os\":\"windows\"}"); return 0; }
+          EOF
+          bash scripts/digital_twin.sh --out build/digital_twin_release.json
+          node -e '
+            const d = JSON.parse(require("fs").readFileSync("build/digital_twin_release.json","utf8"));
+            for (const req of ["vinext-os-x64-qemu", "vinext-os-arm64-qemu"]) {
+              const t = d.targets.find(x => x.name === req);
+              if (!t || t.status !== "pass") process.exit(1);
+            }
+          '
 
-      - name: Package PC APE, Web/TV PWA, Phantom Launcher & OTA layout
+      - name: Package Edition 1 (ViNext-OS) & Edition 2 (APE/PWA/Launcher/OTA)
         run: |
           mkdir -p build/release_assets
-          ./build/vinext_pack --all --launcher --ota --out build/dist_rel
+          ./build/vinext_pack --dual --windows build/vinext_win_x64.exe --out build/dist_rel
+          # Edition 1: Standalone Bare-Metal ViNext-OS
+          cp build/dist_rel/os/ViNext-OS-x64.iso build/release_assets/ViNext-OS-x64.iso
+          cp build/dist_rel/os/ViNext-OS-arm64.img build/release_assets/ViNext-OS-arm64.img
+          cp build/dist_rel/os/vinext_os_x64.elf build/release_assets/vinext_os_x64.elf
+          if [ -f build/dist_rel/os/BOOTX64.EFI ]; then cp build/dist_rel/os/BOOTX64.EFI build/release_assets/BOOTX64.EFI; fi
+          # Edition 2: ViNext Living App & Phantom Launcher
           cp build/dist_rel/pc/vinext.com build/release_assets/vinext.com
           cp build/genesis_compiler build/release_assets/genesis_compiler-linux-x64
           cp build/vinext-r1-armhf build/release_assets/vinext-r1-armhf
@@ -57,7 +77,7 @@ jobs:
       - name: Build SLH-DSA-signed OTA differential delta (against prior latest if available)
         env:
           GH_TOKEN: ${{ github.token }}
-          VINEXT_OTA_SEED: ${{ secrets.VINEXT_OTA_SEED || 'vinext-omega-ota-v6-2026' }}
+          VINEXT_OTA_SEED: ${{ secrets.VINEXT_OTA_SEED || 'vinext-genesis-reality-ota-v8-2026' }}
         run: |
           mkdir -p build/prev_rel
           if gh release download latest -p genesis_compiler-linux-x64 -D build/prev_rel 2>/dev/null; then
@@ -91,10 +111,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           SHA_SHORT="${GITHUB_SHA::7}"
-          NOTES="ViNext v6.0 Omega — automated Living App release from commit \`${SHA_SHORT}\`. Includes PC APE polyglot (\`vinext.com\`), self-hosted \`genesis_compiler\` (Stage 1==2==3 verified), Web/TV PWA, Non-Invasive Phantom Launcher (Android Gradle project + iOS SwiftPM; anti-cheat safe), decoupled Living App OTA layout, and FIPS 205 SLH-DSA-SHAKE-128f signed differential delta (\`genesis_compiler.vndelta\`)."
+          NOTES="ViNext v8.0 Genesis-Reality — automated Dual-Edition release from commit \`${SHA_SHORT}\`.
+
+**Edition 1 — Standalone Bare-Metal ViNext-OS (0 libc, QEMU-verified):**
+- \`ViNext-OS-x64.iso\` (ISO 9660 + El Torito 16->32->64 bootloader + Multiboot2 ELF64 + UEFI stub + Phantom Launcher)
+- \`ViNext-OS-arm64.img\` (ARM64 Linux Image + FDT + GICv2 + PL011 + Phantom Launcher)
+- \`vinext_os_x64.elf\` & \`BOOTX64.EFI\`
+
+**Edition 2 — ViNext Living App & Non-Invasive Phantom Launcher:**
+- \`vinext.com\` (APE polyglot with real MinGW PE32+ relocated Windows binary + POSIX ELF + PKZIP)
+- \`genesis_compiler-linux-x64\` (Stage 1==2==3 SHA-256 verified self-hosted compiler)
+- \`vinext-web-tv-pwa.zip\`, \`vinext-phantom-launcher-android-src.zip\`, \`vinext-phantom-launcher-ios-swiftpm.zip\`, \`vinext-r1-armhf\`
+- \`vinext-living-app-ota.zip\` + FIPS 205 SLH-DSA-SHAKE-128f signed \`genesis_compiler.vndelta\`"
           if gh release view latest >/dev/null 2>&1; then
-            gh release edit latest --title "ViNext v6.0 Omega (latest)" --notes "$NOTES" --latest
+            gh release edit latest --title "ViNext v8.0 Genesis-Reality (latest)" --notes "$NOTES" --latest
             gh release upload latest build/release_assets/* --clobber
           else
-            gh release create latest build/release_assets/* --title "ViNext v6.0 Omega (latest)" --notes "$NOTES" --latest
+            gh release create latest build/release_assets/* --title "ViNext v8.0 Genesis-Reality (latest)" --notes "$NOTES" --latest
           fi

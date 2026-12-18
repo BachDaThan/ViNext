@@ -1,13 +1,23 @@
-# INFINITE-GENESIS — ViNext v6.0 Omega (Darwinian Self-Rewriting, Holographic Cognitive & Living App Organism)
+# INFINITE-GENESIS — ViNext v8.0 Genesis-Reality (Dual-Edition OS, Living App & Universal Substrate Compiler)
 
-Ngôn ngữ lập trình **tự biên dịch chính mình (self-hosted, 0 LLVM/GCC/libc, `100,264 B < 150 KB`, `MemSiz = 952,232 B < 1 MB`, `Stage 1 == Stage 2 == Stage 3` SHA-256 `a86b5b46...4542`)** — nâng cấp **v6.0 Omega** với 10 đột phá trên nền v5.0 CSEL: **Darwin Gödel Machine (DGM)** đa nhánh trên HDC FlashDB v2 (`MEM_DGM_NODE`/`ACT_DGM`), **SEAL-BitNet 1.58-bit** tự học Self-Edit bằng MeZO/Forward-Forward (0 GPU, 125 B packed, rollback khi tụt), **Vòng phản xạ Thần kinh–Biểu tượng** (`evolve_engine` ↔ `SEAL-BitNet`) & **Whole-Module AlphaEvolve** tiến hóa cụm hàm liên kết so với `gcc -O3`, **Chưng cất Biên giới Bất đồng bộ qua MCP** (20 công cụ / 10 tài nguyên, `vinext_frontier_query` & `vinext_frontier_distill`), **Phân trang Kolmogorov-HDC Vô hạn** (LZ77+rANS + RAM tĩnh giới hạn + LRU + CRC32), **Tiến hóa Mục tiêu Meta** (telemetry tiện ích ẩn danh cục bộ, Dirichlet floor `>= 0.05`), **Speculative Big-Little MoE Sub-1-bit** (0.50 bpw VQ + SVD rank-2, top-2 zero-alloc) & **Holographic Shader/PBR Engine** (NTC giảm **96.29% VRAM**, Radiance Cache vi phân, tái chiếu thời gian, tối ưu WGSL/GLSL qua E-Graph theo GPU Adreno/Mali/Apple/Desktop, Flexbox/Grid 0-alloc), **Phantom Launcher phi xâm lấn & Bộ đồng xử lý 3 tác vụ ngoài trời** (100% chống anti-cheat, **0** `ptrace`/`LD_PRELOAD`/đọc ghi bộ nhớ tiến trình khác, kèm `PG_DISPLAY_TILE`), **Living App OTA Delta** ký `SLH-DSA-SHAKE-128f` + workflow phát hành tự động tag **`latest`** (`.github/workflows/release-omega.yml`), và **Chống phân mảnh bộ nhớ 0-alloc** (C11 `mem_defrag` & thuần ViNext `core/std.vn` `vna_compact`) kèm giám sát sức khỏe phần cứng.
+Ngôn ngữ lập trình **tự biên dịch chính mình (self-hosted, 0 LLVM/GCC/libc, `100,264 B <= 128 KB`, `MemSiz = 952,232 B < 1 MB`, `Stage 1 == Stage 2 == Stage 3` SHA-256 `19b339cb...7def`)** — nâng cấp **v8.0 Genesis-Reality** trên nền v6.0 Omega với **7 năng lực cốt lõi**:
+1. **Edition 1 — ViNext-OS (`core/os_kernel/`, 0 libc, freestanding):** Hệ điều hành tự chủ khởi động độc lập trên **x86-64** (ISO 9660 / El Torito `ViNext-OS-x64.iso` **131,072 B**, nhân phẳng `11,576 B`, Multiboot2 ELF64 `24,112 B` `0 NEEDED`, stub UEFI `BOOTX64.EFI`), **ARM64** (Linux `ARM\x64` Image `ViNext-OS-arm64.img` + GIC), và **RISC-V 64** (OpenSBI UART + FDT), tích hợp **MMU 4 cấp `W^X`**, **capability SipHash-128**, **bộ lập lịch thời gian thực 10 kHz (FP + EDF + Priority Inheritance)**, **parser FDT (Flattened Device Tree)**, **ABI tương thích POSIX**, và **Phantom Shell** (`VINEXT_OS_BOOT_READY`, `self_check_mask = 0x3f`).
+2. **Cách ly Driver HERACLES (`security/heracles.{h,c}`):** Chạy từng driver trong miền cô lập có kiểm tra biên MMIO/DMA, khôi phục tức thì từ checkpoint SHA3-256 khi gặp lỗi tín hiệu (`SIGFPE`/`SIGILL`/`SIGBUS`) trong **`3.1 µs` (`< 1 ms`)**, circuit breaker cách ly vĩnh viễn khi vượt ngưỡng lỗi, và ghi nhật ký chuỗi băm **HFCL**.
+3. **SACTOR Driver Harvester (`core/drivers/*.vn`, `scripts/forge_library.mjs --drivers`):** Rèn và kiểm chứng vi phân **5 driver phần cứng 0-libc** (`uart16550` MIT, `virtio_blk` Apache-2.0, `virtio_net` BSD-3-Clause, `virtio_gpu` MIT, `usb_hid` ISC) — **600/600 ca đối chiếu vs `gcc -O2`, 0 sai khác**, tự sửa lỗi tiêm vào `drv_uart16550` ở vòng 2, **SPDX Firewall** từ chối mẫu GPL, ký **FIPS 205 `SLH-DSA-SHAKE-128f`**, `CRC_ub = 0.001664 <= 0.01`, `CP_99 = 0.007646 <= 0.01`.
+4. **Phát hành Dual-Edition (`./vinext pack --dual`, `.github/workflows/release-omega.yml`):** Đóng gói đồng thời **Edition 1 (ViNext-OS ISO/ARM64/ELF)** và **Edition 2 (Living App: PC APE `vinext.com`, Android/iOS Phantom Launcher, Web/TV PWA, Living App OTA `.vndelta` ký `SLH-DSA`)**; CI `ubuntu-latest` biên dịch chéo & kiểm thử boot thật bằng `qemu-system-x86_64` và `qemu-system-aarch64`.
+5. **Trình biên dịch Nhiệt động lực & Quang tử (`targets/transcendent_hw.{h,c}`):** Biên dịch trọng số **BitNet b1.58** sang lưới **Ising/p-bit SPICE** (`E: +13.1771 → -13.1771`, `sign_acc = 1.0000`, `1,792 B` netlist); phân rã ma trận unita (DFT-4/6/8) sang **lưới ống dẫn sóng MZI quang tử 1550 nm** (`.phn`, sai số Frobenius **`6.18e-16`**, 4 cổng logic `XOR`/`AND`/`OR`/`NOT`, tỷ số tắt `45.98 dB`).
+6. **Giao diện Sinh học Wetware/SNN & Lượng tử–Cổ điển (`targets/transcendent_hw.{h,c}`):** Mã hóa **HDC 2048-bit ↔ chuỗi xung MEA-64 AER** (**Hamming = 0** lossless, `986` xung), mô phỏng **LIF + STDP**, thực thi giới hạn an toàn cân bằng điện tích **Shannon (`k = -0.247 <= 1.5`, từ chối xung không an toàn)**; bộ biên dịch lai lượng tử dùng **SVD** phân hoạch nhánh cổ điển/lượng tử theo entropy von Neumann, **VQE phân tử H₂ (`-1.137306 Ha` khớp chính xác 6 chữ số)**, mã sửa lỗi **QEC 3-qubit (`F = 1.000000` cho mọi lỗi `q ∈ {-1,0,1,2}`)**, xuất **OpenQASM 3.0** ký **`SLH-DSA-SHAKE-128f`**.
+7. **Vật chất Lập trình được & Hợp nhất Cảm biến VLA (`targets/embodied_vla.{h,c}`):** Điều khiển **128 catom** bằng **SDF + PINO (`L2 = 8.69e-12`) + PID** hội tụ hình xuyến 64 catom (`1.7691 m → 0.0254 m`), đóng gói **`PG_MATTER_PLAN = 8`** ký `SLH-DSA` qua ProofGrid v2; hợp nhất **IMU 6-DOF quaternion (`tilt_err = 0.0000°`) + lưới TSDF `24³` (`RMSE = 0.0468 m`) + lá chắn phản xạ VLA**.
+
+- **MCP Server 24 công cụ / 10 tài nguyên** (`version: 8.0.0`, `mcp/agent.json` ký lại `SLH-DSA-SHAKE-128f`, `+ vinext_os_status`, `vinext_hardware_compile`, `vinext_wetware_encode`, `vinext_quantum_matter`; `vinext_frontier_distill` mặc định yêu cầu nhân chứng `lhs_rpn`/`rhs_rpn`).
+- **Cổng Conformal Risk Control (CRC) gộp:** **`n = 1,512` phép thử, `hard_failures = 0`, `CRC_ub = 0.000661 <= 0.01`, `CP_99 = 0.003041 <= 0.01`**.
 
 Chi tiết đối chiếu trung thực từng trụ cột, số liệu đo đạc thực tế và giới hạn sandbox xem tại **[STATUS.md](STATUS.md)** và **[llms.txt](llms.txt)**.
 
 ## Bắt đầu nhanh bằng 1 lệnh duy nhất
 
 ```bash
-# Cài đặt, biên dịch toàn bộ ViNext v6.0 Omega (Stage 0→1→2→3 khớp SHA-256) và chạy đủ bộ test:
+# Cài đặt, biên dịch toàn bộ ViNext v8.0 Genesis-Reality (Stage 0→1→2→3 khớp SHA-256 + ViNext-OS) và chạy đủ bộ test:
 ./vinext setup
 ```
 
@@ -22,7 +32,12 @@ Chi tiết đối chiếu trung thực từng trụ cột, số liệu đo đạ
 | **Tiến hóa ngữ pháp DSL & cập nhật `vinext.gbnf`** | `./vinext evolve-grammar` |
 | **Truy vấn Knowledge Graph** trên HDC FlashDB v2 (1–3 bước nhảy) | `./vinext kg-query build/knowledge_graph.hfdb base64_codec 2` |
 | Chuyển đổi hai chiều VI ↔ V-Wire (giữ nguyên SHA-256 ELF64) | `./vinext fmt --wire app.vn` / `--vi app.vnw` / `--check-iso app.vn` |
-| Mở **MCP Server 20 công cụ / 10 tài nguyên** (gồm `vinext_frontier_query/distill`) | `./vinext mcp` |
+| Mở **MCP Server 24 công cụ / 10 tài nguyên** (gồm 4 công cụ v8.0 OS/HW/Wetware/QM) | `./vinext mcp` |
+| **Biên dịch ViNext-OS (Edition 1)** / kiểm tra nhân & **HERACLES driver** | `./vinext os-build` / `./vinext os-check` / `./vinext heracles-drv-test` |
+| **Rèn 5 driver phần cứng 0-libc** (SACTOR + SPDX Firewall + SLH-DSA) | `./vinext forge-drivers --inject-bug-demo` |
+| **Biên dịch đa nền tảng vật lý** (Ising/p-bit SPICE, Quang tử MZI, Wetware SNN) | `./vinext thermo-compile` / `./vinext photonic-compile` / `./vinext wetware-sim` |
+| **Lượng tử–Cổ điển (VQE/QEC)** / **Vật chất lập trình (128 catom)** / **IMU+TSDF** | `./vinext quantum-vqe` / `./vinext matter-sim --shape torus` / `./vinext sensor-fusion` |
+| **Đóng gói Dual-Edition** (Edition 1 OS + Edition 2 Launcher/APE/OTA) | `./vinext pack --dual --out build/dist` |
 | **Darwin Gödel Machine** đa nhánh / **SEAL-BitNet** Self-Edit | `./vinext dgm --steps 20` / `./vinext seal <db> "<rule>" <cls>` |
 | **Whole-Module AlphaEvolve** (cụm 4 hàm vs `gcc -O3`) / **Meta-Objective** | `./vinext module-evolve --quick` / `./vinext meta-objective` |
 | **Kolmogorov-HDC Pager** (RAM tĩnh) / **Speculative MoE 0.50 bpw** | `./vinext pager` / `./vinext spec-moe` |
