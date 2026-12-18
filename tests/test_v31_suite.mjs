@@ -103,6 +103,8 @@ async function testPackaging() {
     const androidRoot = path.join(platformRoot, 'android');
     const iosRoot = path.join(platformRoot, 'ios');
     const sharedRoot = path.join(platformRoot, 'shared');
+    const androidKotlinRoot = path.join(androidRoot, 'src', 'main', 'java', 'ai', 'vinext');
+    assert.ok(fs.existsSync(path.join(androidKotlinRoot, 'ViNextBridge.kt')));
     assert.ok(fs.existsSync(path.join(sharedRoot, 'targets', 'phantom_reality.h')));
     assert.ok(fs.existsSync(path.join(sharedRoot, 'targets', 'phantom_language.c')));
     const cmakeText = fs.readFileSync(path.join(androidRoot, 'CMakeLists.txt'), 'utf8');
@@ -138,12 +140,13 @@ async function testPackaging() {
   const launcherGradle = fs.readFileSync(path.join(launcherAndroidRoot, 'build.gradle.kts'), 'utf8');
   const launcherSettings = fs.readFileSync(path.join(launcherAndroidRoot, 'settings.gradle.kts'), 'utf8');
   assert.ok(fs.existsSync(path.join(launcherAndroidRoot, 'AndroidManifest.xml')));
-  assert.ok(fs.existsSync(path.join(launcherAndroidRoot, 'PhantomLauncherActivity.kt')));
-  assert.ok(fs.existsSync(path.join(launcherAndroidRoot, 'ViNextBridge.kt')));
+  const launcherKotlinRoot = path.join(launcherAndroidRoot, 'src', 'main', 'java', 'ai', 'vinext');
+  assert.ok(fs.existsSync(path.join(launcherKotlinRoot, 'PhantomLauncherActivity.kt')));
+  assert.ok(fs.existsSync(path.join(launcherKotlinRoot, 'ViNextBridge.kt')));
   assert.match(launcherSettings, /google\(\)/);
   assert.match(launcherSettings, /gradlePluginPortal\(\)/);
   assert.match(launcherGradle, /manifest\.srcFile\("AndroidManifest\.xml"\)/);
-  assert.match(launcherGradle, /java\.srcDir\("\."\)/);
+  assert.doesNotMatch(launcherGradle, /java\.srcDir\("\."\)/);
   assert.doesNotMatch(launcherGradle, /java\.include/);
   assert.match(launcherGradle, /ndkVersion\s*=\s*"26\.3\.11579264"/);
   for (const abi of ['arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'])

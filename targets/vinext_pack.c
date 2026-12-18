@@ -91,6 +91,23 @@ static int copy_phantom_shared(const char *bundle_root) {
     return 0;
 }
 
+static int copy_android_kotlin_source(const char *android_dir, const char *filename) {
+    if (!android_dir || !filename || !filename[0]) return -1;
+    char source[540], kotlin_dir[1200], destination[1200];
+    int dn = snprintf(kotlin_dir, sizeof(kotlin_dir), "%s/src/main/java/ai/vinext", android_dir);
+    int sn = snprintf(source, sizeof(source), "targets/mobile/android/%s", filename);
+    if (dn < 0 || (size_t)dn >= sizeof(kotlin_dir) ||
+        sn < 0 || (size_t)sn >= sizeof(source)) return -1;
+    int fn = snprintf(destination, sizeof(destination), "%s/%s", kotlin_dir, filename);
+    if (fn < 0 || (size_t)fn >= sizeof(destination)) return -1;
+    mkdir_p(kotlin_dir);
+    if (copy_file(source, destination, 0) != 0) {
+        fprintf(stderr, "[pack] Android Kotlin source copy failed: %s\n", filename);
+        return -1;
+    }
+    return 0;
+}
+
 static int hash_file_hex(const char *path, char hex[65], size_t *sz_out) {
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
@@ -298,13 +315,14 @@ int main(int argc, char **argv) {
         snprintf(ios_dir, sizeof(ios_dir), "%s/ios", mobile_dir);
         mkdir_p(and_dir); mkdir_p(ios_dir);
         if (copy_phantom_shared(mobile_dir) != 0) { fclose(mf); return 1; }
-        const char *af[] = { "CMakeLists.txt", "vinext_jni.c", "ViNextBridge.kt" };
-        for (size_t i = 0; i < 3; i++) {
+        const char *af[] = { "CMakeLists.txt", "vinext_jni.c" };
+        for (size_t i = 0; i < sizeof(af) / sizeof(af[0]); i++) {
             char src[540];
             snprintf(src, sizeof(src), "targets/mobile/android/%s", af[i]);
             snprintf(dst, sizeof(dst), "%s/%s", and_dir, af[i]);
             copy_file(src, dst, 0);
         }
+        if (copy_android_kotlin_source(and_dir, "ViNextBridge.kt") != 0) { fclose(mf); return 1; }
         snprintf(dst, sizeof(dst), "%s/sdf_engine.wasm", and_dir);
         copy_file(sdf_path, dst, 0);
         const char *i_f[] = {
@@ -379,14 +397,17 @@ int main(int argc, char **argv) {
         mkdir_p(ld_and); mkdir_p(ld_ios); mkdir_p(ld_pc);
         if (copy_phantom_shared(launcher_dir) != 0) { fclose(mf); return 1; }
         const char *laf[] = {
-            "CMakeLists.txt", "vinext_jni.c", "ViNextBridge.kt",
-            "PhantomLauncherActivity.kt", "AndroidManifest.xml",
+            "CMakeLists.txt", "vinext_jni.c", "AndroidManifest.xml",
             "build.gradle.kts", "settings.gradle.kts"
         };
         for (size_t i = 0; i < sizeof(laf) / sizeof(laf[0]); i++) {
             snprintf(src, sizeof(src), "targets/mobile/android/%s", laf[i]);
             snprintf(dst, sizeof(dst), "%s/%s", ld_and, laf[i]);
             copy_file(src, dst, 0);
+        }
+        const char *lkf[] = { "ViNextBridge.kt", "PhantomLauncherActivity.kt" };
+        for (size_t i = 0; i < sizeof(lkf) / sizeof(lkf[0]); i++) {
+            if (copy_android_kotlin_source(ld_and, lkf[i]) != 0) { fclose(mf); return 1; }
         }
         const char *lif[] = {
             "Package.swift", "vinext_ios.h", "vinext_ios.c", "ViNextKit.swift", "PhantomLauncher.swift",

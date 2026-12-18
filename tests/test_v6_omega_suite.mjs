@@ -153,7 +153,8 @@ try {
   // 10. Pack --launcher --ota decoupled release layout + pure-ViNext 0-libc std.vn vna_compact / kpage / seal_bitnet_step_q10
   const packDir = path.join(tmp, 'dist');
   run(CLI, ['pack', '--launcher', '--ota', '--out', packDir]);
-  assert.ok(fs.existsSync(path.join(packDir, 'launcher/android/PhantomLauncherActivity.kt')));
+  assert.ok(fs.existsSync(path.join(packDir, 'launcher/android/src/main/java/ai/vinext/PhantomLauncherActivity.kt')));
+  assert.ok(fs.existsSync(path.join(packDir, 'launcher/android/src/main/java/ai/vinext/ViNextBridge.kt')));
   assert.ok(fs.existsSync(path.join(packDir, 'launcher/android/build.gradle.kts')));
   assert.ok(fs.existsSync(path.join(packDir, 'launcher/ios/PhantomLauncher.swift')));
   assert.ok(fs.existsSync(path.join(packDir, 'launcher/pc/launcher.json')));
