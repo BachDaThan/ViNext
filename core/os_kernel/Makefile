@@ -16,9 +16,10 @@ KCOMMON := kernel.c mmu_cap.c sched_rt.c fdt.c syscall_posix.c phantom_shell.c
 COMMON_KFLAGS := -std=c11 -Os -ffreestanding -nostdlib -fno-builtin -fno-stack-protector \
                  -fno-pic -fno-pie -fno-asynchronous-unwind-tables -fno-unwind-tables \
                  -fno-tree-loop-distribute-patterns -DVINOS_FREESTANDING=1 -Wall -Wextra -Werror
-X64_CFLAGS := $(COMMON_KFLAGS) -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -mno-avx -mno-80387 \
+X64_CFLAGS := $(COMMON_KFLAGS) -march=x86-64 -mtune=generic -mgeneral-regs-only -mno-red-zone \
+              -mno-sse -mno-sse2 -mno-mmx -mno-avx -mno-80387 \
               -fcf-protection=none -fno-stack-clash-protection
-A64_CFLAGS := $(COMMON_KFLAGS) -mgeneral-regs-only -mbranch-protection=none
+A64_CFLAGS := $(COMMON_KFLAGS) -march=armv8-a -mgeneral-regs-only -mbranch-protection=none
 RV64_CFLAGS := $(COMMON_KFLAGS) -mcmodel=medany
 
 .PHONY: all clean

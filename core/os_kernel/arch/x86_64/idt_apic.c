@@ -151,8 +151,10 @@ static void com1_puts_raw(const char *s) {
 }
 
 static void com1_put_hex(uint64_t v) {
-    static const char hx[] = "0123456789abcdef";
-    for (int sh = 60; sh >= 0; sh -= 4) com1_putc(hx[(v >> sh) & 0xFu]);
+    for (int sh = 60; sh >= 0; sh -= 4) {
+        int d = (int)((v >> sh) & 0xFu);
+        com1_putc((char)(d < 10 ? ('0' + d) : ('a' + d - 10)));
+    }
 }
 
 void x64_isr_handler(uint64_t vec, uint64_t err_code) {
@@ -164,6 +166,10 @@ void x64_isr_handler(uint64_t vec, uint64_t err_code) {
     if (vec == 255ULL) return;
     g_exceptions++;
     if (vec == 3ULL) return; /* #BP debug trap returns safely */
+    if (g_exceptions > 1ULL) {
+        com1_putc('!');
+        for (;;) __asm__ volatile ("cli; hlt");
+    }
     com1_puts_raw("\r\n[x64-exc] vec=0x");
     com1_put_hex(vec);
     com1_puts_raw(" err=0x");

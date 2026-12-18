@@ -51,7 +51,7 @@ jobs:
           EOF
           file build/vinext_win_test.exe
           if ! bash scripts/digital_twin.sh --out build/digital_twin_report.json 2>&1 | tee -a build/ci_report.txt; then
-            { echo "=== qemu_x64.log ==="; cat build/qemu_x64.log 2>/dev/null || true; echo "=== qemu_x64_dbg.log ==="; tail -n 60 build/qemu_x64_dbg.log 2>/dev/null || true; echo "=== qemu_arm64.log ==="; cat build/qemu_arm64.log 2>/dev/null || true; } | tee -a build/ci_report.txt
+            { echo "=== qemu_x64.log ==="; head -n 40 build/qemu_x64.log 2>/dev/null || true; echo "=== qemu_x64_dbg.log ==="; tail -n 35 build/qemu_x64_dbg.log 2>/dev/null || true; echo "=== qemu_arm64.log ==="; head -n 20 build/qemu_arm64.log 2>/dev/null || true; } | tee -a build/ci_report.txt
             exit 1
           fi
           cat build/digital_twin_report.json
