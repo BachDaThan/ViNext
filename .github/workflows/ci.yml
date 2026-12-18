@@ -45,10 +45,13 @@ jobs:
           file build/vinext-r1-armhf
           make -C core/os_kernel clean all 2>&1 | tee -a build/ci_report.txt
           ls -lh build/os/ | tee -a build/ci_report.txt
-          x86_64-w64-mingw32-gcc -O2 -s -x c - -o build/vinext_win_test.exe <<'EOF'
-          #include <stdio.h>
-          int main(void) { puts("{\"version\":\"8.0.0\",\"os\":\"windows\"}"); return 0; }
-          EOF
+          x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -municode -static-libgcc -Itargets \
+            targets/vinext_windows_launcher.c targets/tts_formant.c -lm -o build/vinext_win_test.exe
+          x86_64-w64-mingw32-objdump -f build/vinext_win_test.exe | grep -q 'pei-x86-64'
+          if x86_64-w64-mingw32-objdump -p build/vinext_win_test.exe | grep -Eiq 'DLL Name: (libgcc|libwinpthread|libstdc\+\+)'; then
+            echo 'Windows launcher imports a MinGW runtime DLL instead of linking it statically.' >&2
+            exit 1
+          fi
           file build/vinext_win_test.exe
           if ! bash scripts/digital_twin.sh --out build/digital_twin_report.json 2>&1 | tee -a build/ci_report.txt; then
             { echo "=== qemu_x64.log ==="; head -n 40 build/qemu_x64.log 2>/dev/null || true; echo "=== qemu_x64_dbg.log ==="; tail -n 35 build/qemu_x64_dbg.log 2>/dev/null || true; echo "=== qemu_arm64.log ==="; head -n 20 build/qemu_arm64.log 2>/dev/null || true; } | tee -a build/ci_report.txt
@@ -269,7 +272,8 @@ jobs:
       - name: Install Android release toolchains
         run: |
           printf 'y\n%.0s' {1..100} | sdkmanager --licenses >/dev/null
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "build-tools;35.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
+          echo "ANDROID_BUILD_TOOLS_VERSION=35.0.0" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_VERSION=26.3.11579264" >> "$GITHUB_ENV"
 
       - name: Set up Gradle 8.7

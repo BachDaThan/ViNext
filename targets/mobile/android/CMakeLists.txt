@@ -37,4 +37,7 @@ add_library(vinext SHARED
 )
 target_include_directories(vinext PRIVATE ${VINEXT_ROOT})
 target_compile_options(vinext PRIVATE -O2 -Wall -Wextra)
+# NDK r26 and older default to 4 KB ELF LOAD alignment. Keep native libraries
+# loadable on Android devices with 16 KB system pages.
+target_link_options(vinext PRIVATE "-Wl,-z,max-page-size=16384")
 target_link_libraries(vinext m dl)

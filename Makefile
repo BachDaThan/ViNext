@@ -68,7 +68,7 @@ all: $(BUILD)/genesis_stage0 $(BUILD)/genesis_compiler $(BUILD)/evolve_engine $(
      $(BUILD)/vinext_pack $(BUILD)/world_sim $(BUILD)/test_arm_twin \
      $(BUILD)/test_core $(BUILD)/test_compression $(BUILD)/test_grammar $(BUILD)/test_gp \
      $(BUILD)/test_ai $(BUILD)/test_security $(BUILD)/test_targets $(BUILD)/test_v2_stack \
-     $(BUILD)/test_phantom_reality
+     $(BUILD)/test_phantom_reality $(BUILD)/test_windows_launcher_wav
 
 os-images: | $(BUILD)
 	$(MAKE) -s -C core/os_kernel all
@@ -157,6 +157,12 @@ $(BUILD)/test_v2_stack: tests/test_v2_stack.c $(V2_LIB) graphics_physics/sdf.c g
 $(BUILD)/test_phantom_reality: tests/test_phantom_reality.c $(PHANTOM_SRC) targets/phantom_reality.h targets/phantom_edition.h | $(BUILD)
 	$(CC) $(CFLAGS) -pthread $(filter %.c,$^) -lm -ldl -o $@
 
+$(BUILD)/vinext_windows_launcher_host.o: targets/vinext_windows_launcher.c targets/tts_formant.h targets/audio_codec.h | $(BUILD)
+	$(CC) $(CFLAGS) -Dmain=vinext_windows_launcher_host_main -c $< -o $@
+
+$(BUILD)/test_windows_launcher_wav: tests/test_windows_launcher_wav.c $(BUILD)/vinext_windows_launcher_host.o targets/tts_formant.c targets/tts_formant.h targets/audio_codec.h | $(BUILD)
+	$(CC) $(CFLAGS) tests/test_windows_launcher_wav.c $(BUILD)/vinext_windows_launcher_host.o targets/tts_formant.c -lm -o $@
+
 bootstrap: $(BUILD)/genesis_stage0
 	bash tests/verify_bootstrap.sh
 
@@ -182,6 +188,7 @@ test: all
 	./$(BUILD)/test_targets
 	./$(BUILD)/test_v2_stack
 	./$(BUILD)/test_phantom_reality
+	./$(BUILD)/test_windows_launcher_wav
 	node tests/test_https_gemini.mjs
 	node tests/test_r1_portal.mjs
 	bash tests/test_esp32_syntax.sh
