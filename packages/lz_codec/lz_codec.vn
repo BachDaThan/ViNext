@@ -1,0 +1,158 @@
+// ViNext v4.0 — Pure-ViNext Assimilated LZ77/LZSS Codec + Adler-32 (0 libc)
+// Stream format (little-endian):
+//   [0..3]  magic "VNLZ"
+//   [4..7]  raw_len (u32)
+//   [8..11] adler32 (u32)
+//   Tokens:
+//     tag 0..127:   literal run of (tag + 1) raw bytes follow
+//     tag 128..255: back-reference length = (tag - 128) + 3 (3..130),
+//                   followed by u16 distance (1..4096)
+
+fn lz_adler32(buf, n) {
+    let s1 = 1;
+    let s2 = 0;
+    let i = 0;
+    while (i < n) {
+        s1 = (s1 + load8(buf + i)) % 65521;
+        s2 = (s2 + s1) % 65521;
+        i += 1;
+    }
+    return ((s2 << 16) | s1) & 0xffffffff;
+}
+
+fn lz_w32(p, v) {
+    store8(p + 0, v & 0xff);
+    store8(p + 1, (v >> 8) & 0xff);
+    store8(p + 2, (v >> 16) & 0xff);
+    store8(p + 3, (v >> 24) & 0xff);
+}
+
+fn lz_r32(p) {
+    return load8(p) | (load8(p + 1) << 8) | (load8(p + 2) << 16) | (load8(p + 3) << 24);
+}
+
+fn lz_flush_lits(dst, dp, cap, src, ls, lc) {
+    while (lc > 0) {
+        let chunk = lc;
+        if (chunk > 128) { chunk = 128; }
+        if (dp + 1 + chunk > cap) { return -1; }
+        store8(dst + dp, chunk - 1);
+        dp += 1;
+        let k = 0;
+        while (k < chunk) {
+            store8(dst + dp, load8(src + ls + k));
+            dp += 1; k += 1;
+        }
+        ls += chunk;
+        lc -= chunk;
+    }
+    return dp;
+}
+
+fn lz_compress(src, slen, dst, cap) {
+    if (slen < 0 || cap < 12) { return -1; }
+    store8(dst + 0, 'V'); store8(dst + 1, 'N'); store8(dst + 2, 'L'); store8(dst + 3, 'Z');
+    lz_w32(dst + 4, slen);
+    lz_w32(dst + 8, lz_adler32(src, slen));
+    let dp = 12;
+    let i = 0;
+    let lit_start = 0;
+    let lit_cnt = 0;
+    while (i < slen) {
+        let best_len = 0;
+        let best_dist = 0;
+        let max_len = slen - i;
+        if (max_len > 130) { max_len = 130; }
+        if (max_len >= 3) {
+            let win_start = i - 4096;
+            if (win_start < 0) { win_start = 0; }
+            let b0 = load8(src + i);
+            let b1 = load8(src + i + 1);
+            let b2 = load8(src + i + 2);
+            let j = i - 1;
+            let probes = 0;
+            while (j >= win_start && probes < 512) {
+                if (load8(src + j) == b0 && load8(src + j + 1) == b1 && load8(src + j + 2) == b2) {
+                    let ml = 3;
+                    while (ml < max_len && load8(src + j + ml) == load8(src + i + ml)) {
+                        ml += 1;
+                    }
+                    if (ml > best_len) {
+                        best_len = ml;
+                        best_dist = i - j;
+                        if (ml == max_len) { break; }
+                    }
+                }
+                j -= 1;
+                probes += 1;
+            }
+        }
+        if (best_len >= 3) {
+            if (lit_cnt > 0) {
+                dp = lz_flush_lits(dst, dp, cap, src, lit_start, lit_cnt);
+                if (dp < 0) { return -1; }
+                lit_cnt = 0;
+            }
+            if (dp + 3 > cap) { return -1; }
+            store8(dst + dp, 128 + (best_len - 3));
+            store8(dst + dp + 1, best_dist & 0xff);
+            store8(dst + dp + 2, (best_dist >> 8) & 0xff);
+            dp += 3;
+            i += best_len;
+            lit_start = i;
+        } else {
+            if (lit_cnt == 0) { lit_start = i; }
+            lit_cnt += 1;
+            i += 1;
+            if (lit_cnt == 128) {
+                dp = lz_flush_lits(dst, dp, cap, src, lit_start, lit_cnt);
+                if (dp < 0) { return -1; }
+                lit_cnt = 0;
+            }
+        }
+    }
+    if (lit_cnt > 0) {
+        dp = lz_flush_lits(dst, dp, cap, src, lit_start, lit_cnt);
+        if (dp < 0) { return -1; }
+    }
+    return dp;
+}
+
+fn lz_decompress(src, slen, dst, cap) {
+    if (slen < 12) { return -1; }
+    if (load8(src) != 'V' || load8(src + 1) != 'N' || load8(src + 2) != 'L' || load8(src + 3) != 'Z') {
+        return -1;
+    }
+    let raw_len = lz_r32(src + 4);
+    let want_crc = lz_r32(src + 8);
+    if (raw_len > cap) { return -1; }
+    let sp = 12;
+    let dp = 0;
+    while (sp < slen) {
+        let tag = load8(src + sp);
+        sp += 1;
+        if (tag < 128) {
+            let cnt = tag + 1;
+            if (sp + cnt > slen || dp + cnt > raw_len) { return -1; }
+            let k = 0;
+            while (k < cnt) {
+                store8(dst + dp, load8(src + sp));
+                dp += 1; sp += 1; k += 1;
+            }
+        } else {
+            if (sp + 2 > slen) { return -1; }
+            let mlen = (tag - 128) + 3;
+            let dist = load8(src + sp) | (load8(src + sp + 1) << 8);
+            sp += 2;
+            if (dist <= 0 || dist > dp || dp + mlen > raw_len) { return -1; }
+            let k = 0;
+            while (k < mlen) {
+                store8(dst + dp, load8(dst + dp - dist));
+                dp += 1; k += 1;
+            }
+        }
+    }
+    if (dp != raw_len) { return -1; }
+    if (lz_adler32(dst, raw_len) != want_crc) { return -2; }
+    return raw_len;
+}

@@ -165,9 +165,7 @@ int heracles_recover_from_log(vn_causal_log_t *log, const uint8_t actor_id[16],
         return -1;
     }
     uint8_t heal_rec[HDCMEM_MAX_PAYLOAD];
-    char note[48];
-    int nn = snprintf(note, sizeof(note), "heal_fault=%d:", fault_code);
-    if (nn < 0) nn = 0;
+    (void)fault_code;
     uint16_t total = rlen;
     if (rlen <= HDCMEM_MAX_PAYLOAD) {
         memcpy(heal_rec, restored, rlen);
@@ -175,7 +173,6 @@ int heracles_recover_from_log(vn_causal_log_t *log, const uint8_t actor_id[16],
         total = HDCMEM_MAX_PAYLOAD;
         memcpy(heal_rec, restored, total);
     }
-    (void)note;
     if (hdcmem_causal_append(log, actor_id, device_id, ACT_HEAL, heal_rec, total, NULL) != 0) {
         return -1;
     }

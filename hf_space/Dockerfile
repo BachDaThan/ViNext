@@ -1,4 +1,4 @@
-# ViNext v3.1 — Lightweight Multi-Stage Dockerfile for Hugging Face Space
+# ViNext v5.0 — Lightweight Multi-Stage Dockerfile for Hugging Face Space
 # Tuned for free-tier CPU hardware (2 vCPU, 16 GB RAM), port 7860, non-root UID 1000.
 
 FROM debian:bookworm-slim AS builder

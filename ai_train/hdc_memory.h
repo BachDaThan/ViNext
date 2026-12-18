@@ -15,6 +15,7 @@ typedef enum {
     MEM_USER = 2,
     MEM_ASSISTANT = 3,
     MEM_PREF = 4,
+    MEM_KG_TRIPLE = 5,
     MEM_TOMBSTONE = 0xff
 } hdcmem_kind_t;
 
@@ -60,7 +61,8 @@ typedef enum {
     ACT_STATE      = 3,
     ACT_CHECKPOINT = 4,
     ACT_HEAL       = 5,
-    ACT_SYNC       = 6
+    ACT_SYNC       = 6,
+    ACT_SKILL      = 7
 } vn_actor_ev_kind_t;
 
 typedef struct {
@@ -97,7 +99,22 @@ int  hdcmem_causal_replay(const vn_causal_log_t *log, const uint8_t actor_id[16]
                           int from_checkpoint, uint8_t *out_payload, uint16_t cap,
                           uint16_t *len_out, uint64_t *lamport_out);
 /* Idempotent multi-device merge ordered by (lamport, actor_id, seq) */
-int  hdcmem_causal_merge_sync(vn_causal_log_t *dst, const vn_causal_log_t *remote,
+int hdcmem_causal_merge_sync(vn_causal_log_t *dst, const vn_causal_log_t *remote,
                               size_t *added_out);
+
+/* ViNext v5.0 — Knowledge Graph on HDC FlashDB v2 (role-bound triples + 2-hop BFS) */
+typedef struct {
+    char  subj[96];
+    char  pred[64];
+    char  obj[96];
+    char  meta[192];
+    int   hop;
+    float score;
+} hdcmem_kg_hit_t;
+
+int    hdcmem_kg_add(hdcmem_db_t *db, const char *subj, const char *pred,
+                     const char *obj, const char *meta, uint32_t *id_out);
+size_t hdcmem_kg_query(const hdcmem_db_t *db, const char *query, int max_hops,
+                       size_t top_k, hdcmem_kg_hit_t *hits);
 
 #endif

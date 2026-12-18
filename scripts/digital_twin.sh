@@ -27,8 +27,8 @@ FAIL=0
 # 1. Native x86_64 self-hosted compiler + example
 if [ -x build/genesis_compiler ] && [ -x build/vinext_assistant ]; then
   if build/genesis_compiler examples/v2_showcase_vi.vn -o build/dt_vi_x64 && build/dt_vi_x64 >/dev/null && \
-     build/vinext_assistant status | grep -q '"4.0.0"'; then
-    add_entry "x86_64-native" "x86_64" "native" "pass" "genesis_compiler + v2_showcase_vi + assistant 4.0.0"
+     build/vinext_assistant status | grep -q '"5.0.0"'; then
+    add_entry "x86_64-native" "x86_64" "native" "pass" "genesis_compiler + v2_showcase_vi + assistant 5.0.0"
   else
     add_entry "x86_64-native" "x86_64" "native" "fail" "native execution failed"
     FAIL=1
@@ -103,5 +103,5 @@ else
   add_entry "esp32-renode" "xtensa" "renode/qemu" "skipped_unavailable" "renode/qemu-system-xtensa/ESP-IDF ELF not installed (renode_esp32.resc ready)"
 fi
 
-printf '{"version":"4.0.0-vinext","targets":[%s]}\n' "$ENTRIES" > "$OUT"
+printf '{"version":"5.0.0-vinext","targets":[%s]}\n' "$ENTRIES" > "$OUT"
 exit "$FAIL"

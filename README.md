@@ -1,22 +1,28 @@
-# INFINITE-GENESIS — ViNext v4.0 (Living Formal Organism & AI-Native Token-Minified Language)
+# INFINITE-GENESIS — ViNext v5.0 (Cognitive Self-Evolving Language — CSEL)
 
-Ngôn ngữ lập trình **tự biên dịch chính mình (self-hosted, 0 LLVM/GCC/libc, `92,936 B < 150 KB`)** kèm backend TPDE 2-pass linear-scan regalloc, cú pháp hai bề mặt **V-Wire ↔ tiếng Việt/Anh đồng cấu SHA-256**, tự phục hồi **HERACLES (`try/recover`)**, nạp FFI ELF64 thuần ViNext không `libc`, kiểm chứng hình thức **Vericoding + Smocq-CoV**, **hot-patch sandbox ký hậu lượng tử `SLH-DSA-SHAKE-128f`**, điều phối **Liquid CPU / Wasm 1.0 / WebGPU (WGSL)**, **Immortal Causal Actors (`HFCL`)**, và **MCP server 12 công cụ**.
+Ngôn ngữ lập trình **tự biên dịch chính mình (self-hosted, 0 LLVM/GCC/libc, `100,264 B < 150 KB`, `MemSiz = 952,232 B < 1 MB`)** kèm backend TPDE 2-pass linear-scan regalloc, cú pháp hai bề mặt **V-Wire ↔ tiếng Việt/Anh đồng cấu SHA-256** với từ khóa DSL tự tiến hóa song ánh, tự phục hồi **HERACLES (`try/recover` unwind `try_depth` qua `break`/`continue`)**, mật mã hậu lượng tử **constant-time `ML-KEM-512` & `SLH-DSA-SHAKE-128f` (0 `div`/`idiv`)**, bộ nạp FFI ELF64 thuần ViNext **đệ quy `DT_NEEDED`**, **Universal Emitter** (C11 / Safe Rust / TypeScript / WASI 0.3), **Autonomous Harvester (SPDX Firewall + DG-Miner + HDC Knowledge Graph)**, **SACTOR Library Forge** + **Endogenous Autophagy** + trình quản lý gói ký `SLH-DSA` (`./vinext get`), **OMNI-EPIC/POET Problem Forge**, **BitNet 1.58-bit + FF + MeZO** ngay trong `core/std.vn`, **Swarm Cognitive Mesh (FedAvg + SLH-DSA)**, và **MCP server 16 công cụ / 8 tài nguyên**.
 
 Chi tiết đối chiếu trung thực từng trụ cột, số liệu đo đạc thực tế và giới hạn sandbox xem tại **[STATUS.md](STATUS.md)** và **[llms.txt](llms.txt)**.
 
 ## Bắt đầu nhanh bằng 1 lệnh duy nhất
 
 ```bash
-# Cài đặt, biên dịch toàn bộ ViNext v2.0 (Stage 0→1→2→3 khớp SHA-256) và chạy đủ bộ test:
+# Cài đặt, biên dịch toàn bộ ViNext v5.0 (Stage 0→1→2→3 khớp SHA-256) và chạy đủ bộ test:
 ./vinext setup
 ```
 
 ### Các lệnh sử dụng hằng ngày (`./vinext`)
 | Nhu cầu | 1 lệnh duy nhất |
 |---|---|
+| Khởi tạo dự án mới / kiểm tra nhanh `--stats` / chẩn đoán toolchain | `./vinext init app` / `./vinext check app/main.vn` / `./vinext doctor` |
 | Chạy chương trình tiếng Việt / V-Wire (`std.vn`, `cấu_trúc`, `lặp`, `.vnw`) | `./vinext run examples/v2_showcase_vi.vn` |
+| **Biên dịch chéo AST sang ngôn ngữ chính thức** (`c`, `rust`, `ts`, `wasi`) | `./vinext emit app.vn --emit c -o app.c` |
+| **Cài đặt gói 0-libc đã ký `SLH-DSA-SHAKE-128f` + SHA3-256** | `./vinext get base64_codec` |
+| **Thu hoạch & rèn thư viện tự trị** (SPDX Firewall, diff-fuzz vs `gcc`, autophagy) | `./vinext harvest --live` / `./vinext forge` / `./vinext autophagy` |
+| **Tiến hóa ngữ pháp DSL & cập nhật `vinext.gbnf`** | `./vinext evolve-grammar` |
+| **Truy vấn Knowledge Graph** trên HDC FlashDB v2 (1–3 bước nhảy) | `./vinext kg-query build/knowledge_graph.hfdb base64_codec 2` |
 | Chuyển đổi hai chiều VI ↔ V-Wire (giữ nguyên SHA-256 ELF64) | `./vinext fmt --wire app.vn` / `--vi app.vnw` / `--check-iso app.vn` |
-| Mở **MCP Server 12 công cụ** (AST slicer `>80%`, GBNF, auto-repair, bench C) | `./vinext mcp` |
+| Mở **MCP Server 16 công cụ / 8 tài nguyên** (dành cho AI Coding Agent) | `./vinext mcp` |
 | Kiểm chứng **Vericoding** (`@intent`/`@require`/`@ensure` + SMT) | `./vinext verify app.vn` |
 | Xuất bộ dữ liệu **LoRA JSONL** đã biên dịch & chạy kiểm chứng | `./vinext export-dataset --out build/vinext_v4_dataset.jsonl` |
 | Chạy benchmark **Multi-Oracle CPU-Cycle** so với `gcc -O3` | `./vinext oracle` |
@@ -46,6 +52,11 @@ Chi tiết đối chiếu trung thực từng trụ cột, số liệu đo đạ
 5. **Tự động hóa CI/CD (`/.github/workflows/`):**
    - `ci.yml` — **Genesis Guardian Bot**: build `-Wall -Wextra -Werror`, bootstrap SHA-256, test 9 thư mục + v2.0 + TLS Gemini + R1 portal + ESP32 syntax + Wasm 1.0, **biên dịch chéo Phicomm R1 ARMv7 (`gcc-arm-linux-gnueabihf`)**, chạy ASan/UBSan và bình luận báo cáo sticky lên PR.
    - `pure-evolution.yml` — **Pure Evolution Bot v3.0**: tự chạy **mỗi 1 giờ (`0 * * * *`)** — gom & kiểm chứng biên lai `SLH-DSA-SHAKE-128f` từ `/receipts_inbox`, chạy Differential Fuzzing + E-Graph + STOKE + Novelty Search, cổng kiểm tra đầy đủ `make test && make asan` rồi merge vào `main`, và đồng bộ mã nguồn lên Hugging Face Space (kèm wake nếu `SLEEPING`).
+
+## Mới trong ViNext v5.0 — Cognitive Self-Evolving Language (CSEL)
+- **Tầng 1 — An toàn lõi, Mật mã & Đa ngôn ngữ:** `0.5.0-vinext` (**100,264 B < 150 KB**, `MemSiz = 952,232 B < 1 MB`, `Stage 1 == Stage 2 == Stage 3` SHA-256 `4200b2b2...072a`), tự unwind `try_depth` qua `break`/`continue` (kể cả vòng lặp lồng nhau), JSON `--stats`, `// @dsl`, sửa UB tràn số hex 64-bit trong `genesis0.c`; **constant-time `ML-KEM-512` & `SLH-DSA-SHAKE-128f`** (**0 `div`/`idiv`**, `109,868` cặp Barrett `(x,d)` khớp); bộ nạp FFI `core/ffi_loader.vn` **đệ quy `DT_NEEDED`** (`$ORIGIN`, `.rela.plt`, chống chu trình, chặn `STB_GLOBAL` thiếu); **Universal Emitter** (`./vinext emit` → C11 / Safe Rust `#![forbid(unsafe_code)]` / TypeScript / WASI 0.3 `.wit` + `.wasm` + `.component.wasm`).
+- **Tầng 2 — Thu hoạch tự trị, Rèn thư viện & Thực bào nội sinh:** `scripts/open_harvester.mjs` (**SPDX Firewall** fail-closed + DG-Miner → **Knowledge Graph trên HDC FlashDB v2**, truy vấn BFS 1–3 bước); `scripts/forge_library.mjs` (**SACTOR diff-fuzzing 378/378 ca vs `gcc -O2 -Werror`, 0 sai khác, tự sửa lỗi, `R_hat_CRC <= 0.01`**) sinh `base64_codec`, `varint_codec`, `hash_suite`; `scripts/harvest_lib.mjs` (quét trùng lặp HDC + E-Graph Subtree Isomorphism, lai ghép `kv_compressed.vn` nén **120 B → 9 B**), xuất **6 gói ký `SLH-DSA-SHAKE-128f`** (`SKILL.md < 50 token`) và cài đặt an toàn qua `./vinext get`. Tích hợp vào `hf_space/daemon.mjs` (24/7) & `pure-evolution.yml` (hàng giờ).
+- **Tầng 3 — Runtime nhận thức tự tiến hóa:** **OMNI-EPIC/POET Problem Forge** trong `world_sim` (4 họ bài toán, `safety_viol=0`); **BitNet 1.58-bit** (1.60 bpw, GEMV không phép nhân `<= 1 LSB` vs C) + **Forward-Forward** + **MeZO** (`O(1)` heap) & `mem_set` 64-bit trong `core/std.vn`; **Meta-Circular Grammar Evolution** (`5` từ khóa DSL 1-token song ánh `rz`/`pp`/`mm`/`re`/`wh`, tiết kiệm `2,192` ký tự, tự cập nhật `grammar/vinext.gbnf`); **Swarm Cognitive Mesh** (`PG_SKILL_BUNDLE=6`, FedAvg theo `1/(loss+0.01)`, 9 bài kiểm tra chống giả mạo); **MCP Server 16 công cụ / 8 tài nguyên** & CLI `./vinext init|check|doctor|emit|get`.
 
 ## Mới trong ViNext v4.0 — Living Formal Organism (LFO) & AI-Native Token-Minified Language (5 Giai đoạn / 14 Hạng mục)
 1. **Giai đoạn 1 — Tốc độ & Hệ sinh thái:**

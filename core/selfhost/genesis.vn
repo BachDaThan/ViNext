@@ -95,7 +95,7 @@ global st_noff; global st_nlen; global st_fstart; global st_fcnt; global st_cnt;
 global fd_noff; global fd_nlen; global fd_off; global fd_stype; global fd_cnt;
 global last_stype;
 global inc_hash; global inc_cnt; global base_dir; global path_buf; global rel_buf;
-global loop_brk; global loop_clbl; global loop_sp;
+global loop_brk; global loop_clbl; global loop_try; global loop_sp;
 global hdr_buf;
 global opt_folded; global opt_elim; global opt_dead_fns; global kw_val;
 global try_depth; global heal_mode; global opt_reg_locals; global opt_spill_locals;
@@ -149,6 +149,7 @@ fn init_arena() {
     rel_buf = p; p += 512;
     loop_brk = p; p += MAX_LOOP * 8;
     loop_clbl = p; p += MAX_LOOP * 8;
+    loop_try = p; p += MAX_LOOP * 8;
     hdr_buf = p; p += 256;
     ls_first = p; p += MAX_LOCALS * 8;
     ls_last = p; p += MAX_LOCALS * 8;
@@ -948,6 +949,7 @@ fn parse_stmt() {
         if (loop_sp >= MAX_LOOP) { die("loop depth"); }
         store64(loop_clbl + loop_sp * 8, ls);
         store64(loop_brk + loop_sp * 8, le);
+        store64(loop_try + loop_sp * 8, try_depth);
         loop_sp += 1;
         parse_stmt();
         loop_sp -= 1;
@@ -976,6 +978,7 @@ fn parse_stmt() {
         if (loop_sp >= MAX_LOOP) { die("loop depth"); }
         store64(loop_clbl + loop_sp * 8, ls);
         store64(loop_brk + loop_sp * 8, le);
+        store64(loop_try + loop_sp * 8, try_depth);
         loop_sp += 1;
         parse_stmt();
         loop_sp -= 1;
@@ -986,6 +989,8 @@ fn parse_stmt() {
     if (cur_kind == TOK_BREAK) {
         next_tok();
         if (loop_sp <= 0) { die("bad break"); }
+        let td = load64(loop_try + (loop_sp - 1) * 8);
+        while (td < try_depth) { emit_lir(LIR_TRY_END, 0); td += 1; }
         emit_lir(LIR_JMP, load64(loop_brk + (loop_sp - 1) * 8));
         expect(TOK_SEMI);
         return;
@@ -993,6 +998,8 @@ fn parse_stmt() {
     if (cur_kind == TOK_CONTINUE) {
         next_tok();
         if (loop_sp <= 0) { die("bad continue"); }
+        let td = load64(loop_try + (loop_sp - 1) * 8);
+        while (td < try_depth) { emit_lir(LIR_TRY_END, 0); td += 1; }
         emit_lir(LIR_JMP, load64(loop_clbl + (loop_sp - 1) * 8));
         expect(TOK_SEMI);
         return;
@@ -2110,8 +2117,124 @@ fn preprocess_vwire() {
     store8(src + src_len, 0);
 }
 
+fn dsl_is_id(c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_' || c >= 0x80;
+}
+
+fn preprocess_dsl() {
+    let dlhs = rodata;
+    let drhs = rodata + 512;
+    let dln = rodata + 1536;
+    let drn = rodata + 1664;
+    let dcnt = 0;
+    let p = 0;
+    while (p < src_len) {
+        let ls = p;
+        while (p < src_len && load8(src + p) != 10) { p += 1; }
+        let le = p;
+        if (p < src_len && load8(src + p) == 10) { p += 1; }
+        while (le > ls && load8(src + le - 1) == 13) { le -= 1; }
+        if (le - ls > 8 && span_eq(ls, 8, "// @dsl ") && dcnt < 16) {
+            let k = ls + 8;
+            while (k < le && load8(src + k) == ' ') { k += 1; }
+            let a0 = k;
+            while (k < le && load8(src + k) != ' ' && load8(src + k) != '=') { k += 1; }
+            let al = k - a0;
+            while (k < le && load8(src + k) == ' ') { k += 1; }
+            if (k < le && load8(src + k) == '=' && al > 0 && al < 31) {
+                k += 1;
+                while (k < le && load8(src + k) == ' ') { k += 1; }
+                let rl = le - k;
+                while (rl > 0 && load8(src + k + rl - 1) == ' ') { rl -= 1; }
+                if (rl > 0 && rl < 63) {
+                    let j = 0;
+                    while (j < al) { store8(dlhs + dcnt * 32 + j, load8(src + a0 + j)); j += 1; }
+                    j = 0;
+                    while (j < rl) { store8(drhs + dcnt * 64 + j, load8(src + k + j)); j += 1; }
+                    store64(dln + dcnt * 8, al);
+                    store64(drn + dcnt * 8, rl);
+                    dcnt += 1;
+                }
+            }
+        }
+    }
+    if (dcnt == 0) { return; }
+    let out = 0; let in_q = 0; let in_c = 0; let i = 0;
+    while (i < src_len) {
+        let c = load8(src + i);
+        if (in_c) {
+            if (out + 1 >= MAX_SRC) { die("dsl overflow"); }
+            store8(code + out, c); out += 1; i += 1;
+            if (c == 10) { in_c = 0; }
+            continue;
+        }
+        if (in_q) {
+            if (out + 2 >= MAX_SRC) { die("dsl overflow"); }
+            store8(code + out, c); out += 1; i += 1;
+            if (c == 92 && i < src_len) { store8(code + out, load8(src + i)); out += 1; i += 1; }
+            else if (c == in_q) { in_q = 0; }
+            continue;
+        }
+        if (c == '"' || c == 39) {
+            if (out + 1 >= MAX_SRC) { die("dsl overflow"); }
+            in_q = c; store8(code + out, c); out += 1; i += 1; continue;
+        }
+        if (c == '/' && i + 1 < src_len && load8(src + i + 1) == '/') {
+            if (out + 1 >= MAX_SRC) { die("dsl overflow"); }
+            in_c = 1; store8(code + out, c); out += 1; i += 1; continue;
+        }
+        let matched = -1;
+        if (dsl_is_id(c) && (i == 0 || !dsl_is_id(load8(src + i - 1)))) {
+            let r = 0;
+            while (r < dcnt) {
+                let al = load64(dln + r * 8);
+                if (i + al <= src_len && (i + al == src_len || !dsl_is_id(load8(src + i + al)))) {
+                    let ok = 1; let j = 0;
+                    while (j < al) {
+                        if (load8(src + i + j) != load8(dlhs + r * 32 + j)) { ok = 0; break; }
+                        j += 1;
+                    }
+                    if (ok) { matched = r; break; }
+                }
+                r += 1;
+            }
+        }
+        if (matched >= 0) {
+            let rl = load64(drn + matched * 8);
+            if (out + rl >= MAX_SRC) { die("dsl overflow"); }
+            let j = 0;
+            while (j < rl) { store8(code + out, load8(drhs + matched * 64 + j)); out += 1; j += 1; }
+            i += load64(dln + matched * 8);
+        } else {
+            if (out + 1 >= MAX_SRC) { die("dsl overflow"); }
+            store8(code + out, c); out += 1; i += 1;
+        }
+    }
+    i = 0;
+    while (i < out) { store8(src + i, load8(code + i)); i += 1; }
+    src_len = out;
+    store8(src + src_len, 0);
+}
+
+fn print_dec(v) {
+    let b = hdr_buf;
+    if (v == 0) { store8(b, '0'); syscall3(SYS_WRITE, 1, b, 1); return; }
+    let neg = 0;
+    if (v < 0) { neg = 1; v = 0 - v; }
+    let n = 0;
+    while (v > 0) { store8(b + n, '0' + (v % 10)); v = v / 10; n += 1; }
+    if (neg) { store8(b + n, '-'); n += 1; }
+    let l = 0; let r = n - 1;
+    while (l < r) {
+        let t = load8(b + l); store8(b + l, load8(b + r)); store8(b + r, t);
+        l += 1; r -= 1;
+    }
+    syscall3(SYS_WRITE, 1, b, n);
+}
+
 fn print_regmap() {
-    print_str("{\"backend\":\"tpde-two-pass-linear-scan\",\"version\":\"0.4.0-vinext\",\"x86_64\":{\"scratch\":[\"rax\",\"rcx\",\"rdx\"],\"op_cache\":[\"r8\",\"r9\",\"r10\",\"r11\",\"rsi\",\"rdi\"],\"callee_saved\":[\"rbx\",\"r12\",\"r13\",\"r14\",\"r15\"],\"frame\":[\"rbp\",\"rsp\"]},\"arm64\":{\"args\":[\"x0\",\"x1\",\"x2\",\"x3\",\"x4\",\"x5\",\"x6\",\"x7\"],\"op_cache\":[\"x9\",\"x10\",\"x11\",\"x12\",\"x13\",\"x14\",\"x15\"],\"callee_saved\":[\"x19\",\"x20\",\"x21\",\"x22\",\"x23\",\"x24\",\"x25\",\"x26\",\"x27\",\"x28\"],\"frame\":[\"x29\",\"x30\",\"sp\"]},\"armv7\":{\"args\":[\"r0\",\"r1\",\"r2\",\"r3\"],\"scratch\":[\"r12\"],\"callee_saved\":[\"r4\",\"r5\",\"r6\",\"r7\",\"r8\",\"r9\",\"r10\",\"r11\"],\"frame\":[\"r11\",\"r14\",\"r13\"]}}\n");
+    print_str("{\"backend\":\"tpde-two-pass-linear-scan\",\"version\":\"0.5.0-vinext\",\"x86_64\":{\"scratch\":[\"rax\",\"rcx\",\"rdx\"],\"op_cache\":[\"r8\",\"r9\",\"r10\",\"r11\",\"rsi\",\"rdi\"],\"callee_saved\":[\"rbx\",\"r12\",\"r13\",\"r14\",\"r15\"],\"frame\":[\"rbp\",\"rsp\"]},\"arm64\":{\"args\":[\"x0\",\"x1\",\"x2\",\"x3\",\"x4\",\"x5\",\"x6\",\"x7\"],\"op_cache\":[\"x9\",\"x10\",\"x11\",\"x12\",\"x13\",\"x14\",\"x15\"],\"callee_saved\":[\"x19\",\"x20\",\"x21\",\"x22\",\"x23\",\"x24\",\"x25\",\"x26\",\"x27\",\"x28\"],\"frame\":[\"x29\",\"x30\",\"sp\"]},\"armv7\":{\"args\":[\"r0\",\"r1\",\"r2\",\"r3\"],\"scratch\":[\"r12\"],\"callee_saved\":[\"r4\",\"r5\",\"r6\",\"r7\",\"r8\",\"r9\",\"r10\",\"r11\"],\"frame\":[\"r11\",\"r14\",\"r13\"]}}\n");
 }
 
 fn main() {
@@ -2124,11 +2247,12 @@ fn main() {
     let do_test = 0;
     let do_evolve = 0;
     let wire_flag = 0;
+    let stats_flag = 0;
     let i = 1;
     while (i < ac) {
         let a = load64(av + i * 8);
         if (cstreq(a, "--version")) {
-            print_str("INFINITE-GENESIS 0.4.0-vinext (self-hosted, tpde-regalloc, vwire, heal, dce, x86-64)\n");
+            print_str("INFINITE-GENESIS 0.5.0-vinext (self-hosted, tpde-regalloc, vwire, dsl, heal, dce, x86-64)\n");
             return 0;
         } else if (cstreq(a, "--regmap")) {
             print_regmap();
@@ -2141,6 +2265,8 @@ fn main() {
             wire_flag = 1;
         } else if (cstreq(a, "--heal")) {
             heal_mode = 1;
+        } else if (cstreq(a, "--stats")) {
+            stats_flag = 1;
         } else if (cstreq(a, "--tiny")) {
             bss_size = TINY_BSS;
         } else if (cstreq(a, "-o") && i + 1 < ac) {
@@ -2154,7 +2280,7 @@ fn main() {
     if (do_evolve) { run_builtin_evolve(); }
     if (!in_path) {
         if (do_test || do_evolve) { return 0; }
-        eprint("Usage: genesis_compiler <input.vn|.vnw> [-o output] [--tiny] [--wire] [--heal] [--regmap] [--self-test] [--evolve]\n");
+        eprint("Usage: genesis_compiler <input.vn|.vnw> [-o output] [--tiny] [--wire] [--heal] [--stats] [--regmap] [--self-test] [--evolve]\n");
         return 2;
     }
     let last_sl = -1;
@@ -2182,9 +2308,11 @@ fn main() {
         src_len += r;
     }
     syscall1(SYS_CLOSE, fd);
+    if (src_len >= MAX_SRC - 2) { die("source exceeds MAX_SRC"); }
     store8(src + src_len, 0);
     if (!wire_flag && si >= 4 && cstreq(in_path + si - 4, ".vnw")) { wire_flag = 1; }
     if (!wire_flag && src_len >= 8 && span_eq(0, 8, "// @wire")) { wire_flag = 1; }
+    preprocess_dsl();
     if (wire_flag) { preprocess_vwire(); }
     src_top = src_len + 1;
     lex_line = 1;
@@ -2192,5 +2320,15 @@ fn main() {
     parse_program();
     optimize_lir();
     compile_to_elf(out_path, bss_size);
+    if (stats_flag) {
+        print_str("{\"version\":\"0.5.0-vinext\",\"code_bytes\":"); print_dec(code_len);
+        print_str(",\"rodata_bytes\":"); print_dec(rodata_len);
+        print_str(",\"reg_locals\":"); print_dec(opt_reg_locals);
+        print_str(",\"spill_locals\":"); print_dec(opt_spill_locals);
+        print_str(",\"dead_fns\":"); print_dec(opt_dead_fns);
+        print_str(",\"folded\":"); print_dec(opt_folded);
+        print_str(",\"eliminated\":"); print_dec(opt_elim);
+        print_str("}\n");
+    }
     return 0;
 }

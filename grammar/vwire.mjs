@@ -278,6 +278,61 @@ export function verifyIsomorphic(src, compilerPath) {
   }
 }
 
+export function loadDslRegistry() {
+  const p = path.join(__dirname, 'dsl_registry.json');
+  if (!fs.existsSync(p)) return [];
+  try { return JSON.parse(fs.readFileSync(p, 'utf8')).keywords || []; } catch { return []; }
+}
+
+function mapOutsideStrings(line, fn) {
+  let out = '', buf = '', inStr = 0, comment = '';
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (inStr) {
+      out += c;
+      if (c === '\\' && i + 1 < line.length) out += line[++i];
+      else if (c.charCodeAt(0) === inStr) inStr = 0;
+    } else if (c === '"' || c === "'") {
+      out += fn(buf); buf = '';
+      inStr = c.charCodeAt(0); out += c;
+    } else if (c === '/' && line[i + 1] === '/') {
+      comment = line.slice(i); break;
+    } else {
+      buf += c;
+    }
+  }
+  return out + fn(buf) + comment;
+}
+
+// 1-to-1 reversible evolved DSL keyword expansion/contraction (canonical <-> wire/vi)
+export function contractDsl(src, surface = 'wire') {
+  const kws = loadDslRegistry();
+  return src.split('\n').map((line) => mapOutsideStrings(line, (seg) => {
+    let s = seg;
+    for (const k of kws) {
+      const repl = surface === 'vi' ? k.vi : k.wire;
+      const esc = k.canonical.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?<![A-Za-z0-9_\\u0080-\\uffff])${esc}`, 'g');
+      s = s.replace(re, repl);
+    }
+    return s;
+  })).join('\n');
+}
+
+export function expandDsl(src, surface = 'wire') {
+  const kws = loadDslRegistry();
+  return src.split('\n').map((line) => mapOutsideStrings(line, (seg) => {
+    let s = seg;
+    for (const k of kws) {
+      const tok = surface === 'vi' ? k.vi : k.wire;
+      const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(?<![A-Za-z0-9_\\u0080-\\uffff])${esc}(?![A-Za-z0-9_\\u0080-\\uffff])`, 'g');
+      s = s.replace(re, k.canonical);
+    }
+    return s;
+  })).join('\n');
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   let mode = 'wire', inPath = null, outPath = null, check = false;

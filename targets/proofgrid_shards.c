@@ -168,6 +168,86 @@ static int verify_evolve_payload(const uint8_t *buf, uint32_t len) {
     return 1;
 }
 
+int pg_make_skill_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
+                        const pg_skill_bundle_t *b) {
+    if (!s || !b || !b->name[0]) return -1;
+    uint32_t nl = (uint32_t)strlen(b->name);
+    uint32_t ml = (uint32_t)strlen(b->skill_md);
+    if (nl == 0 || nl >= 64 || ml > PG_SKILL_MAX_MD || b->n_weights > PG_SKILL_MAX_WEIGHTS) return -1;
+    uint32_t body_len = 16u + nl + ml + b->n_weights * 2u;
+    if (body_len + 32u > PG_MAX_PAYLOAD) return -1;
+    memset(s, 0, sizeof(*s));
+    put32(s->payload + 0, nl);
+    put32(s->payload + 4, ml);
+    put32(s->payload + 8, b->n_weights);
+    put32(s->payload + 12, b->loss_q16);
+    uint32_t off = 16u;
+    memcpy(s->payload + off, b->name, nl); off += nl;
+    if (ml > 0) { memcpy(s->payload + off, b->skill_md, ml); off += ml; }
+    for (uint32_t i = 0; i < b->n_weights; i++) {
+        uint16_t u = (uint16_t)b->weights_q10[i];
+        s->payload[off++] = (uint8_t)u;
+        s->payload[off++] = (uint8_t)(u >> 8);
+    }
+    sha3_256(s->payload, body_len, s->payload + body_len);
+    finalize_shard_hdr(s, PG_SKILL_BUNDLE, job_id, shard_id, body_len + 32u);
+    return 0;
+}
+
+int pg_parse_skill_bundle(const uint8_t *buf, uint32_t len, pg_skill_bundle_t *out) {
+    if (!buf || len < 48u || len > PG_MAX_PAYLOAD) return 0;
+    uint32_t nl = get32(buf + 0), ml = get32(buf + 4);
+    uint32_t nw = get32(buf + 8), lq = get32(buf + 12);
+    if (nl == 0 || nl >= 64 || ml > PG_SKILL_MAX_MD || nw > PG_SKILL_MAX_WEIGHTS) return 0;
+    uint32_t body_len = 16u + nl + ml + nw * 2u;
+    if (body_len + 32u != len) return 0;
+    uint8_t chk[32];
+    sha3_256(buf, body_len, chk);
+    if (memcmp(chk, buf + body_len, 32) != 0) return 0;
+    if (out) {
+        memset(out, 0, sizeof(*out));
+        uint32_t off = 16u;
+        memcpy(out->name, buf + off, nl); out->name[nl] = '\0'; off += nl;
+        if (ml > 0) { memcpy(out->skill_md, buf + off, ml); out->skill_md[ml] = '\0'; off += ml; }
+        for (uint32_t i = 0; i < nw; i++) {
+            uint16_t u = (uint16_t)buf[off] | ((uint16_t)buf[off + 1] << 8);
+            out->weights_q10[i] = (int16_t)u;
+            off += 2u;
+        }
+        out->n_weights = nw;
+        out->loss_q16 = lq;
+        memcpy(out->body_sha3, chk, 32);
+    }
+    return 1;
+}
+
+int pg_mesh_fedavg_weights(const pg_skill_bundle_t *bundles, size_t count,
+                           int16_t *out_q10, uint32_t *out_loss_q16) {
+    if (!bundles || count == 0 || !out_q10) return -1;
+    uint32_t nw = bundles[0].n_weights;
+    if (nw == 0 || nw > PG_SKILL_MAX_WEIGHTS) return -1;
+    for (size_t k = 1; k < count; k++) if (bundles[k].n_weights != nw) return -1;
+    double wsum = 0.0, lsum = 0.0;
+    double alphas[64];
+    size_t use = count < 64 ? count : 64;
+    for (size_t k = 0; k < use; k++) {
+        double loss = (double)bundles[k].loss_q16 / 65536.0;
+        alphas[k] = 1.0 / (loss + 0.01);
+        wsum += alphas[k];
+        lsum += alphas[k] * loss;
+    }
+    for (uint32_t i = 0; i < nw; i++) {
+        double acc = 0.0;
+        for (size_t k = 0; k < use; k++) acc += alphas[k] * (double)bundles[k].weights_q10[i];
+        long v = lround(acc / wsum);
+        if (v > 32767) v = 32767;
+        if (v < -32768) v = -32768;
+        out_q10[i] = (int16_t)v;
+    }
+    if (out_loss_q16) *out_loss_q16 = (uint32_t)lround((lsum / wsum) * 65536.0);
+    return 0;
+}
+
 pg_status_t pg_solve_shard(const pg_shard_t *s, const slh_sk_t *worker_key, pg_receipt_t *r) {
     if (s->magic != PG_SHARD_MAGIC || s->version != PG_PROTO_VERSION || s->payload_len > PG_MAX_PAYLOAD)
         return PG_ERR_FORMAT;
@@ -220,6 +300,10 @@ pg_status_t pg_solve_shard(const pg_shard_t *s, const slh_sk_t *worker_key, pg_r
         r->output_len = tw * th * 3;
     } else if (s->kind == PG_EVOLVE_DISCOVERY) {
         if (!verify_evolve_payload(s->payload, s->payload_len)) return PG_ERR_BAD_PROOF;
+        memcpy(r->output, s->payload, s->payload_len);
+        r->output_len = s->payload_len;
+    } else if (s->kind == PG_SKILL_BUNDLE) {
+        if (!pg_parse_skill_bundle(s->payload, s->payload_len, NULL)) return PG_ERR_BAD_PROOF;
         memcpy(r->output, s->payload, s->payload_len);
         r->output_len = s->payload_len;
     } else {
@@ -318,6 +402,11 @@ pg_status_t pg_verify_receipt(const pg_shard_t *s, const pg_receipt_t *r, const 
             return PG_ERR_BAD_PROOF;
         return verify_evolve_payload(r->output, r->output_len) ? PG_OK : PG_ERR_BAD_PROOF;
     }
+    if (s->kind == PG_SKILL_BUNDLE) {
+        if (r->output_len != s->payload_len || memcmp(r->output, s->payload, s->payload_len) != 0)
+            return PG_ERR_BAD_PROOF;
+        return pg_parse_skill_bundle(r->output, r->output_len, NULL) ? PG_OK : PG_ERR_BAD_PROOF;
+    }
     return PG_ERR_FORMAT;
 }
 
@@ -338,6 +427,7 @@ const char *pg_kind_str(uint32_t kind) {
     case PG_COMPRESS_CHUNK: return "compress_chunk";
     case PG_SDF_TILE: return "sdf_tile";
     case PG_EVOLVE_DISCOVERY: return "evolve_discovery";
+    case PG_SKILL_BUNDLE: return "skill_bundle";
     default: return "unknown";
     }
 }
@@ -622,7 +712,34 @@ int pg_selftest_all(void) {
     close(srv);
     if (wrc != PG_OK || sst.rc != PG_OK) return 20;
 
-    printf("[proofgrid] Tier-2 selftest PASS (SLH-DSA-SHAKE-128f stateless | 5 workloads: matmul/mezo/compress(%u->%uB)/sdf_tile/evolve_discovery | receipt=%zuB | 8 tamper attacks rejected | offline+TCP OK)\n",
+    /* (f) ViNext v5.0 Swarm Cognitive Mesh: PG_SKILL_BUNDLE sign/verify/tamper + FedAvg */
+    pg_skill_bundle_t sb_a, sb_b, sb_parsed;
+    memset(&sb_a, 0, sizeof(sb_a)); memset(&sb_b, 0, sizeof(sb_b));
+    snprintf(sb_a.name, sizeof(sb_a.name), "mezo_xor_v1");
+    snprintf(sb_a.skill_md, sizeof(sb_a.skill_md), "mezo_xor(x)->y. Q10 weights, 0-libc.");
+    sb_a.n_weights = 4; sb_a.loss_q16 = (uint32_t)(0.10 * 65536.0);
+    sb_a.weights_q10[0] = 1000; sb_a.weights_q10[1] = -900; sb_a.weights_q10[2] = 520; sb_a.weights_q10[3] = 200;
+    sb_b = sb_a; sb_b.loss_q16 = (uint32_t)(0.50 * 65536.0);
+    sb_b.weights_q10[0] = 1200; sb_b.weights_q10[1] = -1400; sb_b.weights_q10[2] = 480; sb_b.weights_q10[3] = 600;
+    pg_shard_t s_sk; pg_receipt_t r_sk;
+    if (pg_make_skill_shard(&s_sk, 99, 1, &sb_a) != 0) return 25;
+    if (pg_solve_shard(&s_sk, &wk, &r_sk) != PG_OK) return 26;
+    if (pg_verify_receipt(&s_sk, &r_sk, &trust) != PG_OK) return 27;
+    if (!pg_parse_skill_bundle(r_sk.output, r_sk.output_len, &sb_parsed)) return 28;
+    if (strcmp(sb_parsed.name, "mezo_xor_v1") != 0 || sb_parsed.weights_q10[0] != 1000) return 29;
+    /* Tampered body weight must be rejected even when freshly re-signed by a trusted worker */
+    pg_receipt_t r_sk_bad = r_sk;
+    r_sk_bad.output[16 + strlen(sb_a.name) + strlen(sb_a.skill_md)] ^= 0x7f;
+    compute_receipt_commit(&r_sk_bad, r_sk_bad.commit);
+    if (slh_sign(&wk, NULL, r_sk_bad.commit, 32, &r_sk_bad.sig) != 0) return 30;
+    if (pg_verify_receipt(&s_sk, &r_sk_bad, &trust) == PG_OK) return 30;
+    pg_skill_bundle_t pair[2] = { sb_a, sb_b };
+    int16_t merged_w[4] = {0}; uint32_t merged_l = 0;
+    if (pg_mesh_fedavg_weights(pair, 2, merged_w, &merged_l) != 0) return 31;
+    /* Lower-loss sb_a (0.10) must dominate merged_w[0] (< 1060) */
+    if (merged_w[0] >= 1060 || merged_l >= sb_b.loss_q16) return 32;
+
+    printf("[proofgrid] Tier-2 selftest PASS (SLH-DSA-SHAKE-128f stateless CT | 6 workloads: matmul/mezo/compress(%u->%uB)/sdf_tile/evolve_discovery/skill_bundle | receipt=%zuB | 9 tamper attacks rejected | FedAvg+offline+TCP OK)\n",
            s_cp.payload_len, r_cp.output_len, sizeof(pg_receipt_t));
     return 0;
 }

@@ -164,6 +164,13 @@ jobs:
           make test
           make asan
 
+      - name: Tier 2 v5.0 Autonomous Harvester, Library Forge, Autophagy & Grammar Evolution
+        run: |
+          node scripts/open_harvester.mjs --live --kg build/knowledge_graph.hfdb --out build/harvest_report.json
+          node scripts/forge_library.mjs --no-sign --out build/forge_report.json
+          node scripts/harvest_lib.mjs --out build/autophagy_report.json
+          node scripts/evolve_grammar.mjs
+
       - name: Conformal Risk Control Gate (blocks merge to main on violation)
         run: |
           node scripts/conformal_gate.mjs \
@@ -196,7 +203,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "## Pure Evolution Bot v4.0 (Zero-API — GitHub <-> HF Space + CRC Gate)"
+            echo "## Pure Evolution Bot v5.0 (Zero-API CSEL — GitHub <-> HF Space + CRC Gate)"
             echo ""
             if [ -f build/conformal_certificate.json ]; then
               echo "### Conformal Risk Control Gate Certificate"
@@ -237,7 +244,7 @@ jobs:
           git config user.email "bot@infinite-genesis.local"
           git add core/soar_gems.json receipts_inbox/
           if ! git diff --staged --quiet; then
-            git commit -m "chore(evolve): merge verified v3.1 gems & inbox receipts (CRC certified)"
+            git commit -m "chore(evolve): merge verified v5.0 gems & inbox receipts (CRC certified)"
             git pull --rebase --autostash origin main || true
             git push
           else

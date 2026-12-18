@@ -23,6 +23,32 @@ typedef struct {
     char   worst_desc[160];
 } ws_domain_stats_t;
 
+/* ViNext v5.0 — OMNI-EPIC / POET Open-Ended Problem Forge */
+#define WS_POET_MAX_TOP 6
+typedef struct {
+    char   family[24];
+    double params[4];
+    double difficulty;
+    double novelty;
+    double learnability;
+    double transfer_surprise;
+    double interestingness;
+    double best_score;
+} ws_poet_niche_t;
+
+typedef struct {
+    int    generations;
+    int    candidates_eval;
+    int    niches_created;
+    int    niches_archived;
+    int    transfers_succeeded;
+    int    safety_violations;
+    double mean_interestingness;
+    double max_interestingness;
+    int    top_count;
+    ws_poet_niche_t top[WS_POET_MAX_TOP];
+} ws_poet_stats_t;
+
 typedef struct {
     uint64_t seed;
     ws_domain_stats_t robotics;
@@ -32,6 +58,7 @@ typedef struct {
     ws_domain_stats_t mr_sdf;
     ws_domain_stats_t mr_tts;
     ws_domain_stats_t mr_compress;
+    ws_poet_stats_t   poet;
     int    total_episodes;
     int    total_hard_failures;
     double total_loss_sum;

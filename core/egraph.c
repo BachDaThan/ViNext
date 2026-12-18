@@ -456,3 +456,157 @@ int eg_elide_bounds_checks(egraph_t *eg, const eg_loop_ctx_t *ctx, int *checked_
     if (checked_out) *checked_out = checked;
     return elided;
 }
+
+/* ---- ViNext v5.0: Plotkin Anti-Unification (LGG) & Subtree Isomorphism ---- */
+static const char *eg_op_name(eop_t op) {
+    switch (op) {
+    case EN_ADD: return "+"; case EN_SUB: return "-"; case EN_MUL: return "*";
+    case EN_DIV: return "/"; case EN_SHL: return "<<"; case EN_SHR: return ">>";
+    case EN_AND: return "&"; case EN_OR: return "|"; case EN_XOR: return "^";
+    case EN_NEG: return "neg"; case EN_BOUNDS_CHK: return "in_bounds";
+    case EN_SELECT: return "sel";
+    default: return "?";
+    }
+}
+
+static void au_append(char *buf, size_t cap, const char *s) {
+    size_t l = strlen(buf);
+    if (l + 1 >= cap) return;
+    size_t sl = strlen(s);
+    if (sl > cap - l - 1) sl = cap - l - 1;
+    memcpy(buf + l, s, sl);
+    buf[l + sl] = '\0';
+}
+
+static int au_find_or_add_hole(eg_anti_unify_t *out, int a, int b) {
+    for (int i = 0; i < out->num_holes; i++) {
+        if (out->holes[i].left_cid == a && out->holes[i].right_cid == b) return out->holes[i].hole_id;
+    }
+    if (out->num_holes >= EG_MAX_HOLES) return -1;
+    int id = out->num_holes++;
+    out->holes[id].hole_id = id;
+    out->holes[id].left_cid = a;
+    out->holes[id].right_cid = b;
+    return id;
+}
+
+static int au_rec(egraph_t *eg, int c1, int c2, eg_anti_unify_t *out, char *buf, size_t cap, int depth) {
+    c1 = eg_find(eg, c1); c2 = eg_find(eg, c2);
+    buf[0] = '\0';
+    if (c1 < 0 || c2 < 0 || depth > 12) {
+        int h = au_find_or_add_hole(out, c1, c2);
+        char t[16]; snprintf(t, sizeof(t), "?h%d", h >= 0 ? h : 0);
+        au_append(buf, cap, t);
+        return 0;
+    }
+    /* Prefer exact constant/var match */
+    int64_t v1 = 0, v2 = 0;
+    if (class_const(eg, c1, &v1) && class_const(eg, c2, &v2) && v1 == v2) {
+        char t[32]; snprintf(t, sizeof(t), "%lld", (long long)v1);
+        au_append(buf, cap, t);
+        return 1;
+    }
+    /* Find best matching pair of compound e-nodes across c1 and c2 */
+    int best_score = 0;
+    eg_anti_unify_t best_state = *out;
+    char best_buf[256]; best_buf[0] = '\0';
+
+    for (int i = 0; i < eg->cur.num_nodes; i++) {
+        enode_t n1 = eg->cur.nodes[i];
+        if (!n1.alive || eg_find(eg, n1.eclass) != c1 || n1.op == EN_CONST) continue;
+        for (int j = 0; j < eg->cur.num_nodes; j++) {
+            enode_t n2 = eg->cur.nodes[j];
+            if (!n2.alive || eg_find(eg, n2.eclass) != c2 || n2.op != n1.op) continue;
+            if (n1.op == EN_VAR) {
+                if (n1.imm == n2.imm) {
+                    char t[32]; snprintf(t, sizeof(t), "v%lld", (long long)n1.imm);
+                    if (1 > best_score) {
+                        best_score = 1; best_state = *out;
+                        snprintf(best_buf, sizeof(best_buf), "%s", t);
+                    }
+                }
+                continue;
+            }
+            eg_anti_unify_t st = *out;
+            char b0[128] = {0}, b1[128] = {0};
+            int sc = 1;
+            if (n1.c0 >= 0 && n2.c0 >= 0) sc += au_rec(eg, n1.c0, n2.c0, &st, b0, sizeof(b0), depth + 1);
+            if (n1.c1 >= 0 && n2.c1 >= 0) sc += au_rec(eg, n1.c1, n2.c1, &st, b1, sizeof(b1), depth + 1);
+            if (sc > best_score) {
+                best_score = sc; best_state = st;
+                if (n1.op == EN_NEG) snprintf(best_buf, sizeof(best_buf), "(neg %.200s)", b0);
+                else snprintf(best_buf, sizeof(best_buf), "(%.110s %.12s %.110s)", b0, eg_op_name(n1.op), b1);
+            }
+        }
+    }
+    if (best_score > 0) {
+        *out = best_state;
+        au_append(buf, cap, best_buf);
+        return best_score;
+    }
+    int h = au_find_or_add_hole(out, c1, c2);
+    char t[16]; snprintf(t, sizeof(t), "?h%d", h >= 0 ? h : 0);
+    au_append(buf, cap, t);
+    return 0;
+}
+
+int eg_anti_unify(egraph_t *eg, int c1, int c2, eg_anti_unify_t *out) {
+    if (!eg || !out) return -1;
+    memset(out, 0, sizeof(*out));
+    int shared = au_rec(eg, c1, c2, out, out->pattern, sizeof(out->pattern), 0);
+    out->shared_ops = shared;
+    double denom = (double)(shared + out->num_holes);
+    out->similarity = denom > 0.0 ? (double)shared / denom : 0.0;
+    return 0;
+}
+
+typedef struct {
+    int64_t lvar[16];
+    int64_t rvar[16];
+    int     n;
+} alpha_map_t;
+
+static int iso_rec(egraph_t *eg, int c1, int c2, alpha_map_t *am, int depth) {
+    if (depth > 16) return 0;
+    c1 = eg_find(eg, c1); c2 = eg_find(eg, c2);
+    if (c1 < 0 || c2 < 0) return 0;
+    int64_t v1 = 0, v2 = 0;
+    int h1 = class_const(eg, c1, &v1), h2 = class_const(eg, c2, &v2);
+    if (h1 && h2) return v1 == v2;
+    /* Check if both contain a variable (alpha-equivalence up to bijection) */
+    int64_t lv = -1, rv = -1;
+    for (int i = 0; i < eg->cur.num_nodes; i++) {
+        enode_t n = eg->cur.nodes[i];
+        if (!n.alive) continue;
+        if (lv < 0 && eg_find(eg, n.eclass) == c1 && n.op == EN_VAR) lv = n.imm;
+        if (rv < 0 && eg_find(eg, n.eclass) == c2 && n.op == EN_VAR) rv = n.imm;
+    }
+    if (lv >= 0 && rv >= 0) {
+        for (int i = 0; i < am->n; i++) {
+            if (am->lvar[i] == lv) return am->rvar[i] == rv;
+            if (am->rvar[i] == rv) return 0;
+        }
+        if (am->n >= 16) return 0;
+        am->lvar[am->n] = lv; am->rvar[am->n] = rv; am->n++;
+        return 1;
+    }
+    for (int i = 0; i < eg->cur.num_nodes; i++) {
+        enode_t n1 = eg->cur.nodes[i];
+        if (!n1.alive || eg_find(eg, n1.eclass) != c1 || n1.op == EN_CONST || n1.op == EN_VAR) continue;
+        for (int j = 0; j < eg->cur.num_nodes; j++) {
+            enode_t n2 = eg->cur.nodes[j];
+            if (!n2.alive || eg_find(eg, n2.eclass) != c2 || n2.op != n1.op) continue;
+            alpha_map_t snap = *am;
+            int ok0 = (n1.c0 < 0 && n2.c0 < 0) || iso_rec(eg, n1.c0, n2.c0, &snap, depth + 1);
+            int ok1 = ok0 && ((n1.c1 < 0 && n2.c1 < 0) || iso_rec(eg, n1.c1, n2.c1, &snap, depth + 1));
+            if (ok1) { *am = snap; return 1; }
+        }
+    }
+    return 0;
+}
+
+int eg_subtree_isomorphic(egraph_t *eg, int c1, int c2) {
+    if (!eg) return 0;
+    alpha_map_t am; memset(&am, 0, sizeof(am));
+    return iso_rec(eg, c1, c2, &am, 0);
+}

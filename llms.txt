@@ -1,43 +1,50 @@
-# ViNext v4.0 (INFINITE-GENESIS) — Machine-Readable Agent Index (`llms.txt`)
+# ViNext v5.0 (INFINITE-GENESIS) — Machine-Readable Agent Index (`llms.txt`)
 
-> Living Formal Organism (LFO) & AI-Native Token-Minified Language.
+> Cognitive Self-Evolving Language (CSEL) & AI-Native Token-Minified Language.
 > Zero LLVM, zero GCC, zero external libc in the self-hosted core runtime.
 
 ## Quick Start
-- Build & test all 9 directories: `./vinext setup` (or `make all test`)
+- Build & test all 9 directories + v4.0 + v5.0: `./vinext setup` (or `make all test`)
+- Scaffold / check / inspect toolchain: `./vinext init myproj`, `./vinext check main.vn`, `./vinext doctor`
 - Compile & run native ELF64: `./vinext run examples/hello_vi.vn`
 - Compile & run V-Wire (`.vnw` / `// @wire`): `./vinext run prog.vnw`
+- Transpile AST to official languages: `./vinext emit app.vn --emit <c|rust|ts|wasi> -o out`
+- Install SLH-DSA-signed 0-libc package: `./vinext get base64_codec` (registry: `packages/index.json`)
+- Autonomous harvest / forge / autophagy / grammar evolution: `./vinext harvest [--live]`, `./vinext forge`, `./vinext autophagy`, `./vinext evolve-grammar`
 - Format losslessly (same ELF64 SHA-256): `./vinext fmt --wire a.vn` / `--vi a.vnw` / `--check-iso a.vn`
-- Start native MCP server (12 tools, stdio JSON-RPC 2.0): `./vinext mcp`
+- Start native MCP server (16 tools, 8 resources, stdio JSON-RPC 2.0): `./vinext mcp`
 - Package APE polyglot bundle (`vinext.com`): `./vinext pack --all --out build/dist`
-- Export compile-verified LoRA JSONL dataset: `./vinext export-dataset --out build/vinext_v4_dataset.jsonl`
+- Export compile-verified LoRA JSONL dataset: `./vinext export-dataset --out build/vinext_v5_dataset.jsonl`
 
 ## Compiler & Core Runtime (`/core`, `/security`, `/graphics_physics`, `/ai_train`)
-- `core/selfhost/genesis.vn` — Self-hosted `0.4.0-vinext` compiler (`Stage 1 == Stage 2 == Stage 3` SHA-256, `< 150 KB`, `PT_LOAD MemSiz < 1 MB`, W^X ELF64, DCE, TPDE 2-pass linear-scan regalloc, HERACLES `try/recover`, `call_abi`, V-Wire `--wire`, `--regmap`).
-- `core/stage0/genesis0.c` — C11 bootstrap compiler matching `genesis.vn` bit-identically (`--stats`).
-- `core/ffi_loader.vn` & `examples/ffi_demo.vn` — Pure-ViNext zero-libc ELF64 `ET_DYN` `.so` loader (`DT_GNU_HASH`/`DT_HASH`, W^X, `ffi_open`/`ffi_sym`/`ffi_call0..6`).
+- `core/selfhost/genesis.vn` — Self-hosted `0.5.0-vinext` compiler (`Stage 1 == Stage 2 == Stage 3` SHA-256 `4200b2b2...`, `100,264 B < 150 KB`, `PT_LOAD MemSiz = 952,232 B < 1 MB`, W^X ELF64, DCE, TPDE 2-pass linear-scan regalloc, HERACLES `try/recover` with loop `break`/`continue` `try_depth` unwind, `call_abi`, V-Wire `--wire`, `// @dsl`, JSON `--stats`, `--regmap`).
+- `core/stage0/genesis0.c` — C11 bootstrap compiler matching `genesis.vn` bit-identically (UB-free `uint64_t` hex/dec lexer).
+- `core/ffi_loader.vn` & `examples/ffi_demo.vn` — Pure-ViNext zero-libc ELF64 `ET_DYN` `.so` loader with **recursive `DT_NEEDED`**, `$ORIGIN` `RPATH`/`RUNPATH`, `.rela.dyn` + `.rela.plt`, 16-module cycle-safe registry, `ffi_add_search_path`, and strict rejection of unresolved `STB_GLOBAL` relocations.
 - `core/ffi_runtime.{h,c}` — Host POSIX `dlopen` / Windows `LoadLibraryA` FFI bridge & `extern "C" fn` parser.
-- `core/smt.{h,c}` & `core/egraph.{h,c}` — Overflow-safe DPLL + Bellman-Ford difference logic; optimistic e-graph with loop-invariant hoisting & proof-driven `EN_BOUNDS_CHK` elision + `strict_modular` mode.
+- `core/std.vn` — 0-libc standard library: slab `mmap`, 64-bit `mem_copy`/`mem_set`, UTF-8 `Str`, `Vec`, `Map`, `File I/O`, distilled endian/checksum kernels (`fnv1a_bytes`, `adler32_bytes`, `crc32_ieee_bytes`), and **Native BitNet 1.58-bit (1.60 bpw, 5 trits/byte, mul-free Q10 GEMV) + O(1)-heap Forward-Forward + MeZO** cognitive primitives.
+- `core/smt.{h,c}` & `core/egraph.{h,c}` — Overflow-safe DPLL + Bellman-Ford difference logic; optimistic e-graph with loop-invariant hoisting, `EN_BOUNDS_CHK` elision, `strict_modular`, plus **Plotkin anti-unification (`eg_anti_unify`) & subtree isomorphism (`eg_subtree_isomorphic`)**.
 - `core/type_effects.{h,c}` — Gradual typing, algebraic effects (`EFF_PAR_*`, `EFF_MATMUL`, `EFF_HEAL`), Third Futamura Projection (`pe_futamura_third_cogen`).
-- `core/vericode.{h,c}` — Dual-track vericoding (`@intent`/`@require`/`@ensure` VI/EN → SMT + `require()` guards).
-- `core/smocq_cov.{h,c}` — Machine-instruction x86-64 symbolic equivalence checker + guard wrapper emission.
-- `core/evolve_engine.c` — ExpEvolve (HDC FlashDB v2 sketch persistence) + CASCADE bounds elision + STOKE/MAP-Elites (14 SOAR tasks) + 3-scale Novelty Search + Re-Pair distillation + 3-way differential fuzzing.
-- `core/libs/{lz_codec,kv_store}.vn` — Pure-ViNext assimilated zero-libc LZ77/LZSS codec (Adler-32) & slotted KV store (FNV-1a snapshot), differential-tested via `scripts/assimilate_lib.mjs`.
-- `security/heracles.{h,c}` — CFG Healing Preservation verifier + HFCL checkpoint/recovery.
-- `security/hotpatch.{h,c}` — Runtime hot-patch sandbox (SLH-DSA-SHAKE-128f, x86-64 static validator, `fork()` probe, W^X `mprotect`, atomic swap & rollback).
+- `core/vericode.{h,c}` & `core/smocq_cov.{h,c}` — Dual-track vericoding (`@intent`/`@require`/`@ensure` + SMT) and straight-line x86-64 symbolic equivalence checker.
+- `core/evolve_engine.c` — ExpEvolve (HDC FlashDB v2) + CASCADE bounds elision + STOKE/MAP-Elites + 3-scale Novelty Search + Re-Pair distillation + 3-way differential fuzzing.
+- `core/world_sim.{h,c}` — Adversarial World Architect + Metamorphic Testing + **OMNI-EPIC/POET Co-Evolutionary Problem Forge** (4 families, Interestingness Score `0.35*nov + 0.35*learn + 0.30*surp`).
+- `core/libs/{lz_codec,kv_store,base64_codec,varint_codec,hash_suite,kv_compressed}.vn` — Pure-ViNext 0-libc libraries (RFC 4648 Base64, LEB128/ZigZag, FNV-1a/DJB2/SDBM/fmix64/Adler-32/CRC-32, cross-bred RLE+KV store `120 B -> 9 B`).
+- `targets/vn_transpile.{h,c}` — Universal Official-Language Emitter (EN/VI/JA/KO AST → C11, Safe Rust `#![forbid(unsafe_code)]`, TypeScript, WASI 0.3 `.wit` + core `.wasm` + Component Model `.component.wasm`).
+- `targets/proofgrid_proto.h` & `targets/proofgrid_shards.c` — ProofGrid v2 Swarm Cognitive Mesh (`PG_SKILL_BUNDLE=6`, `pg_mesh_fedavg_weights`, SLH-DSA-SHAKE-128f verification, 9 tamper checks incl. trusted-worker forged inner digest).
+- `security/{ct.h,mlkem512.c,pq_sig.c}` — **Constant-time** ML-KEM-512 (KyberSlash-free Barrett/multiplier `compress_d`, 109,868 `(x,d)` pairs verified, 0 `div`/`idiv`) and **constant-time** SLH-DSA-SHAKE-128f (0 `div`/`idiv`, `ct_memzero_pub`).
+- `security/{heracles,hotpatch}.{h,c}` — CFG Healing Preservation verifier + SLH-DSA-signed runtime hot-patch sandbox.
 - `graphics_physics/liquid_gpu.{h,c}` — Effect-driven dispatcher emitting WGSL (WebGPU) + Wasm 1.0 kernels with sequential CPU fallback.
-- `ai_train/hdc_memory.{h,c}` — HDC FlashDB v2 (`HFDB`) + Immortal Causal Actors (`HFCL`, SHA-256-free 256-bit ARX hash chain, CRC32, crash-tail recovery, idempotent multi-device sync).
+- `ai_train/hdc_memory.{h,c}` — HDC FlashDB v2 (`HFDB`) + **Knowledge Graph (`MEM_KG_TRIPLE=5`, role-bound HDC + 1–3 hop BFS)** + Immortal Causal Actors (`HFCL`, `ACT_SKILL=7`, CRC32, crash-tail recovery, idempotent sync).
 
-## V-Wire & AI-Native MCP (`/grammar`, `/mcp`, `/scripts`)
-- `grammar/vwire.mjs` — Lossless bidirectional VI/EN ↔ V-Wire formatter (`fn, let, mut, if, el, for, ret, and, or`).
-- `grammar/vinext.gbnf` — llama.cpp-compatible GBNF constrained-decoding grammar.
-- `mcp/server.mjs` — 12 MCP tools incl. `vinext_ast_slice` (`>80%` token reduction), `vinext_export_gbnf`, `vinext_auto_repair`, `vinext_fmt_wire`, `vinext_vericode_check`, `vinext_bench_c`.
-- `mcp/agent.json` & `mcp/agent.json.slhsig` — SLH-DSA-SHAKE-128f signed A2A Agent Card (`mcp/agent.json.pk` holds public key hex).
-- `scripts/oracle_gradient.mjs` — Multi-oracle (`gcc`/`clang`/`rustc`/`zig`) CPU-cycle evolution benchmark.
-- `scripts/conformal_gate.mjs` — Conformal Risk Control (`R_hat_CRC <= 0.01`) + Clopper-Pearson gate.
-- `hf_space/daemon.mjs` — 24/7 autonomous daemon with `SelfModifyingHarness` (SHA-256 reversible snapshots) & `HF_TOKEN` bearer auth.
+## V-Wire, Packages & AI-Native MCP (`/grammar`, `/packages`, `/mcp`, `/scripts`)
+- `grammar/{vwire.mjs,dsl_registry.json,vinext.gbnf}` — Lossless bidirectional VI/EN ↔ V-Wire formatter + meta-circular evolved bijective 1-token DSL keywords (`rz`/`pp`/`mm`/`re`/`wh`) auto-synced into `vinext.gbnf`.
+- `packages/{index.json,<pkg>/}` — 6 SLH-DSA-SHAKE-128f signed 0-libc packages, each with `<50`-token `SKILL.md`, `manifest.json` (SHA3-256), `.slhsig`, `.pk`.
+- `mcp/server.mjs` — **16 MCP tools** (v4.0 12 + `vinext_emit_target`, `vinext_kg_query`, `vinext_pkg_search`, `vinext_anti_unify`) and **8 resources** (`+ genesis://packages/index.json`, `genesis://dsl_registry.json`).
+- `mcp/agent.json{,.slhsig,.pk}` — SLH-DSA-SHAKE-128f signed A2A Agent Card (`version: 5.0.0`).
+- `scripts/{open_harvester,forge_library,harvest_lib,evolve_grammar}.mjs` — Tier 2/3 autonomous harvesting (SPDX Firewall), SACTOR diff-fuzz library forging vs `gcc` + CRC gate, autophagy clone scan + `./vinext get`, and grammar evolution.
+- `scripts/{oracle_gradient,conformal_gate,export_dataset,assimilate_lib,ingest_receipts,digital_twin.sh}` — Benchmarks, CRC (`R_hat_CRC <= 0.01`) + Clopper-Pearson gate, dataset export, inbox ingestion, digital twins.
+- `hf_space/daemon.mjs` & `.github/workflows/pure-evolution.yml` — 24/7 HF Space daemon + hourly GitHub Actions loop running fuzz, evolve, harvest, forge, autophagy, POET forge, and CRC gate.
 
 ## Honest Sandbox / Mathematical Limits
-- Local sandbox lacks `rustc`, `zig`, `clang`, `docker`, `qemu-*`, `renode`, `idf.py`, `mingw`, and WebGPU hardware (Docker/QEMU/MinGW are validated on GitHub Actions `ubuntu-latest`).
-- Verification uses bounded SMT (Bellman-Ford difference logic) and straight-line x86-64 e-graph equivalence (not full Coq/Lean 4).
-- CRC bounds `E[L_{n+1}] <= alpha` under exchangeability; SLH-DSA-SHAKE-128f is pure C11 reference (not constant-time audited).
+- Local sandbox lacks `rustc`, `zig`, `clang`, `wasm-tools`, `wasmtime`, `docker`, `qemu-*`, `renode`, `idf.py`, `mingw`, and WebGPU hardware; emitted Safe Rust (`--emit rust`) was syntax/guard-checked statically here (not compiled with `rustc`), and WASI `.component.wasm` was verified for canonical header + core `.wasm` execution on Node 22 (not executed on `wasmtime`).
+- Constant-time ML-KEM-512 & SLH-DSA-SHAKE-128f eliminate `div`/`idiv` and secret-dependent branches/table lookups in C11 and verified 0 `div`/`idiv` in `objdump -d`, but have not undergone external formal binary-level side-channel audit (e.g. `dudect` / Welch t-test / external NIST ACVP JSON vectors).
+- Verification uses bounded SMT (Bellman-Ford difference logic) and straight-line x86-64 e-graph equivalence (not full Coq/Lean 4); CRC bounds `E[L_{n+1}] <= alpha` under exchangeability.

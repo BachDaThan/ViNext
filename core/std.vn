@@ -81,9 +81,17 @@ fn mem_copy(dst: i64, src_p: i64, n: i64) {
 }
 
 fn mem_set(dst: i64, b: i64, n: i64) {
+    let v = b & 255;
+    let w = v | (v << 8);
+    w = w | (w << 16);
+    w = w | (w << 32);
     let i = 0;
+    while (i + 8 <= n) {
+        store64(dst + i, w);
+        i += 8;
+    }
     while (i < n) {
-        store8(dst + i, b);
+        store8(dst + i, v);
         i += 1;
     }
 }
@@ -116,6 +124,207 @@ fn fnv1a_bytes(p: i64, n: i64) -> i64 {
         h = (h ^ load8(p + i)) * 1099511628211;
     }
     return h;
+}
+
+// ---- Distilled Autophagy Kernels (shared across core/libs/*.vn) ----
+
+fn u16_read_le(p: i64) -> i64 {
+    return load8(p) | (load8(p + 1) << 8);
+}
+
+fn u32_read_le(p: i64) -> i64 {
+    return load8(p) | (load8(p + 1) << 8) | (load8(p + 2) << 16) | (load8(p + 3) << 24);
+}
+
+fn u32_write_le(p: i64, v: i64) {
+    store8(p, v & 255);
+    store8(p + 1, (v >> 8) & 255);
+    store8(p + 2, (v >> 16) & 255);
+    store8(p + 3, (v >> 24) & 255);
+}
+
+fn adler32_bytes(p: i64, n: i64) -> i64 {
+    let a = 1;
+    let b = 0;
+    let i = 0;
+    while (i < n) {
+        a = (a + load8(p + i)) % 65521;
+        b = (b + a) % 65521;
+        i += 1;
+    }
+    return (b << 16) | a;
+}
+
+fn crc32_ieee_bytes(p: i64, n: i64) -> i64 {
+    let crc = 0xffffffff;
+    let i = 0;
+    while (i < n) {
+        crc = (crc ^ load8(p + i)) & 0xffffffff;
+        let k = 0;
+        while (k < 8) {
+            if ((crc & 1) != 0) { crc = ((crc >> 1) & 0x7fffffff) ^ 0xedb88320; }
+            else { crc = (crc >> 1) & 0x7fffffff; }
+            k += 1;
+        }
+        i += 1;
+    }
+    return (crc ^ 0xffffffff) & 0xffffffff;
+}
+
+// ---- ViNext v5.0: Native BitNet 1.58-bit + Forward-Forward + MeZO Cognitive Runtime ----
+// 100% zero-libc, Q10 fixed-point (SCALE = 1024). BitNet packing matches compression/bitnet.c
+// identically: 5 ternary weights {-1, 0, +1} -> {0, 1, 2} packed base-3 per byte (1.60 bpw).
+
+const COG_Q10 = 1024;
+
+// Pure-register SplitMix64 step (zero heap allocation, O(1) memory).
+fn cog_splitmix_val(s: i64) -> i64 {
+    let z = (s ^ ((s >> 30) & 0x3ffffffff)) * 0xbf58476d1ce4e5b9;
+    z = (z ^ ((z >> 27) & 0x1fffffffff)) * 0x94d049bb133111eb;
+    return z ^ ((z >> 31) & 0x1ffffffff);
+}
+
+fn cog_div_round(num: i64, den: i64) -> i64 {
+    if (den == 0) { return 0; }
+    if (num >= 0) { return (num + (den / 2)) / den; }
+    return -(((-num) + (den / 2)) / den);
+}
+
+// Quantize Q10 weight array w[rows*cols] (i64 entries) to packed ternary bytes (ceil(n/5)).
+// Returns absmean scale gamma in Q10.
+fn bitnet_quantize_q10(w_ptr: i64, rows: i64, cols: i64, packed_ptr: i64) -> i64 {
+    let n = rows * cols;
+    let sum = 0;
+    let i = 0;
+    while (i < n) {
+        sum += abs_i64(load64(w_ptr + i * 8));
+        i += 1;
+    }
+    let gamma = COG_Q10;
+    if (n > 0 && sum > 0) { gamma = sum / n; }
+    if (gamma < 1) { gamma = 1; }
+    let half = gamma / 2;
+    i = 0;
+    while (i < n) {
+        let byte = 0;
+        let pow3 = 1;
+        let k = 0;
+        while (k < 5 && i + k < n) {
+            let v = load64(w_ptr + (i + k) * 8);
+            let q = 1;
+            if (v > half) { q = 2; }
+            else if (v < -half) { q = 0; }
+            byte += q * pow3;
+            pow3 = pow3 * 3;
+            k += 1;
+        }
+        store8(packed_ptr + (i / 5), byte);
+        i += 5;
+    }
+    return gamma;
+}
+
+// Multiplication-free ternary GEMV (add/sub only in inner loop!):
+// y[r] = scale_q10 * sum_c(T[r,c] * x[c]) / 1024, where T[r,c] in {-1, 0, +1}.
+fn bitnet_gemv_q10(packed_ptr: i64, rows: i64, cols: i64, scale_q10: i64, x_ptr: i64, y_ptr: i64) {
+    let r = 0;
+    while (r < rows) { store64(y_ptr + r * 8, 0); r += 1; }
+    let n = rows * cols;
+    let i = 0;
+    while (i < n) {
+        let byte = load8(packed_ptr + (i / 5));
+        let k = 0;
+        while (k < 5 && i + k < n) {
+            let rem = byte % 3;
+            byte = byte / 3;
+            if (rem != 1) {
+                let idx = i + k;
+                let rr = idx / cols;
+                let cc = idx % cols;
+                let xv = load64(x_ptr + cc * 8);
+                let cur = load64(y_ptr + rr * 8);
+                if (rem == 2) { store64(y_ptr + rr * 8, cur + xv); }
+                else { store64(y_ptr + rr * 8, cur - xv); }
+            }
+            k += 1;
+        }
+        i += 5;
+    }
+    r = 0;
+    while (r < rows) {
+        let v = load64(y_ptr + r * 8);
+        store64(y_ptr + r * 8, cog_div_round(v * scale_q10, COG_Q10));
+        r += 1;
+    }
+}
+
+// Fast piecewise-linear sigmoid approximation in Q10: sigma(z) in [0, 1024]
+fn cog_sigmoid_q10(z: i64) -> i64 {
+    if (z >= 4096) { return 1024; }
+    if (z <= -4096) { return 0; }
+    return 512 + (z / 8);
+}
+
+// Backprop-free Forward-Forward single hidden layer local update (Q10 fixed-point, O(1) heap!).
+// w_ptr: [h_dim * in_dim] i64, b_ptr: [h_dim] i64, x_ptr: [in_dim] i64.
+// Returns layer goodness g = sum(relu(Wx+b)^2) / Q10.
+fn ff_layer_step_q10(w_ptr: i64, b_ptr: i64, h_dim: i64, in_dim: i64,
+                     x_ptr: i64, theta_q10: i64, is_pos: i64, lr_q10: i64) -> i64 {
+    let g = 0;
+    let h = 0;
+    while (h < h_dim) {
+        let s = load64(b_ptr + h * 8);
+        let j = 0;
+        while (j < in_dim) {
+            s += (load64(w_ptr + (h * in_dim + j) * 8) * load64(x_ptr + j * 8)) / COG_Q10;
+            j += 1;
+        }
+        if (s > 0) { g += (s * s) / COG_Q10; }
+        h += 1;
+    }
+    if (lr_q10 > 0) {
+        let p = cog_sigmoid_q10(g - theta_q10);
+        let delta = p;
+        if (is_pos != 0) { delta = -(COG_Q10 - p); }
+        h = 0;
+        while (h < h_dim) {
+            let a = load64(b_ptr + h * 8);
+            let j = 0;
+            while (j < in_dim) {
+                a += (load64(w_ptr + (h * in_dim + j) * 8) * load64(x_ptr + j * 8)) / COG_Q10;
+                j += 1;
+            }
+            if (a > 0) {
+                let grad = clamp_i64((2 * delta * a) / COG_Q10, -4096, 4096);
+                let db = (lr_q10 * grad) / COG_Q10;
+                store64(b_ptr + h * 8, clamp_i64(load64(b_ptr + h * 8) - db, -16384, 16384));
+                j = 0;
+                while (j < in_dim) {
+                    let xv = load64(x_ptr + j * 8);
+                    let dw = (lr_q10 * ((grad * xv) / COG_Q10)) / COG_Q10;
+                    let off = (h * in_dim + j) * 8;
+                    store64(w_ptr + off, clamp_i64(load64(w_ptr + off) - dw, -16384, 16384));
+                    j += 1;
+                }
+            }
+            h += 1;
+        }
+    }
+    return g;
+}
+
+// MeZO O(1)-extra-memory in-place Rademacher perturbation by +/- step_q10 (zero heap alloc!).
+fn mezo_perturb_q10(theta_ptr: i64, dim: i64, step_q10: i64, seed: i64) {
+    let s = seed;
+    let i = 0;
+    while (i < dim) {
+        s = s + 0x9e3779b97f4a7c15;
+        let r = cog_splitmix_val(s) & 1;
+        let cur = load64(theta_ptr + i * 8);
+        if (r != 0) { store64(theta_ptr + i * 8, cur + step_q10); }
+        else { store64(theta_ptr + i * 8, cur - step_q10); }
+        i += 1;
+    }
 }
 
 fn cstr_len(s: i64) -> i64 {

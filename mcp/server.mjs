@@ -259,6 +259,47 @@ const TOOLS = [
     description: 'Benchmark token count, compile time, and ELF64 size of equivalent ViNext vs C vs V-Wire snippets.',
     inputSchema: { type: 'object', properties: {} },
   },
+  {
+    name: 'vinext_emit_target',
+    description: 'Transpile ViNext AST to clean C11, Safe Rust (#![forbid(unsafe_code)]), TypeScript, or WASI 0.3 WIT + core/component Wasm.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        source: { type: 'string' },
+        target: { type: 'string', enum: ['c', 'rust', 'ts', 'wasi'] },
+      },
+      required: ['source', 'target'],
+    },
+  },
+  {
+    name: 'vinext_kg_query',
+    description: 'Query the HDC FlashDB v2 Knowledge Graph with 1-3 hop BFS & role-bound similarity fallback.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        hops: { type: 'integer', minimum: 1, maximum: 3 },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'vinext_pkg_search',
+    description: 'List or inspect SLH-DSA-SHAKE-128f signed 0-libc ViNext packages and their <50-token SKILL.md cards.',
+    inputSchema: {
+      type: 'object',
+      properties: { name: { type: 'string' } },
+    },
+  },
+  {
+    name: 'vinext_anti_unify',
+    description: 'Compute Plotkin E-Graph anti-unification & subtree isomorphism across two RPN arithmetic expressions.',
+    inputSchema: {
+      type: 'object',
+      properties: { expr_a: { type: 'string' }, expr_b: { type: 'string' } },
+      required: ['expr_a', 'expr_b'],
+    },
+  },
 ];
 
 const RESOURCES = [
@@ -268,6 +309,8 @@ const RESOURCES = [
   { uri: 'genesis://vinext.gbnf', name: 'vinext.gbnf', mimeType: 'text/plain', file: path.join(ROOT, 'grammar', 'vinext.gbnf') },
   { uri: 'genesis://status.md', name: 'STATUS.md', mimeType: 'text/markdown', file: path.join(ROOT, 'STATUS.md') },
   { uri: 'genesis://soar-gems.json', name: 'soar_gems.json', mimeType: 'application/json', file: path.join(ROOT, 'core', 'soar_gems.json') },
+  { uri: 'genesis://packages/index.json', name: 'packages/index.json', mimeType: 'application/json', file: path.join(ROOT, 'packages', 'index.json') },
+  { uri: 'genesis://dsl_registry.json', name: 'dsl_registry.json', mimeType: 'application/json', file: path.join(ROOT, 'grammar', 'dsl_registry.json') },
 ];
 
 function safeRepoFile(rel) {
@@ -385,6 +428,45 @@ export function callTool(name, args = {}) {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
+  if (name === 'vinext_emit_target') {
+    const tool = path.join(BIN_DIR, 'vinext_v4_tool');
+    const tgt = String(args.target || 'c');
+    if (!['c', 'rust', 'ts', 'wasi'].includes(tgt)) throw new Error(`Unsupported target: ${tgt}`);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vn-emit-'));
+    try {
+      const sp = path.join(dir, 'mod.vn');
+      const op = path.join(dir, `mod.${tgt === 'wasi' ? 'wit' : tgt === 'rust' ? 'rs' : tgt}`);
+      fs.writeFileSync(sp, String(args.source ?? ''), 'utf8');
+      const meta = JSON.parse(execFileSync(tool, ['emit', sp, tgt, op], { encoding: 'utf8', timeout: 5000 }).trim());
+      return JSON.stringify({ ...meta, code: fs.readFileSync(op, 'utf8') });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+  if (name === 'vinext_kg_query') {
+    const tool = path.join(BIN_DIR, 'vinext_v4_tool');
+    const kg = path.join(ROOT, 'build', 'knowledge_graph.hfdb');
+    if (!fs.existsSync(kg)) return JSON.stringify({ ok: true, count: 0, hits: [], note: 'Run ./vinext harvest first' });
+    const hops = String(Math.min(3, Math.max(1, Number(args.hops || 2))));
+    return execFileSync(tool, ['kg-query', kg, String(args.query || ''), hops, '16'], { encoding: 'utf8', timeout: 5000 }).trim();
+  }
+  if (name === 'vinext_pkg_search') {
+    const idxP = path.join(ROOT, 'packages', 'index.json');
+    if (!fs.existsSync(idxP)) return JSON.stringify({ count: 0, packages: [] });
+    const idx = JSON.parse(fs.readFileSync(idxP, 'utf8'));
+    if (args.name) {
+      const q = String(args.name).replace(/[^a-zA-Z0-9_-]/g, '');
+      const hit = (idx.packages || []).find((p) => p.name === q);
+      if (!hit) return JSON.stringify({ found: false, name: q });
+      const skP = path.join(ROOT, hit.path, 'SKILL.md');
+      return JSON.stringify({ found: true, ...hit, skill_md: fs.existsSync(skP) ? fs.readFileSync(skP, 'utf8') : '' });
+    }
+    return JSON.stringify(idx);
+  }
+  if (name === 'vinext_anti_unify') {
+    const tool = path.join(BIN_DIR, 'vinext_v4_tool');
+    return execFileSync(tool, ['anti-unify', String(args.expr_a || ''), String(args.expr_b || '')], { encoding: 'utf8', timeout: 5000 }).trim();
+  }
   throw new Error(`Unknown tool: ${name}`);
 }
 
@@ -400,7 +482,7 @@ function handle(msg) {
         result: {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: 'infinite-genesis-mcp', version: '4.0.0' },
+          serverInfo: { name: 'infinite-genesis-mcp', version: '5.0.0' },
         },
       });
     }

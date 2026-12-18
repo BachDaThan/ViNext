@@ -1,0 +1,67 @@
+{
+  "version": "5.0.0-vinext",
+  "sig_alg": "SLH-DSA-SHAKE-128f",
+  "count": 6,
+  "packages": [
+    {
+      "name": "base64_codec",
+      "version": "0.5.0",
+      "spdx": "MIT",
+      "pk": "1a3253587cd948e58085b4e52845c818ee3367689742e005c41e013b7ae70e3d",
+      "sha3_256": "4b6e50bb1db9f2ea4ccc9487d8568c707060c883255e079438f1bc02660d3d36",
+      "bytes": 3249,
+      "skill_tokens": 18,
+      "path": "packages/base64_codec"
+    },
+    {
+      "name": "hash_suite",
+      "version": "0.5.0",
+      "spdx": "MIT",
+      "pk": "d808cfa1ac8403d5a8f2fcd4be13848d9e80f5ccfcb11053f2c1929bc3e06f82",
+      "sha3_256": "2b8d6d1b267c6170437fe0998a6c6c8d4aef1227eb98e95453a25b77d2600229",
+      "bytes": 1503,
+      "skill_tokens": 16,
+      "path": "packages/hash_suite"
+    },
+    {
+      "name": "kv_compressed",
+      "version": "0.5.0",
+      "spdx": "MIT",
+      "pk": "a342bc2923f3d0e851e5ac8f9b0bfc8126bb994fd5bfe090539ff4110b89b38c",
+      "sha3_256": "76457358118cbdd4c986571c5e26dc4cc9e644f7cf0f5284cfabc7faa61d9b88",
+      "bytes": 5782,
+      "skill_tokens": 15,
+      "path": "packages/kv_compressed"
+    },
+    {
+      "name": "kv_store",
+      "version": "0.5.0",
+      "spdx": "MIT",
+      "pk": "5717f755d06cdd8f18049bdd420ea665921cad4569b14a8131a83920893a1540",
+      "sha3_256": "2bfcc4adbfc04bdc33f03ef2d44f134331ee6502f7792bac671139bfbed635d9",
+      "bytes": 4522,
+      "skill_tokens": 13,
+      "path": "packages/kv_store"
+    },
+    {
+      "name": "lz_codec",
+      "version": "0.5.0",
+      "spdx": "MIT",
+      "pk": "cb822df6c10c3f370cdc3f7fa7f34a8456df9fa6455c61cbac84226d78fee13a",
+      "sha3_256": "5fd4f0b58b551a11338a7ea92c30db1df111b5afa98140b73c477aad653ca938",
+      "bytes": 4977,
+      "skill_tokens": 13,
+      "path": "packages/lz_codec"
+    },
+    {
+      "name": "varint_codec",
+      "version": "0.5.0",
+      "spdx": "MIT",
+      "pk": "0ffeb971a8aa976fa9e9cbceb481d1d55390d2a93277351c05a67d11686ef5d9",
+      "sha3_256": "40da8c828bf8937fbcc456b7fb57c7ab12c1a3dbde3c62b025469fdda0003985",
+      "bytes": 1766,
+      "skill_tokens": 16,
+      "path": "packages/varint_codec"
+    }
+  ]
+}

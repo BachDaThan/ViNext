@@ -11,7 +11,9 @@ void shake128(const uint8_t *in, size_t len, uint8_t *out, size_t out_len);
 void shake256(const uint8_t *in, size_t len, uint8_t *out, size_t out_len);
 void keccak_hex(const uint8_t *in, size_t len, char *hex);
 
-/* FIPS 203: ML-KEM-512 (reference C11, NOT side-channel hardened for production) */
+/* FIPS 203: ML-KEM-512 (constant-time C11: Barrett reduction, KyberSlash-free
+ * magic-multiply compress_d, precomputed NTT zetas, barrier-masked decaps,
+ * and volatile secret zeroization; sample_ntt uses public rho per FIPS 203). */
 #define MLKEM512_EK_BYTES 800
 #define MLKEM512_DK_BYTES 1632
 #define MLKEM512_CT_BYTES 768
@@ -23,6 +25,8 @@ void mlkem512_encaps(const uint8_t ek[MLKEM512_EK_BYTES], const uint8_t m[32],
                      uint8_t ct[MLKEM512_CT_BYTES], uint8_t ss[MLKEM512_SS_BYTES]);
 void mlkem512_decaps(const uint8_t dk[MLKEM512_DK_BYTES], const uint8_t ct[MLKEM512_CT_BYTES],
                      uint8_t ss[MLKEM512_SS_BYTES]);
+uint16_t mlkem512_compress_d_ct(int16_t x, int d);
+void ct_memzero_pub(void *p, size_t n);
 
 /* Hash-based Post-Quantum Signature (WOTS+ + height-3 Merkle tree, SHA3-256) */
 #define WOTS_LEN   67 /* 64 message nibbles + 3 checksum nibbles for 256-bit hash, w=16 */
@@ -49,8 +53,8 @@ int  xmss_verify(const uint8_t root[32], const uint8_t pub_seed[32],
 
 /* Stateless Unlimited PQ Signature: FIPS 205 SLH-DSA-SHAKE-128f
  * Parameters: n=16, h=66, d=22, h'=3, a=6, k=33, w=16, m=34.
- * Pure C11 reference using SHAKE256 (const SK — zero mutable leaf state).
- * Note: Not constant-time side-channel audited for hostile physical access.
+ * Constant-time C11 implementation (ViNext v5.0): 15-step CT WOTS+ chain,
+ * full-scan CT FORS/XMSS sibling & leaf selection, CT swap/compare, zeroization.
  */
 #define SLH_N         16
 #define SLH_PK_BYTES  32

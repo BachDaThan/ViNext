@@ -1,0 +1,68 @@
+// ViNext v5.0 Forged 0-libc Library: Non-Cryptographic Hash & Checksum Suite
+// SPDX-License-Identifier: MIT
+// Provides FNV-1a 64-bit, DJB2, SDBM, MurmurHash3 fmix64, Adler-32, CRC-32 (IEEE).
+
+fn hs_fnv1a64(p, n) {
+    let h = 1469598103934665603;
+    let i = 0;
+    while (i < n) {
+        h = (h ^ load8(p + i)) * 1099511628211;
+        i += 1;
+    }
+    return h;
+}
+
+fn hs_djb2(p, n) {
+    let h = 5381;
+    let i = 0;
+    while (i < n) {
+        h = ((h << 5) + h) + load8(p + i);
+        i += 1;
+    }
+    return h;
+}
+
+fn hs_sdbm(p, n) {
+    let h = 0;
+    let i = 0;
+    while (i < n) {
+        h = load8(p + i) + (h << 6) + (h << 16) - h;
+        i += 1;
+    }
+    return h;
+}
+
+fn hs_fmix64(k) {
+    let h = k;
+    h = (h ^ ((h >> 33) & 0x7fffffff)) * 0xff51afd7ed558ccd;
+    h = (h ^ ((h >> 33) & 0x7fffffff)) * 0xc4ceb9fe1a85ec53;
+    return h ^ ((h >> 33) & 0x7fffffff);
+}
+
+fn hs_adler32(p, n) {
+    let a = 1;
+    let b = 0;
+    let i = 0;
+    while (i < n) {
+        a = (a + load8(p + i)) % 65521;
+        b = (b + a) % 65521;
+        i += 1;
+    }
+    return (b << 16) | a;
+}
+
+fn hs_crc32_ieee(p, n) {
+    let crc = 0xffffffff;
+    let i = 0;
+    while (i < n) {
+        crc = (crc ^ load8(p + i)) & 0xffffffff;
+        let k = 0;
+        while (k < 8) {
+            if ((crc & 1) != 0) { crc = ((crc >> 1) & 0x7fffffff) ^ 0xedb88320; }
+            else { crc = (crc >> 1) & 0x7fffffff; }
+            k += 1;
+        }
+        i += 1;
+    }
+    return (crc ^ 0xffffffff) & 0xffffffff;
+}

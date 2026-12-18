@@ -21,7 +21,8 @@ typedef enum {
     PG_AI_MEZO_SLICE    = 2, /* X[4x4] * Wp/Wm[4x4] mod PG_MOD + two-point loss -> Freivalds verified */
     PG_COMPRESS_CHUNK   = 3, /* Raw chunk -> LZ77+rANS -> lossless decompress + SHA3 verified */
     PG_SDF_TILE         = 4, /* 3D SDF tile (tw*th <= 256) -> Fiat-Shamir spot-check verified */
-    PG_EVOLVE_DISCOVERY = 5  /* Verified SOAR / Novelty Search bytecode batch -> deterministic re-exec */
+    PG_EVOLVE_DISCOVERY = 5, /* Verified SOAR / Novelty Search bytecode batch -> deterministic re-exec */
+    PG_SKILL_BUNDLE     = 6  /* ViNext v5.0: Swarm skill bundle (SKILL.md + quantized MeZO weights) */
 } pg_kind_t;
 
 typedef enum {
@@ -82,6 +83,24 @@ int  pg_make_sdf_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
                        uint32_t x0, uint32_t y0, uint32_t tw, uint32_t th);
 int  pg_make_evolve_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
                           const uint8_t *packed_recs, uint32_t count);
+
+/* ViNext v5.0 — Swarm Cognitive Mesh: SLH-DSA-signed SKILL.md + MeZO weight bundle */
+#define PG_SKILL_MAX_WEIGHTS 256
+#define PG_SKILL_MAX_MD      256
+typedef struct {
+    char     name[64];
+    char     skill_md[PG_SKILL_MAX_MD + 1];
+    uint32_t n_weights;
+    uint32_t loss_q16; /* observed validation loss * 65536 (lower = higher FedAvg weight) */
+    int16_t  weights_q10[PG_SKILL_MAX_WEIGHTS];
+    uint8_t  body_sha3[32];
+} pg_skill_bundle_t;
+
+int  pg_make_skill_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
+                         const pg_skill_bundle_t *b);
+int  pg_parse_skill_bundle(const uint8_t *buf, uint32_t len, pg_skill_bundle_t *out);
+int  pg_mesh_fedavg_weights(const pg_skill_bundle_t *bundles, size_t count,
+                            int16_t *out_q10, uint32_t *out_loss_q16);
 
 /* Stateless solver & strict verifier (worker_key is const — unlimited signatures) */
 pg_status_t pg_solve_shard(const pg_shard_t *s, const slh_sk_t *worker_key, pg_receipt_t *r);

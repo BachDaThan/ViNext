@@ -1,7 +1,7 @@
-# INFINITE-GENESIS / ViNext v4.0 MCP Endpoint
+# INFINITE-GENESIS / ViNext v5.0 MCP Endpoint
 - Start: `./vinext mcp` (or `node mcp/server.mjs`) — stdio JSON-RPC 2.0, zero npm deps.
 - Protocol: `2024-11-05`
-- Tools (12): `compile_vinext`, `run_vinext`, `parse_multilingual`, `evolve_optimize`, `verify_diff_bound`, `hash_blake3`, `vinext_ast_slice`, `vinext_export_gbnf`, `vinext_auto_repair`, `vinext_fmt_wire`, `vinext_vericode_check`, `vinext_bench_c`.
-- Resources (6): `genesis://llms.txt`, `genesis://agent-card.json`, `genesis://agent.json`, `genesis://vinext.gbnf`, `genesis://status.md`, `genesis://soar-gems.json`.
+- Tools (16): `compile_vinext`, `run_vinext`, `parse_multilingual`, `evolve_optimize`, `verify_diff_bound`, `hash_blake3`, `vinext_ast_slice`, `vinext_export_gbnf`, `vinext_auto_repair`, `vinext_fmt_wire`, `vinext_vericode_check`, `vinext_bench_c`, `vinext_emit_target`, `vinext_kg_query`, `vinext_pkg_search`, `vinext_anti_unify`.
+- Resources (8): `genesis://llms.txt`, `genesis://agent-card.json`, `genesis://agent.json`, `genesis://vinext.gbnf`, `genesis://status.md`, `genesis://soar-gems.json`, `genesis://packages/index.json`, `genesis://dsl_registry.json`.
 - A2A Agent Card (SLH-DSA-SHAKE-128f signed): `mcp/agent.json` + `mcp/agent.json.slhsig` + `mcp/agent.json.pk`.
 - Full repository index: `../llms.txt`.

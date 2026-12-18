@@ -601,13 +601,13 @@ int main(int argc, char **argv) {
         if (df) {
             uint8_t hdr[8] = { 'E','V','D','B', 0, 0, 0, 0 };
             ev_u32_le(hdr + 4, bn);
-            fwrite(hdr, 1, 8, df);
-            for (uint32_t i = 0; i < bn; i++) {
+            int we = (fwrite(hdr, 1, 8, df) != 8);
+            for (uint32_t i = 0; i < bn && !we; i++) {
                 uint8_t packed[EV_REC_BYTES];
                 ev_pack_rec(&batch[i], packed);
-                fwrite(packed, 1, EV_REC_BYTES, df);
+                if (fwrite(packed, 1, EV_REC_BYTES, df) != EV_REC_BYTES) we = 1;
             }
-            fclose(df);
+            if (fclose(df) != 0 || we) fprintf(stderr, "[evolve] warn: write failed on %s\n", out_disc);
         }
     }
 
@@ -711,8 +711,8 @@ int main(int argc, char **argv) {
     if (out_path) {
         FILE *f = fopen(out_path, "wb");
         if (!f) { perror("open out"); free(json); return 1; }
-        fwrite(json, 1, (size_t)pos, f);
-        fclose(f);
+        int we = (fwrite(json, 1, (size_t)pos, f) != (size_t)pos);
+        if (fclose(f) != 0 || we) { perror("write out"); free(json); return 1; }
     }
     if (json_mode) {
         fputs(json, stdout);

@@ -165,7 +165,7 @@ function main() {
   const passed = reasons.length === 0;
 
   const cert = {
-    version: '4.0.0-vinext',
+    version: '5.0.0-vinext',
     theorem: 'Conformal Risk Control (Angelopoulos et al., ICLR 2024) + exact Clopper-Pearson UCB',
     guarantee_note: 'Finite-sample probabilistic guarantee E[L_{n+1}] <= alpha under exchangeability (B=1); not absolute zero-failure under arbitrary distribution shift.',
     status: passed ? 'PASS' : 'REJECT',

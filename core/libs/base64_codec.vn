@@ -1,0 +1,92 @@
+// ViNext v5.0 Forged 0-libc Library: RFC 4648 Base64 Codec (Standard)
+// SPDX-License-Identifier: MIT
+// SACTOR-forged & differential-fuzzed against reference C11 (0 diffs, 0 external libc).
+
+fn b64_enc_char(v) {
+    if (v < 26) { return 65 + v; }       // 'A'..'Z'
+    if (v < 52) { return 97 + v - 26; }  // 'a'..'z'
+    if (v < 62) { return 48 + v - 52; }  // '0'..'9'
+    if (v == 62) { return 43; }          // '+'
+    return 47;                           // '/'
+}
+
+fn b64_dec_char(c) {
+    if (c >= 65 && c <= 90) { return c - 65; }
+    if (c >= 97 && c <= 122) { return c - 97 + 26; }
+    if (c >= 48 && c <= 57) { return c - 48 + 52; }
+    if (c == 43) { return 62; }
+    if (c == 47) { return 63; }
+    return -1;
+}
+
+// Encodes n bytes from src into dst (cap must be >= ((n + 2) / 3) * 4).
+// Returns encoded length or -1 on invalid args / insufficient capacity.
+fn b64_encode(src, n, dst, cap) {
+    if (n < 0 || cap < 0) { return -1; }
+    let need = ((n + 2) / 3) * 4;
+    if (cap < need) { return -1; }
+    let i = 0;
+    let o = 0;
+    while (i < n) {
+        let b0 = load8(src + i);
+        let b1 = 0;
+        let b2 = 0;
+        let rem = n - i;
+        if (rem >= 2) { b1 = load8(src + i + 1); }
+        if (rem >= 3) { b2 = load8(src + i + 2); }
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        store8(dst + o + 0, b64_enc_char((triple >> 18) & 63));
+        store8(dst + o + 1, b64_enc_char((triple >> 12) & 63));
+        if (rem >= 2) { store8(dst + o + 2, b64_enc_char((triple >> 6) & 63)); }
+        else { store8(dst + o + 2, 61); } // '='
+        if (rem >= 3) { store8(dst + o + 3, b64_enc_char(triple & 63)); }
+        else { store8(dst + o + 3, 61); } // '='
+        i += 3;
+        o += 4;
+    }
+    return o;
+}
+
+// Strict RFC 4648 decode. Returns decoded length or -1 on malformed input / overflow.
+fn b64_decode(src, n, dst, cap) {
+    if (n < 0 || cap < 0 || (n & 3) != 0) { return -1; }
+    if (n == 0) { return 0; }
+    let i = 0;
+    let o = 0;
+    while (i < n) {
+        let c0 = load8(src + i + 0);
+        let c1 = load8(src + i + 1);
+        let c2 = load8(src + i + 2);
+        let c3 = load8(src + i + 3);
+        let v0 = b64_dec_char(c0);
+        let v1 = b64_dec_char(c1);
+        if (v0 < 0 || v1 < 0) { return -1; }
+        let is_last = (i + 4 == n);
+        let p2 = (c2 == 61);
+        let p3 = (c3 == 61);
+        if ((p2 || p3) && !is_last) { return -1; }
+        if (p2 && !p3) { return -1; }
+        let v2 = 0;
+        let v3 = 0;
+        if (!p2) { v2 = b64_dec_char(c2); if (v2 < 0) { return -1; } }
+        if (!p3) { v3 = b64_dec_char(c3); if (v3 < 0) { return -1; } }
+        // Reject non-zero canonical padding bits (RFC 4648 Section 3.5)
+        if (p2 && ((v1 & 15) != 0)) { return -1; }
+        if (!p2 && p3 && ((v2 & 3) != 0)) { return -1; }
+        if (o >= cap) { return -1; }
+        store8(dst + o, (v0 << 2) | (v1 >> 4));
+        o += 1;
+        if (!p2) {
+            if (o >= cap) { return -1; }
+            store8(dst + o, ((v1 & 15) << 4) | (v2 >> 2));
+            o += 1;
+        }
+        if (!p3) {
+            if (o >= cap) { return -1; }
+            store8(dst + o, ((v2 & 3) << 6) | v3);
+            o += 1;
+        }
+        i += 4;
+    }
+    return o;
+}

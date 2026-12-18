@@ -13,7 +13,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#define GENESIS_VERSION "0.4.0-vinext"
+#define GENESIS_VERSION "0.5.0-vinext"
 #define ELF_VADDR       0x400000ULL
 #define HDR_SIZE        176
 #define DEFAULT_BSS     851968  /* 832 KB (< 1 MB total footprint with text) */
@@ -134,7 +134,7 @@ static uint64_t inc_hash[MAX_IMPORTS];
 static int64_t  inc_cnt;
 static char     base_dir[512];
 
-static int64_t  loop_brk[MAX_LOOP], loop_cnt_lbl[MAX_LOOP], loop_sp;
+static int64_t  loop_brk[MAX_LOOP], loop_cnt_lbl[MAX_LOOP], loop_try[MAX_LOOP], loop_sp;
 static int64_t  try_depth;
 static int64_t  heal_mode;
 
@@ -311,18 +311,18 @@ static void scan_one(int64_t *tk, int64_t *tv, int64_t *to, int64_t *tl) {
     if (lex_pos >= src_len) { *tk = TOK_EOF; return; }
     uint8_t c = src[lex_pos];
     if (is_digit(c)) {
-        int64_t v = 0;
+        uint64_t v = 0;
         if (c == '0' && lex_pos + 1 < src_len && (src[lex_pos + 1] == 'x' || src[lex_pos + 1] == 'X')) {
             lex_pos += 2;
             while (lex_pos < src_len && is_hex(src[lex_pos])) {
-                v = (v * 16) + hex_val(src[lex_pos++]);
+                v = (v << 4) | (uint64_t)(hex_val(src[lex_pos++]) & 15);
             }
         } else {
             while (lex_pos < src_len && is_digit(src[lex_pos])) {
-                v = (v * 10) + (src[lex_pos++] - '0');
+                v = (v * 10ULL) + (uint64_t)(src[lex_pos++] - '0');
             }
         }
-        *tk = TOK_INT; *tv = v; *tl = lex_pos - *to; return;
+        *tk = TOK_INT; *tv = (int64_t)v; *tl = lex_pos - *to; return;
     }
     if (c == '\'') {
         lex_pos++;
@@ -881,6 +881,7 @@ static void parse_stmt(void) {
         if (loop_sp >= MAX_LOOP) die("loop nesting too deep");
         loop_cnt_lbl[loop_sp] = ls;
         loop_brk[loop_sp] = le;
+        loop_try[loop_sp] = try_depth;
         loop_sp++;
         parse_stmt();
         loop_sp--;
@@ -909,6 +910,7 @@ static void parse_stmt(void) {
         if (loop_sp >= MAX_LOOP) die("loop nesting too deep");
         loop_cnt_lbl[loop_sp] = ls;
         loop_brk[loop_sp] = le;
+        loop_try[loop_sp] = try_depth;
         loop_sp++;
         parse_stmt();
         loop_sp--;
@@ -919,6 +921,7 @@ static void parse_stmt(void) {
     if (cur_kind == TOK_BREAK) {
         next_tok();
         if (loop_sp <= 0) die("break outside loop");
+        for (int64_t td = loop_try[loop_sp - 1]; td < try_depth; td++) emit_lir(LIR_TRY_END, 0);
         emit_lir(LIR_JMP, loop_brk[loop_sp - 1]);
         expect(TOK_SEMI);
         return;
@@ -926,6 +929,7 @@ static void parse_stmt(void) {
     if (cur_kind == TOK_CONTINUE) {
         next_tok();
         if (loop_sp <= 0) die("continue outside loop");
+        for (int64_t td = loop_try[loop_sp - 1]; td < try_depth; td++) emit_lir(LIR_TRY_END, 0);
         emit_lir(LIR_JMP, loop_cnt_lbl[loop_sp - 1]);
         expect(TOK_SEMI);
         return;
@@ -2152,6 +2156,94 @@ static void preprocess_vwire(void) {
     src[src_len] = 0;
 }
 
+/* Meta-circular `// @dsl <lhs> = <rhs>` 1-token keyword expansion (up to 16 rules).
+ * Deterministic identifier-boundary rewrite; ignores strings & comments. */
+static int64_t dsl_is_id(uint8_t c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_' || c >= 0x80;
+}
+
+static void preprocess_dsl(void) {
+    uint8_t dlhs[16 * 32], drhs[16 * 64];
+    int64_t dln[16], drn[16], dcnt = 0;
+    int64_t p = 0;
+    while (p < src_len) {
+        int64_t ls = p;
+        while (p < src_len && src[p] != '\n') p++;
+        int64_t le = p;
+        if (p < src_len && src[p] == '\n') p++;
+        while (le > ls && src[le - 1] == '\r') le--;
+        if (le - ls > 8 && memcmp(src + ls, "// @dsl ", 8) == 0 && dcnt < 16) {
+            int64_t k = ls + 8;
+            while (k < le && src[k] == ' ') k++;
+            int64_t a0 = k;
+            while (k < le && src[k] != ' ' && src[k] != '=') k++;
+            int64_t al = k - a0;
+            while (k < le && src[k] == ' ') k++;
+            if (k < le && src[k] == '=' && al > 0 && al < 31) {
+                k++;
+                while (k < le && src[k] == ' ') k++;
+                int64_t rl = le - k;
+                while (rl > 0 && src[k + rl - 1] == ' ') rl--;
+                if (rl > 0 && rl < 63) {
+                    for (int64_t i = 0; i < al; i++) dlhs[dcnt * 32 + i] = src[a0 + i];
+                    for (int64_t i = 0; i < rl; i++) drhs[dcnt * 64 + i] = src[k + i];
+                    dln[dcnt] = al; drn[dcnt] = rl; dcnt++;
+                }
+            }
+        }
+    }
+    if (dcnt == 0) return;
+    int64_t out = 0, in_q = 0, in_c = 0;
+    for (int64_t i = 0; i < src_len; ) {
+        uint8_t c = src[i];
+        if (in_c) {
+            if (out + 1 >= MAX_SRC) die("dsl overflow");
+            code[out++] = c; i++;
+            if (c == '\n') in_c = 0;
+            continue;
+        }
+        if (in_q) {
+            if (out + 2 >= MAX_SRC) die("dsl overflow");
+            code[out++] = c; i++;
+            if (c == '\\' && i < src_len) code[out++] = src[i++];
+            else if (c == in_q) in_q = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            if (out + 1 >= MAX_SRC) die("dsl overflow");
+            in_q = c; code[out++] = c; i++; continue;
+        }
+        if (c == '/' && i + 1 < src_len && src[i + 1] == '/') {
+            if (out + 1 >= MAX_SRC) die("dsl overflow");
+            in_c = 1; code[out++] = c; i++; continue;
+        }
+        int64_t matched = -1;
+        if (dsl_is_id(c) && (i == 0 || !dsl_is_id(src[i - 1]))) {
+            for (int64_t r = 0; r < dcnt; r++) {
+                int64_t al = dln[r];
+                if (i + al <= src_len && (i + al == src_len || !dsl_is_id(src[i + al]))) {
+                    int ok = 1;
+                    for (int64_t j = 0; j < al; j++)
+                        if (src[i + j] != dlhs[r * 32 + j]) { ok = 0; break; }
+                    if (ok) { matched = r; break; }
+                }
+            }
+        }
+        if (matched >= 0) {
+            int64_t rl = drn[matched];
+            if (out + rl >= MAX_SRC) die("dsl overflow");
+            for (int64_t j = 0; j < rl; j++) code[out++] = drhs[matched * 64 + j];
+            i += dln[matched];
+        } else {
+            if (out + 1 >= MAX_SRC) die("dsl overflow");
+            code[out++] = c; i++;
+        }
+    }
+    for (int64_t i = 0; i < out; i++) src[i] = code[i];
+    src_len = out; src[src_len] = 0;
+}
+
 static void print_regmap(void) {
     printf("{\"backend\":\"tpde-two-pass-linear-scan\",\"version\":\"%s\","
            "\"x86_64\":{\"scratch\":[\"rax\",\"rcx\",\"rdx\"],\"op_cache\":[\"r8\",\"r9\",\"r10\",\"r11\",\"rsi\",\"rdi\"],\"callee_saved\":[\"rbx\",\"r12\",\"r13\",\"r14\",\"r15\"],\"frame\":[\"rbp\",\"rsp\"]},"
@@ -2206,12 +2298,14 @@ int main(int argc, char **argv) {
     }
     FILE *f = fopen(in_path, "rb");
     if (!f) { perror("open input"); return 1; }
-    src_len = (int64_t)fread(src, 1, MAX_SRC - 2, f);
+    src_len = (int64_t)fread(src, 1, MAX_SRC - 1, f);
     fclose(f);
+    if (src_len >= MAX_SRC - 2) die("source exceeds MAX_SRC");
     src[src_len] = 0;
     size_t iplen = strlen(in_path);
     if (!wire_flag && iplen >= 4 && strcmp(in_path + iplen - 4, ".vnw") == 0) wire_flag = 1;
     if (!wire_flag && src_len >= 8 && memcmp(src, "// @wire", 8) == 0) wire_flag = 1;
+    preprocess_dsl();
     if (wire_flag) preprocess_vwire();
     src_top = src_len + 1;
     lex_line = 1;

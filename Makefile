@@ -25,8 +25,11 @@ WS_SRC   := core/world_sim.c targets/robotics_rt.c $(V2_LIB) \
 
 V4_SRC   := core/vinext_v4_tool.c core/egraph.c core/smt.c core/type_effects.c \
             core/ffi_runtime.c core/vericode.c core/smocq_cov.c \
-            graphics_physics/liquid_gpu.c security/heracles.c security/hotpatch.c \
-            security/sha3.c security/pq_sig.c ai_train/hdc.c ai_train/hdc_memory.c
+            compression/bitnet.c compression/entropy.c \
+            graphics_physics/liquid_gpu.c graphics_physics/sdf.c \
+            security/heracles.c security/hotpatch.c \
+            security/sha3.c security/pq_sig.c ai_train/hdc.c ai_train/hdc_memory.c \
+            targets/proofgrid.c targets/proofgrid_shards.c targets/vn_transpile.c
 
 .PHONY: all bootstrap test asan evolve pack ui portal mcp clean
 
@@ -51,8 +54,8 @@ $(BUILD)/genesis_compiler: $(BUILD)/genesis_stage0 core/selfhost/genesis.vn
 	cp $(BUILD)/genesis_stage2 $@
 	chmod +x $@
 
-$(BUILD)/vinext_v4_tool: $(V4_SRC) core/ffi_runtime.h core/vericode.h core/smocq_cov.h graphics_physics/liquid_gpu.h security/heracles.h security/hotpatch.h | $(BUILD)
-	$(CC) $(CFLAGS) $(filter %.c,$^) -lm -ldl -o $@
+$(BUILD)/vinext_v4_tool: $(V4_SRC) core/ffi_runtime.h core/vericode.h core/smocq_cov.h graphics_physics/liquid_gpu.h security/heracles.h security/hotpatch.h targets/vn_transpile.h targets/proofgrid_proto.h | $(BUILD)
+	$(CC) $(CFLAGS) -pthread $(filter %.c,$^) -lm -ldl -o $@
 
 $(BUILD)/evolve_engine: core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c ai_train/hdc.c ai_train/hdc_memory.c core/evolve_isa.h | $(BUILD)
 	$(CC) $(CFLAGS) $(filter %.c,$^) -lm -o $@
@@ -153,8 +156,9 @@ test: all
 	node targets/test_wasm.mjs
 	node mcp/test_mcp.mjs
 	node tests/test_v4_suite.mjs
+	node tests/test_v5_suite.mjs
 	@echo "========================================"
-	@echo "ALL 9 DIRECTORIES + v4.0 SUITE: PASS"
+	@echo "ALL 9 DIRECTORIES + v4.0 + v5.0: PASS"
 	@echo "========================================"
 
 asan: | $(BUILD)
@@ -171,7 +175,7 @@ asan: | $(BUILD)
 	$(CC) $(ASAN) -pthread $(TGT_LIB) security/sha3.c security/pq_sig.c targets/test_targets.c -lm -o $(BUILD)/tt_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tt_asan
 	$(CC) $(ASAN) -pthread tests/test_v2_stack.c $(V2_LIB) graphics_physics/sdf.c graphics_physics/sdf_wasm.c -lm -ldl -o $(BUILD)/tv2_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tv2_asan
 	$(CC) $(ASAN) core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c ai_train/hdc.c ai_train/hdc_memory.c -lm -o $(BUILD)/ev_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ev_asan --fast --fuzz 100 --standalone 10 --seed 99 --compiler $(BUILD)/s1_asan --ref-compiler $(BUILD)/genesis_stage0_asan --out $(BUILD)/ev_asan.json
-	$(CC) $(ASAN) $(V4_SRC) -lm -ldl -o $(BUILD)/v4_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/v4_asan selftest
+	$(CC) $(ASAN) -pthread $(V4_SRC) -lm -ldl -o $(BUILD)/v4_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/v4_asan selftest
 	$(CC) $(ASAN) -pthread $(PG_SRC) -lm -o $(BUILD)/pg_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/pg_asan selftest --opt-in
 	$(CC) $(ASAN) -pthread $(WS_SRC) -lm -ldl -o $(BUILD)/ws_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ws_asan --fast --seed 42 --out $(BUILD)/ws_asan.json
 	$(CC) $(ASAN) tests/test_arm_twin.c $(CT_LIB) targets/tts_formant.c targets/audio_codec.c targets/emit_backends.c targets/net_tls.c ai_train/hdc.c ai_train/hdc_memory.c -lm -ldl -o $(BUILD)/at_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/at_asan

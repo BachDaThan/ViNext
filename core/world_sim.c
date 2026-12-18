@@ -522,6 +522,195 @@ static void run_mr_compress(int n, uint64_t *rng, ws_domain_stats_t *st) {
     }
 }
 
+/* ============================================================================
+ * 8. ViNext v5.0 — OMNI-EPIC / POET Open-Ended Problem Forge
+ *    Co-evolves (environment_genome, solver_genome) pairs across 4 families:
+ *      0: pid_regime        (damping, disturbance, lag, mass)
+ *      1: ring_hash_stress  (load, burst, skew, collisions)
+ *      2: codec_adversarial (entropy, run_len, period, noise)
+ *      3: sched_constraint  (tasks, slack, jitter, deps)
+ *    Minimal Criterion (MC): score in [0.15, 0.90] (Goldilocks learnability).
+ *    Interestingness Score: 0.35*novelty_knn + 0.35*learnability + 0.30*surprise.
+ * ============================================================================ */
+typedef struct {
+    int    family;
+    double p[4];   /* environment parameters in [0.05, 1.0] */
+    double w[4];   /* paired solver policy parameters in [0.0, 1.0] */
+    double init_score;
+    double best_score;
+    double novelty;
+    double learnability;
+    double surprise;
+    double interestingness;
+    int    active;
+} poet_pair_t;
+
+static const char *poet_family_name(int f) {
+    switch (f & 3) {
+    case 0: return "pid_regime";
+    case 1: return "ring_hash_stress";
+    case 2: return "codec_adversarial";
+    default: return "sched_constraint";
+    }
+}
+
+static double clamp01(double v) { return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v); }
+
+/* Smooth coupled evaluation in [0, 1]: tests how well solver w adapts to env p */
+static double poet_eval(const double p[4], int family, const double w[4]) {
+    double err = 0.0;
+    for (int i = 0; i < 4; i++) {
+        /* Optimal solver depends nonlinearly on cross-coupled env parameters */
+        double target = clamp01(0.65 * p[i] + 0.25 * (1.0 - p[(i + 1) & 3]) +
+                                0.10 * sin(3.14159 * p[(i + family) & 3]));
+        double d = w[i] - target;
+        err += d * d;
+    }
+    double diff = 0.25 * (p[0] + p[1] + p[2] + p[3]);
+    double score = exp(-(2.2 + 2.5 * diff) * err);
+    return clamp01(score);
+}
+
+static double poet_env_dist(const poet_pair_t *a, const poet_pair_t *b) {
+    double s = (a->family == b->family) ? 0.0 : 0.6;
+    for (int i = 0; i < 4; i++) { double d = a->p[i] - b->p[i]; s += d * d; }
+    return sqrt(s);
+}
+
+static double poet_optimize_solver(const double p[4], int family, double w[4], int steps, uint64_t *rng) {
+    double best = poet_eval(p, family, w);
+    double step_sz = 0.16;
+    for (int st = 0; st < steps; st++) {
+        double cand[4];
+        for (int i = 0; i < 4; i++) cand[i] = clamp01(w[i] + (rng_f01(rng) * 2.0 - 1.0) * step_sz);
+        double sc = poet_eval(p, family, cand);
+        if (sc > best) { best = sc; memcpy(w, cand, sizeof(cand)); }
+        step_sz *= 0.94;
+    }
+    return best;
+}
+
+static void run_poet_forge(int gens, uint64_t *rng, ws_poet_stats_t *out) {
+    memset(out, 0, sizeof(*out));
+    out->generations = gens;
+    enum { MAX_ACTIVE = 8, MAX_ARCH = 64 };
+    poet_pair_t active[MAX_ACTIVE];
+    poet_pair_t arch[MAX_ARCH];
+    int na = 0, narch = 0;
+
+    /* Seed 4 initial niches (one per family) */
+    for (int f = 0; f < 4; f++) {
+        poet_pair_t *x = &active[na++];
+        memset(x, 0, sizeof(*x));
+        x->family = f; x->active = 1;
+        for (int i = 0; i < 4; i++) { x->p[i] = 0.25 + 0.15 * rng_f01(rng); x->w[i] = 0.5; }
+        x->init_score = poet_eval(x->p, x->family, x->w);
+        x->best_score = poet_optimize_solver(x->p, x->family, x->w, 10, rng);
+        x->learnability = clamp01(x->best_score - x->init_score);
+        out->niches_created++;
+        if (narch < MAX_ARCH) arch[narch++] = *x;
+    }
+
+    for (int g = 0; g < gens; g++) {
+        /* 1. Local co-evolution optimization step on every active niche */
+        for (int i = 0; i < na; i++) {
+            double sc = poet_optimize_solver(active[i].p, active[i].family, active[i].w, 8, rng);
+            if (!(sc >= 0.0 && sc <= 1.0)) out->safety_violations++;
+            active[i].best_score = sc;
+        }
+        /* 2. Propose mutated child environments & filter by Minimal Criterion + novelty */
+        int best_ci = -1;
+        double best_nov = -1.0;
+        poet_pair_t cands[6];
+        for (int c = 0; c < 6; c++) {
+            const poet_pair_t *par = &active[rng_u32(rng, (uint32_t)na)];
+            cands[c] = *par;
+            if (rng_f01(rng) < 0.25) cands[c].family = (int)rng_u32(rng, 4);
+            for (int i = 0; i < 4; i++)
+                cands[c].p[i] = clamp01(par->p[i] + (rng_f01(rng) * 2.0 - 1.0) * 0.28);
+            double pre = poet_eval(cands[c].p, cands[c].family, cands[c].w);
+            out->candidates_eval++;
+            if (pre < 0.12 || pre > 0.92) continue; /* Minimal Criterion (MC) */
+            /* 3-NN novelty against archive */
+            double dmin[3] = { 9.0, 9.0, 9.0 };
+            for (int a = 0; a < narch; a++) {
+                double dd = poet_env_dist(&cands[c], &arch[a]);
+                if (dd < dmin[2]) {
+                    dmin[2] = dd;
+                    if (dmin[2] < dmin[1]) { double t = dmin[1]; dmin[1] = dmin[2]; dmin[2] = t; }
+                    if (dmin[1] < dmin[0]) { double t = dmin[0]; dmin[0] = dmin[1]; dmin[1] = t; }
+                }
+            }
+            int kk = narch < 3 ? narch : 3;
+            double nov = 0.0; for (int k = 0; k < kk; k++) nov += dmin[k];
+            nov = clamp01((kk > 0 ? nov / (double)kk : 0.0) / 1.1);
+            cands[c].novelty = nov;
+            cands[c].init_score = pre;
+            if (nov > best_nov) { best_nov = nov; best_ci = c; }
+        }
+        if (best_ci >= 0) {
+            poet_pair_t child = cands[best_ci];
+            child.best_score = poet_optimize_solver(child.p, child.family, child.w, 12, rng);
+            child.learnability = clamp01((child.best_score - child.init_score) * 2.2);
+            /* Transfer surprise: spread of existing active solvers on child environment */
+            double smin = 1.0, smax = 0.0;
+            for (int i = 0; i < na; i++) {
+                double ts = poet_eval(child.p, child.family, active[i].w);
+                if (ts < smin) smin = ts;
+                if (ts > smax) smax = ts;
+            }
+            child.surprise = clamp01(smax - smin);
+            child.interestingness = 0.35 * child.novelty + 0.35 * child.learnability + 0.30 * child.surprise;
+            if (na < MAX_ACTIVE) active[na++] = child;
+            else active[g % MAX_ACTIVE] = child;
+            if (narch < MAX_ARCH) arch[narch++] = child;
+            out->niches_created++;
+        }
+        /* 3. Cross-niche solver transfer (POET stepping stones) */
+        for (int i = 0; i < na; i++) {
+            for (int j = 0; j < na; j++) {
+                if (i == j) continue;
+                double ts = poet_eval(active[j].p, active[j].family, active[i].w);
+                if (ts > active[j].best_score + 0.01) {
+                    memcpy(active[j].w, active[i].w, sizeof(active[j].w));
+                    active[j].best_score = ts;
+                    out->transfers_succeeded++;
+                }
+            }
+        }
+    }
+    /* Refresh archive interestingness stats & select top problems */
+    double isum = 0.0;
+    for (int i = 0; i < narch; i++) {
+        if (arch[i].interestingness <= 0.0) {
+            arch[i].interestingness = 0.35 * arch[i].novelty + 0.35 * arch[i].learnability + 0.30 * arch[i].surprise;
+        }
+        isum += arch[i].interestingness;
+        if (arch[i].interestingness > out->max_interestingness) out->max_interestingness = arch[i].interestingness;
+    }
+    out->niches_archived = narch;
+    out->mean_interestingness = narch > 0 ? isum / (double)narch : 0.0;
+    /* Sort archive descending by interestingness */
+    for (int i = 0; i < narch; i++) {
+        for (int j = i + 1; j < narch; j++) {
+            if (arch[j].interestingness > arch[i].interestingness) {
+                poet_pair_t t = arch[i]; arch[i] = arch[j]; arch[j] = t;
+            }
+        }
+    }
+    out->top_count = narch < WS_POET_MAX_TOP ? narch : WS_POET_MAX_TOP;
+    for (int i = 0; i < out->top_count; i++) {
+        snprintf(out->top[i].family, sizeof(out->top[i].family), "%s", poet_family_name(arch[i].family));
+        memcpy(out->top[i].params, arch[i].p, sizeof(arch[i].p));
+        out->top[i].difficulty = 0.25 * (arch[i].p[0] + arch[i].p[1] + arch[i].p[2] + arch[i].p[3]);
+        out->top[i].novelty = arch[i].novelty;
+        out->top[i].learnability = arch[i].learnability;
+        out->top[i].transfer_surprise = arch[i].surprise;
+        out->top[i].interestingness = arch[i].interestingness;
+        out->top[i].best_score = arch[i].best_score;
+    }
+}
+
 static void print_dom_json(FILE *f, const char *name, const ws_domain_stats_t *d, int comma) {
     fprintf(f, "    \"%s\": {\"episodes\": %d, \"hard_failures\": %d, \"loss_sum\": %.6f, "
                "\"max_loss\": %.6f, \"worst\": \"%s\"}%s\n",
@@ -555,6 +744,9 @@ int main(int argc, char **argv) {
     run_mr_sdf(per_mr, &rng, &rep.mr_sdf);
     run_mr_tts(per_mr, &rng, &rep.mr_tts);
     run_mr_compress(per_mr, &rng, &rep.mr_compress);
+    int poet_gens = episodes >= 200 ? 24 : 12;
+    run_poet_forge(poet_gens, &rng, &rep.poet);
+    rep.total_hard_failures += rep.poet.safety_violations;
 
     const ws_domain_stats_t *all[] = {
         &rep.robotics, &rep.flashdb, &rep.network, &rep.audio,
@@ -579,11 +771,15 @@ int main(int argc, char **argv) {
            rep.mr_sdf.episodes, rep.mr_sdf.hard_failures,
            rep.mr_tts.episodes, rep.mr_tts.hard_failures,
            rep.mr_compress.episodes, rep.mr_compress.hard_failures);
+    printf("  poet_forge: gens=%d niches=%d archived=%d transfers=%d mean_I=%.4f max_I=%.4f safety_viol=%d\n",
+           rep.poet.generations, rep.poet.niches_created, rep.poet.niches_archived,
+           rep.poet.transfers_succeeded, rep.poet.mean_interestingness,
+           rep.poet.max_interestingness, rep.poet.safety_violations);
 
     if (out_path) {
         FILE *f = fopen(out_path, "wb");
         if (!f) { perror("world_sim out"); return 1; }
-        fprintf(f, "{\n  \"version\": \"4.0.0-vinext\",\n  \"seed\": %llu,\n"
+        fprintf(f, "{\n  \"version\": \"5.0.0-vinext\",\n  \"seed\": %llu,\n"
                    "  \"total_episodes\": %d,\n  \"hard_failures\": %d,\n"
                    "  \"loss_sum\": %.6f,\n  \"loss_bound_B\": 1.0,\n"
                    "  \"crc_upper_bound\": %.8f,\n  \"domains\": {\n",
@@ -596,7 +792,26 @@ int main(int argc, char **argv) {
         print_dom_json(f, "mr_sdf", &rep.mr_sdf, 1);
         print_dom_json(f, "mr_tts", &rep.mr_tts, 1);
         print_dom_json(f, "mr_compress", &rep.mr_compress, 0);
-        fprintf(f, "  }\n}\n");
+        fprintf(f, "  },\n  \"poet_forge\": {\n"
+                   "    \"generations\": %d, \"candidates_eval\": %d,\n"
+                   "    \"niches_created\": %d, \"niches_archived\": %d,\n"
+                   "    \"transfers_succeeded\": %d, \"safety_violations\": %d,\n"
+                   "    \"mean_interestingness\": %.5f, \"max_interestingness\": %.5f,\n"
+                   "    \"top_problems\": [\n",
+                rep.poet.generations, rep.poet.candidates_eval,
+                rep.poet.niches_created, rep.poet.niches_archived,
+                rep.poet.transfers_succeeded, rep.poet.safety_violations,
+                rep.poet.mean_interestingness, rep.poet.max_interestingness);
+        for (int i = 0; i < rep.poet.top_count; i++) {
+            const ws_poet_niche_t *t = &rep.poet.top[i];
+            fprintf(f, "      {\"family\":\"%s\",\"difficulty\":%.4f,\"novelty\":%.4f,"
+                       "\"learnability\":%.4f,\"transfer_surprise\":%.4f,"
+                       "\"interestingness\":%.4f,\"best_score\":%.4f}%s\n",
+                    t->family, t->difficulty, t->novelty, t->learnability,
+                    t->transfer_surprise, t->interestingness, t->best_score,
+                    i + 1 < rep.poet.top_count ? "," : "");
+        }
+        fprintf(f, "    ]\n  }\n}\n");
         fclose(f);
     }
     return rep.total_hard_failures == 0 ? 0 : 1;

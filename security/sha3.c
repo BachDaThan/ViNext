@@ -1,4 +1,5 @@
 #include "security.h"
+#include "ct.h"
 #include <string.h>
 
 static uint64_t rotl64(uint64_t x, unsigned int n) {
@@ -79,7 +80,11 @@ static void keccak_sponge(size_t rate, uint8_t domain, const uint8_t *in, size_t
         }
         out += take; out_len -= take;
     }
+    ct_memzero(st, sizeof(st));
+    ct_memzero(buf, sizeof(buf));
 }
+
+void ct_memzero_pub(void *p, size_t n) { ct_memzero(p, n); }
 
 void sha3_256(const uint8_t *in, size_t len, uint8_t out[32]) { keccak_sponge(136, 0x06, in, len, out, 32); }
 void sha3_512(const uint8_t *in, size_t len, uint8_t out[64]) { keccak_sponge(72,  0x06, in, len, out, 64); }

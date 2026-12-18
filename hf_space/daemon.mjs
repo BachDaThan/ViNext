@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * ViNext v3.1 — 24/7 Autonomous Background Evolution Daemon (Hugging Face Space)
+ * ViNext v5.0 — 24/7 Autonomous Background Evolution & Harvesting Daemon (HF Space)
  * - Runs bounded cycles of 3-way differential fuzzing, E-Graph saturation,
  *   STOKE/MAP-Elites synthesis, Open-Ended Novelty Search, and Anti-Bloat Distillation.
  * - Sleeps CYCLE_REST_MS between cycles to avoid saturating free 2 vCPU hardware.
@@ -402,7 +402,7 @@ async function runCycle(cycle, paths, seenFps, harness) {
     log(`cycle ${cycle} done (no new discoveries to package; fuzz_total=${status.fuzz_total})`);
   }
 
-  /* ViNext v3.1: Adversarial World Architect + Autonomous Metamorphic Testing */
+  /* ViNext v5.0: Adversarial World Architect + Metamorphic Testing + OMNI-EPIC/POET Forge */
   if (WORLD_EPISODES > 0 && fs.existsSync(WORLD_BIN)) {
     const worldOut = path.join(STATE_DIR, 'world_report.json');
     try {
@@ -412,10 +412,45 @@ async function runCycle(cycle, paths, seenFps, harness) {
       status.world_hard_failures += Number(wr.hard_failures || 0);
       status.world_loss_sum += Number(wr.loss_sum || 0);
       status.world_crc_ub = Number(((status.world_loss_sum + 1) / (status.world_episodes_total + 1)).toFixed(6));
-      log(`world_sim ok (+${wr.total_episodes} ep, hf=${wr.hard_failures}, crc_ub=${status.world_crc_ub})`);
+      if (wr.poet_forge) {
+        status.poet_niches = Number(wr.poet_forge.niches_created || 0);
+        status.poet_max_interestingness = Number(wr.poet_forge.max_interestingness || 0);
+      }
+      log(`world_sim ok (+${wr.total_episodes} ep, hf=${wr.hard_failures}, crc_ub=${status.world_crc_ub}, poet_niches=${status.poet_niches ?? 0})`);
     } catch (we) {
       status.world_hard_failures++;
       log(`world_sim flagged failure: ${we.code ?? we.message}`);
+    }
+  }
+
+  /* ViNext v5.0: Autonomous SPDX-Firewall Harvester + Library Forging (every cycle 1 or % 4) */
+  const repoRoot = path.resolve(HERE, '..');
+  const harvScript = path.join(repoRoot, 'scripts', 'open_harvester.mjs');
+  const forgeScript = path.join(repoRoot, 'scripts', 'forge_library.mjs');
+  if ((cycle === 1 || cycle % 4 === 0) && fs.existsSync(harvScript)) {
+    try {
+      const hOut = path.join(STATE_DIR, 'harvest_report.json');
+      const kgOut = path.join(STATE_DIR, 'knowledge_graph.hfdb');
+      const { stdout } = await execFileAsync('node', [harvScript, '--live', '--kg', kgOut, '--out', hOut]);
+      const hr = JSON.parse(stdout.trim());
+      status.harvest_accepted = Number(hr.accepted || 0);
+      status.harvest_rejected = Number(hr.rejected || 0);
+      status.kg_triples = Number(hr.kg_triples_written || 0);
+      log(`harvester ok (mode=${hr.mode}, acc=${hr.accepted}, rej=${hr.rejected}, kg+=${hr.kg_triples_written})`);
+    } catch (he) {
+      log(`harvester skipped: ${he.code ?? he.message}`);
+    }
+  }
+  if ((cycle === 1 || cycle % 8 === 0) && fs.existsSync(forgeScript) && fs.existsSync(path.join(BIN_DIR, 'genesis_compiler'))) {
+    try {
+      const fOut = path.join(STATE_DIR, 'forge_report.json');
+      await execFileAsync('node', [forgeScript, '--no-sign', '--out', fOut]);
+      const fr = JSON.parse(fs.readFileSync(fOut, 'utf8'));
+      status.forge_cases = Number(fr.total_cases || 0);
+      status.forge_diffs = Number(fr.total_diffs || 0);
+      log(`forge ok (${fr.forged_count} libs, ${fr.total_cases} cases, diffs=${fr.total_diffs})`);
+    } catch (fe) {
+      log(`forge skipped: ${fe.code ?? fe.message}`);
     }
   }
 

@@ -1,0 +1,60 @@
+{
+  "version": "5.0.0-vinext",
+  "generated_by": "scripts/evolve_grammar.mjs",
+  "files_mined": 15,
+  "min_count": 2,
+  "bijective": true,
+  "total_chars_saved": 2192,
+  "keywords": [
+    {
+      "id": "ret0",
+      "wire": "rz",
+      "vi": "trả_không",
+      "canonical": "return 0;",
+      "occurrences": 74,
+      "chars_saved": 518,
+      "gbnf_terminal": "\"rz\"",
+      "description": "Early or terminal return of zero status"
+    },
+    {
+      "id": "inc1",
+      "wire": "pp",
+      "vi": "tăng_một",
+      "canonical": "+= 1;",
+      "occurrences": 298,
+      "chars_saved": 894,
+      "gbnf_terminal": "\"pp\"",
+      "description": "Unit stride increment"
+    },
+    {
+      "id": "dec1",
+      "wire": "mm",
+      "vi": "giảm_một",
+      "canonical": "-= 1;",
+      "occurrences": 28,
+      "chars_saved": 84,
+      "gbnf_terminal": "\"mm\"",
+      "description": "Unit stride decrement"
+    },
+    {
+      "id": "retneg1",
+      "wire": "re",
+      "vi": "trả_lỗi",
+      "canonical": "return -1;",
+      "occurrences": 80,
+      "chars_saved": 640,
+      "gbnf_terminal": "\"re\"",
+      "description": "Standard -1 error return sentinel"
+    },
+    {
+      "id": "loop0",
+      "wire": "wh",
+      "vi": "lặp_mãi",
+      "canonical": "while (1)",
+      "occurrences": 8,
+      "chars_saved": 56,
+      "gbnf_terminal": "\"wh\"",
+      "description": "Unconditional loop header"
+    }
+  ]
+}
