@@ -157,8 +157,16 @@ async function testPackaging() {
   assert.match(releaseWorkflow, /packages:\s*platform-tools/);
   assert.doesNotMatch(releaseWorkflow, /packages:\s*tools(?:\s|$)/);
   assert.match(releaseWorkflow, /Build required Android Launcher APK/);
-  assert.match(releaseWorkflow, /assembleRelease/);
-  assert.match(releaseWorkflow, /unzip -Z1/);
+  assert.ok(releaseWorkflow.includes('scripts/build_android_launcher.sh'));
+  const androidBuildScript = fs.readFileSync(path.join(ROOT, 'scripts', 'build_android_launcher.sh'), 'utf8');
+  assert.match(androidBuildScript, /gradle --no-daemon clean assembleRelease --stacktrace --console=plain/);
+  assert.match(androidBuildScript, /unzip -Z1/);
+  assert.match(androidBuildScript, /::error title=/);
+  assert.ok(androidBuildScript.includes('lib/$ABI/libvinext.so'));
+  const ciWorkflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+  assert.ok(ciWorkflow.includes('Android Launcher APK (4 ABIs)'));
+  assert.ok(ciWorkflow.includes('scripts/build_android_launcher.sh'));
+  assert.match(ciWorkflow, /android-launcher-project/);
   const androidSources = [...launcherCmake.matchAll(/\$\{VINEXT_ROOT\}\/([^\s)"]+\.c)/g)]
     .map(([, source]) => path.join(launcherSharedRoot, source));
   assert.ok(androidSources.length > 0, 'packaged Android CMake source list must not be empty');

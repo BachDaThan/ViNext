@@ -114,15 +114,7 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build required Android Launcher APK
-        run: |
-          (cd build/dist_rel/launcher/android && gradle --no-daemon clean assembleRelease)
-          APK=$(find build/dist_rel/launcher/android -type f -path '*/build/outputs/apk/release/*.apk' -print -quit)
-          test -n "$APK"
-          APK_ENTRIES=$(unzip -Z1 "$APK")
-          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
-            grep -Fqx "lib/$abi/libvinext.so" <<< "$APK_ENTRIES"
-          done
-          cp "$APK" build/release_assets/vinext-phantom-launcher.apk
+        run: bash scripts/build_android_launcher.sh build/dist_rel/launcher/android build/release_assets/vinext-phantom-launcher.apk
 
       - name: Generate SHA-256 checksums
         run: |

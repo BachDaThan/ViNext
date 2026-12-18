@@ -232,6 +232,53 @@ jobs:
             tests/regressions/fuzz_fail_*.vn
           if-no-files-found: ignore
 
+      - name: Upload packaged Android launcher project
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-launcher-project
+          path: build/dist_test/launcher/
+          if-no-files-found: error
+
+  android-launcher:
+    name: Android Launcher APK (4 ABIs)
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Download packaged Android launcher project
+        uses: actions/download-artifact@v7
+        with:
+          name: android-launcher-project
+          path: build/dist_test/launcher
+
+      - name: Set up Java 17 for Android build
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: platform-tools
+
+      - name: Install Android release toolchains
+        run: |
+          printf 'y\n%.0s' {1..100} | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
+          echo "ANDROID_NDK_VERSION=26.3.11579264" >> "$GITHUB_ENV"
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build and validate Android Launcher APK
+        run: bash scripts/build_android_launcher.sh build/dist_test/launcher/android build/android-launcher-ci.apk
+
   sanitizers:
     name: ASan + UBSan Safety Audit
     runs-on: ubuntu-latest
