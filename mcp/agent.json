@@ -2,16 +2,16 @@
   "schema": "a2a-agent-card/v1",
   "name": "INFINITE-GENESIS",
   "product": "ViNext",
-  "version": "5.0.0",
-  "tagline": "Cognitive Self-Evolving Language (CSEL) & AI-Native Token-Minified Language",
-  "description": "Self-hosted (<150 KB, 0 LLVM/GCC/libc) multilingual & V-Wire native compiler (TPDE 2-pass regalloc, HERACLES provable self-healing, pure-ViNext ELF64 FFI), dual-track vericoding + SMT, Smocq-CoV binary equivalence, optimistic e-graph + ExpEvolve/CASCADE, SLH-DSA-SHAKE-128f hot-patch sandbox, Liquid CPU/Wasm/WebGPU dispatch, Immortal Causal Actors, and native MCP server.",
+  "version": "6.0.0",
+  "tagline": "ViNext v6.0 Omega — Darwinian Self-Rewriting, Holographic Cognitive & Living App Organism",
+  "description": "Self-hosted (<150 KB, 0 LLVM/GCC/libc) multilingual & V-Wire native compiler (0.6.0-vinext, TPDE 2-pass regalloc, HERACLES provable self-healing, pure-ViNext ELF64 FFI), universal transpiler (C11/Rust/TS/WASI 0.3), Darwin Gödel Machine multi-branch archive, SEAL-BitNet 1.58-bit self-adapting ternary weights, Neuro-Symbolic Reflex Loop + Whole-Module AlphaEvolve, Infinite Kolmogorov-HDC Paging, Sub-1-bit Speculative MoE (0.50 bpw), Holographic PBR/Radiance/E-Graph Shader engine, non-invasive Phantom Launcher, SLH-DSA-SHAKE-128f Living App delta OTA, zero-fragmentation compacting arena, and native MCP server.",
   "repository": "https://github.com/BachDaThan/ViNext",
   "protocols": {
     "mcp": {
       "transport": "stdio",
       "command": "./vinext mcp",
       "version": "2024-11-05",
-      "tools_count": 16
+      "tools_count": 20
     },
     "proofgrid": {
       "version": 2,
@@ -21,17 +21,20 @@
   },
   "capabilities": [
     "compile-native-elf64-zero-libc",
+    "universal-transpile-c11-rust-ts-wasi03",
     "vwire-isomorphic-token-minified-syntax",
-    "delta-ast-slicer-80pct-reduction",
-    "gbnf-constrained-decoding-grammar",
-    "zero-token-local-auto-repair",
-    "dual-track-vericoding-smt",
-    "smocq-cov-binary-equivalence",
-    "heracles-cfg-self-healing",
-    "slh-dsa-hotpatch-sandbox",
-    "liquid-cpu-wasm-webgpu-dispatch",
-    "immortal-causal-actors-flashdb-v2",
-    "ape-polyglot-packaging-futamura-cogen"
+    "darwin-godel-machine-multi-branch-archive",
+    "seal-bitnet-1.58bit-mezo-ff-self-adaptation",
+    "neuro-symbolic-reflex-loop-alphaevolve-module",
+    "asynchronous-frontier-distillation-mcp",
+    "infinite-kolmogorov-hdc-paging",
+    "meta-objective-local-utility-evolution",
+    "sub-1-bit-speculative-moe-top2",
+    "holographic-pbr-ntc-radiance-egraph-shader",
+    "zero-alloc-flexbox-grid-layout",
+    "non-invasive-phantom-launcher-anti-cheat-safe",
+    "living-app-slh-dsa-delta-ota",
+    "zero-fragmentation-compacting-arena"
   ],
   "surfaces": ["en", "vi", "ja", "ko", "v-wire"],
   "artifacts": {

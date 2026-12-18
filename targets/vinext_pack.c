@@ -83,14 +83,16 @@ int main(int argc, char **argv) {
     ape_spec_t spec;
     memset(&spec, 0, sizeof(spec));
     spec.app_name = app_name;
-    int do_pc = 0, do_mobile = 0, do_web = 0, do_embedded = 0;
+    int do_pc = 0, do_mobile = 0, do_web = 0, do_embedded = 0, do_launcher = 0, do_ota = 0;
 
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--all") == 0) do_pc = do_mobile = do_web = do_embedded = 1;
+        if (strcmp(argv[i], "--all") == 0) do_pc = do_mobile = do_web = do_embedded = do_launcher = do_ota = 1;
         else if (strcmp(argv[i], "--pc") == 0) do_pc = 1;
         else if (strcmp(argv[i], "--mobile") == 0) do_mobile = 1;
         else if (strcmp(argv[i], "--web") == 0) do_web = 1;
         else if (strcmp(argv[i], "--embedded") == 0) do_embedded = 1;
+        else if (strcmp(argv[i], "--launcher") == 0) do_launcher = 1;
+        else if (strcmp(argv[i], "--ota") == 0) do_ota = 1;
         else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_dir = argv[++i];
         else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) spec.app_name = app_name = argv[++i];
         else if (strcmp(argv[i], "--linux-x64") == 0 && i + 1 < argc) spec.linux_x64 = argv[++i];
@@ -100,12 +102,14 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--macos-x64") == 0 && i + 1 < argc) spec.macos_x64 = argv[++i];
         else if (strcmp(argv[i], "--macos-arm64") == 0 && i + 1 < argc) spec.macos_arm64 = argv[++i];
         else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: vinext_pack [--all|--pc|--mobile|--web|--embedded] [--out dir]\n"
+            printf("Usage: vinext_pack [--all|--pc|--mobile|--web|--embedded|--launcher|--ota] [--out dir]\n"
                    "  [--linux-x64 bin] [--linux-armv7 bin] [--windows exe] [--macos-x64 bin] [--macos-arm64 bin]\n");
             return 0;
         }
     }
-    if (!do_pc && !do_mobile && !do_web && !do_embedded) do_pc = do_mobile = do_web = do_embedded = 1;
+    if (!do_pc && !do_mobile && !do_web && !do_embedded && !do_launcher && !do_ota) {
+        do_pc = do_mobile = do_web = do_embedded = do_launcher = do_ota = 1;
+    }
     if (!spec.linux_x64 && file_exists("build/vinext_assistant")) spec.linux_x64 = "build/vinext_assistant";
     if (!spec.linux_armv7 && file_exists("build/vinext-r1-armhf")) spec.linux_armv7 = "build/vinext-r1-armhf";
 
@@ -176,7 +180,8 @@ int main(int argc, char **argv) {
     snprintf(mf_path, sizeof(mf_path), "%s/build-manifest.json", out_dir);
     FILE *mf = fopen(mf_path, "wb");
     if (!mf) { perror("manifest"); return 1; }
-    fprintf(mf, "{\n  \"version\": \"5.0.0-vinext\",\n"
+    fprintf(mf, "{\n  \"version\": \"6.0.0-vinext\",\n"
+                "  \"architecture\": \"living-app-decoupled-shell-core\",\n"
                 "  \"futamura_cogen\": {\"name\":\"%s\",\"nodes_before\":%d,\"nodes_after\":%d,\"folded_branches\":%d},\n"
                 "  \"artifacts\": [\n",
                 cogen_rep.name, cogen_rep.nodes_before, cogen_rep.nodes_after, cogen_rep.folded_branches);
@@ -288,6 +293,79 @@ int main(int argc, char **argv) {
         first = 0;
         printf("[pack] Embedded/Robotics: %s/embedded/ (rv64=%zu B, aarch64=%zu B, verilog=%zu B)\n",
                out_dir, rv_sz, aa_sz, vl);
+    }
+
+    if (do_launcher) {
+        char ld_and[540], ld_ios[540], ld_pc[540], dst[600], src[540];
+        snprintf(ld_and, sizeof(ld_and), "%s/launcher/android", out_dir);
+        snprintf(ld_ios, sizeof(ld_ios), "%s/launcher/ios", out_dir);
+        snprintf(ld_pc, sizeof(ld_pc), "%s/launcher/pc", out_dir);
+        mkdir_p(ld_and); mkdir_p(ld_ios); mkdir_p(ld_pc);
+        const char *laf[] = {
+            "CMakeLists.txt", "vinext_jni.c", "ViNextBridge.kt",
+            "PhantomLauncherActivity.kt", "AndroidManifest.xml",
+            "build.gradle.kts", "settings.gradle.kts"
+        };
+        for (size_t i = 0; i < sizeof(laf) / sizeof(laf[0]); i++) {
+            snprintf(src, sizeof(src), "targets/mobile/android/%s", laf[i]);
+            snprintf(dst, sizeof(dst), "%s/%s", ld_and, laf[i]);
+            copy_file(src, dst, 0);
+        }
+        const char *lif[] = {
+            "Package.swift", "vinext_ios.h", "vinext_ios.c", "ViNextKit.swift", "PhantomLauncher.swift"
+        };
+        for (size_t i = 0; i < sizeof(lif) / sizeof(lif[0]); i++) {
+            snprintf(src, sizeof(src), "targets/mobile/ios/%s", lif[i]);
+            snprintf(dst, sizeof(dst), "%s/%s", ld_ios, lif[i]);
+            copy_file(src, dst, 0);
+        }
+        const char *pc_cfg =
+            "{\n"
+            "  \"product\": \"ViNext Phantom Launcher\",\n"
+            "  \"version\": \"6.0.0-vinext\",\n"
+            "  \"invasive_memory_access\": false,\n"
+            "  \"anti_cheat_safe\": true,\n"
+            "  \"modules\": [\n"
+            "    \"optical_temporal_frame_booster_and_sr\",\n"
+            "    \"predictive_pid_thermal_battery_flash_governor\",\n"
+            "    \"universal_media_bitnet_denoiser_vi_tts\",\n"
+            "    \"tri_task_outdoor_modem_dr_ducker_3tier_ram\",\n"
+            "    \"hybrid_swarm_display_offload\"\n"
+            "  ],\n"
+            "  \"launch_method\": \"standard_os_intent_or_exec_no_ptrace\"\n"
+            "}\n";
+        snprintf(dst, sizeof(dst), "%s/launcher.json", ld_pc);
+        write_buf(dst, pc_cfg, strlen(pc_cfg));
+        fprintf(mf, "%s    {\"platform\":\"phantom-launcher\",\"dir\":\"launcher\","
+                    "\"invasive_memory_access\":false,\"anti_cheat_safe\":true,"
+                    "\"targets\":[\"android-gradle\",\"ios-swiftpm\",\"pc-ape\"]}",
+                first ? "" : ",\n");
+        first = 0;
+        printf("[pack] Non-invasive Phantom Launcher: %s/launcher/{android,ios,pc}/\n", out_dir);
+    }
+
+    if (do_ota) {
+        char ota_core[540], ota_shell[540], dst[600];
+        snprintf(ota_core, sizeof(ota_core), "%s/ota/core", out_dir);
+        snprintf(ota_shell, sizeof(ota_shell), "%s/ota/shell", out_dir);
+        mkdir_p(ota_core); mkdir_p(ota_shell);
+        if (file_exists("build/genesis_compiler")) {
+            snprintf(dst, sizeof(dst), "%s/genesis_compiler", ota_core);
+            copy_file("build/genesis_compiler", dst, 1);
+        }
+        if (file_exists("core/std.vn")) {
+            snprintf(dst, sizeof(dst), "%s/std.vn", ota_core);
+            copy_file("core/std.vn", dst, 0);
+        }
+        snprintf(dst, sizeof(dst), "%s/shell-meta.json", ota_shell);
+        const char *sm = "{\"shell_version\":\"6.0.0\",\"core_hot_swappable\":true,"
+                         "\"signature\":\"SLH-DSA-SHAKE-128f\",\"rollback\":\"HERACLES-HFCL\"}\n";
+        write_buf(dst, sm, strlen(sm));
+        fprintf(mf, "%s    {\"platform\":\"living-app-ota\",\"dir\":\"ota\","
+                    "\"decoupled\":true,\"delta_codec\":\"vcdiff-copy-add+lz77-rans+slh-dsa\"}",
+                first ? "" : ",\n");
+        first = 0;
+        printf("[pack] Living App OTA layout: %s/ota/{shell,core}/\n", out_dir);
     }
 
     fprintf(mf, "\n  ]\n}\n");

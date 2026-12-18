@@ -16,6 +16,8 @@ typedef enum {
     MEM_ASSISTANT = 3,
     MEM_PREF = 4,
     MEM_KG_TRIPLE = 5,
+    MEM_DGM_NODE = 6,
+    MEM_SKILL_SEED = 7,
     MEM_TOMBSTONE = 0xff
 } hdcmem_kind_t;
 
@@ -62,7 +64,10 @@ typedef enum {
     ACT_CHECKPOINT = 4,
     ACT_HEAL       = 5,
     ACT_SYNC       = 6,
-    ACT_SKILL      = 7
+    ACT_SKILL      = 7,
+    ACT_DGM        = 8,
+    ACT_OTA        = 9,
+    ACT_PARTITION  = 10
 } vn_actor_ev_kind_t;
 
 typedef struct {

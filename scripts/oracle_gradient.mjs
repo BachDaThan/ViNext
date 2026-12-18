@@ -179,10 +179,143 @@ export function runOracleGradient({ quick = false } = {}) {
   }
 }
 
+const C_MODULE_ORACLE_SRC = `
+#include <stdint.h>
+#include <stdio.h>
+#define CAP 1024
+int main(void) {
+    uint64_t buf[CAP] = {0};
+    uint64_t head = 0, tail = 0, acc = 0;
+    for (uint64_t it = 0; it < 200000; it++) {
+        buf[head] = (it * 131ULL + 7ULL) & 65535ULL;
+        head = (head + 1ULL) & (CAP - 1ULL);
+        if (head == tail) tail = (tail + 1ULL) & (CAP - 1ULL);
+        if ((it & 3ULL) != 0 && tail != head) {
+            acc = (acc * 33ULL + buf[tail]) & 0x7fffffffffffffffULL;
+            tail = (tail + 1ULL) & (CAP - 1ULL);
+        }
+    }
+    uint64_t rem = 0;
+    for (uint64_t i = 0; i < CAP; i++) rem = (rem ^ (buf[i] * (i + 1ULL)));
+    printf("%llu %llu\\n", (unsigned long long)acc, (unsigned long long)(rem & 0x7fffffffffffffffULL));
+    return 0;
+}
+`;
+
+function vnRingModuleProg(variant) {
+  const wrap = variant === 'mod_div'
+    ? `(idx + 1) - ((idx + 1) / 1024) * 1024`
+    : `(idx + 1) & 1023`;
+  const checksum = variant === 'mask_unroll4'
+    ? `fn ring_checksum(buf: i64) -> i64 {
+         let rem = 0; let i = 0;
+         while (i + 4 <= 1024) {
+           rem = rem ^ (load64(buf + i * 8) * (i + 1));
+           rem = rem ^ (load64(buf + (i + 1) * 8) * (i + 2));
+           rem = rem ^ (load64(buf + (i + 2) * 8) * (i + 3));
+           rem = rem ^ (load64(buf + (i + 3) * 8) * (i + 4));
+           i += 4;
+         }
+         return rem & 0x7fffffffffffffff;
+       }`
+    : `fn ring_checksum(buf: i64) -> i64 {
+         let rem = 0; let i = 0;
+         while (i < 1024) {
+           rem = rem ^ (load64(buf + i * 8) * (i + 1));
+           i += 1;
+         }
+         return rem & 0x7fffffffffffffff;
+       }`;
+  return `
+fn ring_next(idx: i64) -> i64 { return ${wrap}; }
+fn ring_push(buf: i64, state: i64, val: i64) {
+  let h = load64(state + 0);
+  let t = load64(state + 8);
+  store64(buf + h * 8, val);
+  let nh = ring_next(h);
+  if (nh == t) { t = ring_next(t); }
+  store64(state + 0, nh);
+  store64(state + 8, t);
+}
+fn ring_pop(buf: i64, state: i64) -> i64 {
+  let h = load64(state + 0);
+  let t = load64(state + 8);
+  if (t == h) { return -1; }
+  let v = load64(buf + t * 8);
+  store64(state + 8, ring_next(t));
+  return v;
+}
+${checksum}
+fn main() {
+  let buf = syscall6(9, 0, 8192, 3, 34, -1, 0);
+  let st = syscall6(9, 0, 64, 3, 34, -1, 0);
+  let acc = 0;
+  let it = 0;
+  while (it < 200000) {
+    ring_push(buf, st, (it * 131 + 7) & 65535);
+    if ((it & 3) != 0) {
+      let v = ring_pop(buf, st);
+      if (v >= 0) { acc = (acc * 33 + v) & 0x7fffffffffffffff; }
+    }
+    it += 1;
+  }
+  print_int(acc); print_str(" "); print_int(ring_checksum(buf)); print_str("\\n");
+  return 0;
+}
+`;
+}
+
+// ViNext v6.0 Omega: Whole-Module Multi-Function Diff Evolution (AlphaEvolve-style)
+export function runModuleEvolution({ quick = false } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vn-modev-'));
+  try {
+    let expected = null;
+    if (probeTool('gcc').available) {
+      const cp = path.join(dir, 'mod_oracle.c');
+      const cb = path.join(dir, 'mod_oracle');
+      fs.writeFileSync(cp, C_MODULE_ORACLE_SRC, 'utf8');
+      execFileSync('gcc', ['-O3', cp, '-o', cb]);
+      expected = execFileSync(cb, [], { encoding: 'utf8', timeout: 5000 }).trim();
+    }
+    const variants = [];
+    for (const v of ['mod_div', 'mask_pow2', 'mask_unroll4']) {
+      const sp = path.join(dir, `${v}.vn`);
+      const bp = path.join(dir, v);
+      fs.writeFileSync(sp, vnRingModuleProg(v), 'utf8');
+      execFileSync(CC, [sp, '-o', bp, '--tiny']);
+      const r = timeRuns(bp, [], quick ? 3 : 5);
+      const norm = r.output.replace(/\s+/g, ' ').trim();
+      variants.push({
+        variant: v,
+        functions_coupled: 4,
+        elf_bytes: fs.statSync(bp).size,
+        median_ms: r.median_ms,
+        exact_match: expected ? (norm === expected) : true,
+        output: norm,
+      });
+    }
+    const baseMs = variants[0].median_ms;
+    for (const v of variants) {
+      v.speedup_vs_baseline = Number((baseMs / Math.max(0.05, v.median_ms)).toFixed(2));
+    }
+    const winner = variants.filter((v) => v.exact_match).sort((a, b) => a.median_ms - b.median_ms)[0];
+    return {
+      module: 'ring_buffer_4fn_cluster',
+      oracle_output: expected,
+      variants,
+      winner: winner ? winner.variant : null,
+      best_speedup: winner ? winner.speedup_vs_baseline : 1.0,
+    };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const quick = process.argv.includes('--quick');
+  const includeMod = process.argv.includes('--module');
   const outIdx = process.argv.indexOf('--out');
-  const rep = runOracleGradient({ quick });
+  const rep = includeMod ? runModuleEvolution({ quick }) : runOracleGradient({ quick });
   if (outIdx >= 0 && process.argv[outIdx + 1]) {
     fs.writeFileSync(process.argv[outIdx + 1], JSON.stringify(rep, null, 2) + '\n', 'utf8');
   }

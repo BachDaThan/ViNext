@@ -1,23 +1,35 @@
-# ViNext v5.0 (INFINITE-GENESIS) — Machine-Readable Agent Index (`llms.txt`)
+# ViNext v6.0 Omega (INFINITE-GENESIS) — Machine-Readable Agent Index (`llms.txt`)
 
-> Cognitive Self-Evolving Language (CSEL) & AI-Native Token-Minified Language.
+> Darwinian Self-Rewriting, Holographic Cognitive & Living App Organism.
 > Zero LLVM, zero GCC, zero external libc in the self-hosted core runtime.
 
 ## Quick Start
-- Build & test all 9 directories + v4.0 + v5.0: `./vinext setup` (or `make all test`)
+- Build & test all 9 directories + v4.0 + v5.0 + v6.0 Omega: `./vinext setup` (or `make all test`)
 - Scaffold / check / inspect toolchain: `./vinext init myproj`, `./vinext check main.vn`, `./vinext doctor`
 - Compile & run native ELF64: `./vinext run examples/hello_vi.vn`
 - Compile & run V-Wire (`.vnw` / `// @wire`): `./vinext run prog.vnw`
 - Transpile AST to official languages: `./vinext emit app.vn --emit <c|rust|ts|wasi> -o out`
-- Install SLH-DSA-signed 0-libc package: `./vinext get base64_codec` (registry: `packages/index.json`)
+- Install SLH-DSA-signed 0-libc package: `./vinext get base64_codec` (registry: `packages/index.json`; increments local anonymous utility telemetry)
 - Autonomous harvest / forge / autophagy / grammar evolution: `./vinext harvest [--live]`, `./vinext forge`, `./vinext autophagy`, `./vinext evolve-grammar`
-- Format losslessly (same ELF64 SHA-256): `./vinext fmt --wire a.vn` / `--vi a.vnw` / `--check-iso a.vn`
-- Start native MCP server (16 tools, 8 resources, stdio JSON-RPC 2.0): `./vinext mcp`
-- Package APE polyglot bundle (`vinext.com`): `./vinext pack --all --out build/dist`
-- Export compile-verified LoRA JSONL dataset: `./vinext export-dataset --out build/vinext_v5_dataset.jsonl`
+- v6.0 Omega CLI: `./vinext dgm`, `./vinext seal <db> <rule> <cls>`, `./vinext pager`, `./vinext spec-moe`, `./vinext holo --arch mali`, `./vinext launcher`, `./vinext ota --base a --target b`, `./vinext health`, `./vinext module-evolve --quick`, `./vinext meta-objective`
+- Start native MCP server (20 tools, 10 resources, stdio JSON-RPC 2.0): `./vinext mcp`
+- Package APE + Phantom Launcher + Living App OTA: `./vinext pack --all --launcher --ota --out build/dist`
+
+## v6.0 Omega Subsystems (10 Breakthroughs, `build/vinext_omega`)
+- `core/dgm_archive.{h,c}` — Darwin Gödel Machine multi-branch phylogenetic archive on HDC FlashDB v2 (`MEM_DGM_NODE=6`, `ACT_DGM=8`), sigmoid-fitness × `1/(1+children)` parent selection, CRC/hard-fail isolation, source AST/metric analyzer, reversible unified diffs.
+- `ai_train/seal_bitnet.{h,c}` — SEAL-BitNet 1.58-bit (`16→24→10`, 1.60 bpw, 125 B packed, mul-free `bitnet_gemv`) with Self-Edit curriculum, O(1)-memory MeZO + backprop-free Forward-Forward STE updates, rollback guard, SHA3-256 tamper-checked persistence.
+- `core/evolve_engine.c` & `scripts/oracle_gradient.mjs` — Bidirectional Neuro-Symbolic Reflex Loop (`SEAL-BitNet` ↔ STOKE/E-Graph) + Whole-Module AlphaEvolve diff evolution (`--module`, 4 coupled ring-buffer functions verified bit-exact vs `gcc -O3`).
+- `mcp/server.mjs` — Offline-first Asynchronous Frontier Distillation (`vinext_frontier_query`, `vinext_frontier_distill` with differential algebraic counterexample rejection → permanent `SEAL-BitNet` update), `vinext_meta_objective`, `vinext_omega_status` (20 tools / 10 resources).
+- `ai_train/kolmogorov_pager.{h,c}` & `compression/entropy.c` — Adaptive lossless `lz77_rans_{compress,decompress}` (RAW/LZ77/rANS/LZ77+rANS) Skill Seeds indexed by 2048-bit HDC + CRC32, paged on demand into a strictly bounded caller-supplied static RAM cache (LRU eviction, flash wear counters).
+- `scripts/meta_objective.mjs` & `hf_space/daemon.mjs` — Local-only anonymous utility telemetry (0 PII, 0 network) computing Dirichlet-smoothed fitness weights (`floor >= 0.05`) surfaced via `/api/meta-objective` & `/api/dgm`.
+- `compression/spec_moe.{h,c}` — Sub-1-bit VQ (0.50 bpw) + SVD rank-2 residual 8-expert MoE + resident BitNet 1.58-bit draft, Top-2 zero-alloc scratch routing, Leviathan-style speculative acceptance/rejection.
+- `graphics_physics/holo_engine.{h,c}` & `grammar/layout_flex.{h,c}` — Procedural PBR + NTC (`-96.29%` VRAM vs raw 8 KB 32×32 PBR stack), spatial-hash Radiance Cache with differential light update, variance-clamped Temporal Reprojection, E-Graph-optimized WGSL/GLSL shaders (Adreno/Mali/Apple/Desktop), and zero-allocation Flexbox/Grid UI layout solver.
+- `targets/phantom_launcher.{h,c}`, `targets/proofgrid_proto.h` (`PG_DISPLAY_TILE=7`), `targets/mobile/{android,ios}/` — Strictly **non-invasive, anti-cheat-safe** Phantom Launcher (0 `ptrace`, 0 `LD_PRELOAD`, 0 external process memory access): block-matching frame interpolation + 2× SR, 10 kHz predictive PID thermal/solar/battery/flash-coalescing governor, mul-free BitNet voice denoiser + VI 6-tone prosody, Tri-Task Outdoor multiplexer (modem coalescer, IMU/GPS dead-reckoning, 1 ms audio ducker, 3-tier static RAM isolation), and Hybrid Swarm Display Offload.
+- `security/hotpatch.{h,c}`, `scripts/build_ota_delta.mjs`, `.github/workflows/release-omega.yml` — Decoupled Shell/Core Living App OTA (`vn_delta_{encode,sign,verify_apply}`, VCDIFF-style COPY/ADD + LZ77+rANS + FIPS 205 SLH-DSA-SHAKE-128f, atomic rollback) and automated GitHub Release publishing/overwriting fixed tag `latest`.
+- `core/mem_defrag.{h,c}` & `core/std.vn` (`vna_*`, `kpage_*`, `seal_bitnet_step_q10`) — Handle-based Zero-Fragmentation Compacting Arena (C11 & pure-ViNext 0-libc, 0-byte compaction via 64-bit bitset) + Hardware Health monitor.
 
 ## Compiler & Core Runtime (`/core`, `/security`, `/graphics_physics`, `/ai_train`)
-- `core/selfhost/genesis.vn` — Self-hosted `0.5.0-vinext` compiler (`Stage 1 == Stage 2 == Stage 3` SHA-256 `4200b2b2...`, `100,264 B < 150 KB`, `PT_LOAD MemSiz = 952,232 B < 1 MB`, W^X ELF64, DCE, TPDE 2-pass linear-scan regalloc, HERACLES `try/recover` with loop `break`/`continue` `try_depth` unwind, `call_abi`, V-Wire `--wire`, `// @dsl`, JSON `--stats`, `--regmap`).
+- `core/selfhost/genesis.vn` — Self-hosted `0.6.0-vinext` compiler (`Stage 1 == Stage 2 == Stage 3` SHA-256 `a86b5b46...4542`, `100,264 B < 150 KB`, `PT_LOAD MemSiz = 952,232 B < 1 MB`, W^X ELF64, DCE, TPDE 2-pass linear-scan regalloc, HERACLES `try/recover` with loop `break`/`continue` `try_depth` unwind, `call_abi`, V-Wire `--wire`, `// @dsl`, JSON `--stats`, `--regmap`).
 - `core/stage0/genesis0.c` — C11 bootstrap compiler matching `genesis.vn` bit-identically (UB-free `uint64_t` hex/dec lexer).
 - `core/ffi_loader.vn` & `examples/ffi_demo.vn` — Pure-ViNext zero-libc ELF64 `ET_DYN` `.so` loader with **recursive `DT_NEEDED`**, `$ORIGIN` `RPATH`/`RUNPATH`, `.rela.dyn` + `.rela.plt`, 16-module cycle-safe registry, `ffi_add_search_path`, and strict rejection of unresolved `STB_GLOBAL` relocations.
 - `core/ffi_runtime.{h,c}` — Host POSIX `dlopen` / Windows `LoadLibraryA` FFI bridge & `extern "C" fn` parser.
@@ -38,8 +50,8 @@
 ## V-Wire, Packages & AI-Native MCP (`/grammar`, `/packages`, `/mcp`, `/scripts`)
 - `grammar/{vwire.mjs,dsl_registry.json,vinext.gbnf}` — Lossless bidirectional VI/EN ↔ V-Wire formatter + meta-circular evolved bijective 1-token DSL keywords (`rz`/`pp`/`mm`/`re`/`wh`) auto-synced into `vinext.gbnf`.
 - `packages/{index.json,<pkg>/}` — 6 SLH-DSA-SHAKE-128f signed 0-libc packages, each with `<50`-token `SKILL.md`, `manifest.json` (SHA3-256), `.slhsig`, `.pk`.
-- `mcp/server.mjs` — **16 MCP tools** (v4.0 12 + `vinext_emit_target`, `vinext_kg_query`, `vinext_pkg_search`, `vinext_anti_unify`) and **8 resources** (`+ genesis://packages/index.json`, `genesis://dsl_registry.json`).
-- `mcp/agent.json{,.slhsig,.pk}` — SLH-DSA-SHAKE-128f signed A2A Agent Card (`version: 5.0.0`).
+- `mcp/server.mjs` — **20 MCP tools** (16 v5.0 + `vinext_frontier_query`, `vinext_frontier_distill`, `vinext_meta_objective`, `vinext_omega_status`) and **10 resources** (`+ genesis://meta_objective.json`, `genesis://frontier_queue.json`).
+- `mcp/agent.json{,.slhsig,.pk}` — SLH-DSA-SHAKE-128f signed A2A Agent Card (`version: 6.0.0`).
 - `scripts/{open_harvester,forge_library,harvest_lib,evolve_grammar}.mjs` — Tier 2/3 autonomous harvesting (SPDX Firewall), SACTOR diff-fuzz library forging vs `gcc` + CRC gate, autophagy clone scan + `./vinext get`, and grammar evolution.
 - `scripts/{oracle_gradient,conformal_gate,export_dataset,assimilate_lib,ingest_receipts,digital_twin.sh}` — Benchmarks, CRC (`R_hat_CRC <= 0.01`) + Clopper-Pearson gate, dataset export, inbox ingestion, digital twins.
 - `hf_space/daemon.mjs` & `.github/workflows/pure-evolution.yml` — 24/7 HF Space daemon + hourly GitHub Actions loop running fuzz, evolve, harvest, forge, autophagy, POET forge, and CRC gate.

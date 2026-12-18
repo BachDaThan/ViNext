@@ -1,13 +1,13 @@
-# INFINITE-GENESIS — ViNext v5.0 (Cognitive Self-Evolving Language — CSEL)
+# INFINITE-GENESIS — ViNext v6.0 Omega (Darwinian Self-Rewriting, Holographic Cognitive & Living App Organism)
 
-Ngôn ngữ lập trình **tự biên dịch chính mình (self-hosted, 0 LLVM/GCC/libc, `100,264 B < 150 KB`, `MemSiz = 952,232 B < 1 MB`)** kèm backend TPDE 2-pass linear-scan regalloc, cú pháp hai bề mặt **V-Wire ↔ tiếng Việt/Anh đồng cấu SHA-256** với từ khóa DSL tự tiến hóa song ánh, tự phục hồi **HERACLES (`try/recover` unwind `try_depth` qua `break`/`continue`)**, mật mã hậu lượng tử **constant-time `ML-KEM-512` & `SLH-DSA-SHAKE-128f` (0 `div`/`idiv`)**, bộ nạp FFI ELF64 thuần ViNext **đệ quy `DT_NEEDED`**, **Universal Emitter** (C11 / Safe Rust / TypeScript / WASI 0.3), **Autonomous Harvester (SPDX Firewall + DG-Miner + HDC Knowledge Graph)**, **SACTOR Library Forge** + **Endogenous Autophagy** + trình quản lý gói ký `SLH-DSA` (`./vinext get`), **OMNI-EPIC/POET Problem Forge**, **BitNet 1.58-bit + FF + MeZO** ngay trong `core/std.vn`, **Swarm Cognitive Mesh (FedAvg + SLH-DSA)**, và **MCP server 16 công cụ / 8 tài nguyên**.
+Ngôn ngữ lập trình **tự biên dịch chính mình (self-hosted, 0 LLVM/GCC/libc, `100,264 B < 150 KB`, `MemSiz = 952,232 B < 1 MB`, `Stage 1 == Stage 2 == Stage 3` SHA-256 `a86b5b46...4542`)** — nâng cấp **v6.0 Omega** với 10 đột phá trên nền v5.0 CSEL: **Darwin Gödel Machine (DGM)** đa nhánh trên HDC FlashDB v2 (`MEM_DGM_NODE`/`ACT_DGM`), **SEAL-BitNet 1.58-bit** tự học Self-Edit bằng MeZO/Forward-Forward (0 GPU, 125 B packed, rollback khi tụt), **Vòng phản xạ Thần kinh–Biểu tượng** (`evolve_engine` ↔ `SEAL-BitNet`) & **Whole-Module AlphaEvolve** tiến hóa cụm hàm liên kết so với `gcc -O3`, **Chưng cất Biên giới Bất đồng bộ qua MCP** (20 công cụ / 10 tài nguyên, `vinext_frontier_query` & `vinext_frontier_distill`), **Phân trang Kolmogorov-HDC Vô hạn** (LZ77+rANS + RAM tĩnh giới hạn + LRU + CRC32), **Tiến hóa Mục tiêu Meta** (telemetry tiện ích ẩn danh cục bộ, Dirichlet floor `>= 0.05`), **Speculative Big-Little MoE Sub-1-bit** (0.50 bpw VQ + SVD rank-2, top-2 zero-alloc) & **Holographic Shader/PBR Engine** (NTC giảm **96.29% VRAM**, Radiance Cache vi phân, tái chiếu thời gian, tối ưu WGSL/GLSL qua E-Graph theo GPU Adreno/Mali/Apple/Desktop, Flexbox/Grid 0-alloc), **Phantom Launcher phi xâm lấn & Bộ đồng xử lý 3 tác vụ ngoài trời** (100% chống anti-cheat, **0** `ptrace`/`LD_PRELOAD`/đọc ghi bộ nhớ tiến trình khác, kèm `PG_DISPLAY_TILE`), **Living App OTA Delta** ký `SLH-DSA-SHAKE-128f` + workflow phát hành tự động tag **`latest`** (`.github/workflows/release-omega.yml`), và **Chống phân mảnh bộ nhớ 0-alloc** (C11 `mem_defrag` & thuần ViNext `core/std.vn` `vna_compact`) kèm giám sát sức khỏe phần cứng.
 
 Chi tiết đối chiếu trung thực từng trụ cột, số liệu đo đạc thực tế và giới hạn sandbox xem tại **[STATUS.md](STATUS.md)** và **[llms.txt](llms.txt)**.
 
 ## Bắt đầu nhanh bằng 1 lệnh duy nhất
 
 ```bash
-# Cài đặt, biên dịch toàn bộ ViNext v5.0 (Stage 0→1→2→3 khớp SHA-256) và chạy đủ bộ test:
+# Cài đặt, biên dịch toàn bộ ViNext v6.0 Omega (Stage 0→1→2→3 khớp SHA-256) và chạy đủ bộ test:
 ./vinext setup
 ```
 
@@ -22,7 +22,14 @@ Chi tiết đối chiếu trung thực từng trụ cột, số liệu đo đạ
 | **Tiến hóa ngữ pháp DSL & cập nhật `vinext.gbnf`** | `./vinext evolve-grammar` |
 | **Truy vấn Knowledge Graph** trên HDC FlashDB v2 (1–3 bước nhảy) | `./vinext kg-query build/knowledge_graph.hfdb base64_codec 2` |
 | Chuyển đổi hai chiều VI ↔ V-Wire (giữ nguyên SHA-256 ELF64) | `./vinext fmt --wire app.vn` / `--vi app.vnw` / `--check-iso app.vn` |
-| Mở **MCP Server 16 công cụ / 8 tài nguyên** (dành cho AI Coding Agent) | `./vinext mcp` |
+| Mở **MCP Server 20 công cụ / 10 tài nguyên** (gồm `vinext_frontier_query/distill`) | `./vinext mcp` |
+| **Darwin Gödel Machine** đa nhánh / **SEAL-BitNet** Self-Edit | `./vinext dgm --steps 20` / `./vinext seal <db> "<rule>" <cls>` |
+| **Whole-Module AlphaEvolve** (cụm 4 hàm vs `gcc -O3`) / **Meta-Objective** | `./vinext module-evolve --quick` / `./vinext meta-objective` |
+| **Kolmogorov-HDC Pager** (RAM tĩnh) / **Speculative MoE 0.50 bpw** | `./vinext pager` / `./vinext spec-moe` |
+| **Holographic PBR+NTC & E-Graph Shader** (`adreno`/`mali`/`apple`/`desktop`) | `./vinext holo --arch adreno` |
+| **Phantom Launcher phi xâm lấn** / **Sức khỏe phần cứng & Compaction** | `./vinext launcher` / `./vinext health` |
+| **Living App OTA Delta** ký `SLH-DSA-SHAKE-128f` | `./vinext ota --base a --target b --out patch.vndelta` |
+| Đóng gói **Phantom Launcher** (Android Gradle / iOS SwiftPM / PC) & **OTA** | `./vinext pack --all --launcher --ota --out build/dist` |
 | Kiểm chứng **Vericoding** (`@intent`/`@require`/`@ensure` + SMT) | `./vinext verify app.vn` |
 | Xuất bộ dữ liệu **LoRA JSONL** đã biên dịch & chạy kiểm chứng | `./vinext export-dataset --out build/vinext_v4_dataset.jsonl` |
 | Chạy benchmark **Multi-Oracle CPU-Cycle** so với `gcc -O3` | `./vinext oracle` |

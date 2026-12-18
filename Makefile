@@ -31,10 +31,17 @@ V4_SRC   := core/vinext_v4_tool.c core/egraph.c core/smt.c core/type_effects.c \
             security/sha3.c security/pq_sig.c ai_train/hdc.c ai_train/hdc_memory.c \
             targets/proofgrid.c targets/proofgrid_shards.c targets/vn_transpile.c
 
+OMEGA_SRC := core/vinext_omega_tool.c core/dgm_archive.c core/mem_defrag.c core/egraph.c core/smt.c \
+             ai_train/seal_bitnet.c ai_train/kolmogorov_pager.c ai_train/hdc.c ai_train/hdc_memory.c \
+             compression/bitnet.c compression/entropy.c compression/tensor_net.c compression/spec_moe.c \
+             grammar/layout_flex.c graphics_physics/holo_engine.c graphics_physics/sdf.c \
+             security/hotpatch.c security/sha3.c security/pq_sig.c \
+             targets/phantom_launcher.c targets/proofgrid.c targets/proofgrid_shards.c
+
 .PHONY: all bootstrap test asan evolve pack ui portal mcp clean
 
 all: $(BUILD)/genesis_stage0 $(BUILD)/genesis_compiler $(BUILD)/evolve_engine $(BUILD)/genesis_cli \
-     $(BUILD)/vinext_v4_tool $(BUILD)/proofgrid_node $(BUILD)/vinext_assistant $(BUILD)/vinext-r1 $(BUILD)/sdf_engine.wasm \
+     $(BUILD)/vinext_v4_tool $(BUILD)/vinext_omega $(BUILD)/proofgrid_node $(BUILD)/vinext_assistant $(BUILD)/vinext-r1 $(BUILD)/sdf_engine.wasm \
      $(BUILD)/vinext_pack $(BUILD)/world_sim $(BUILD)/test_arm_twin \
      $(BUILD)/test_core $(BUILD)/test_compression $(BUILD)/test_grammar $(BUILD)/test_gp \
      $(BUILD)/test_ai $(BUILD)/test_security $(BUILD)/test_targets $(BUILD)/test_v2_stack
@@ -57,7 +64,10 @@ $(BUILD)/genesis_compiler: $(BUILD)/genesis_stage0 core/selfhost/genesis.vn
 $(BUILD)/vinext_v4_tool: $(V4_SRC) core/ffi_runtime.h core/vericode.h core/smocq_cov.h graphics_physics/liquid_gpu.h security/heracles.h security/hotpatch.h targets/vn_transpile.h targets/proofgrid_proto.h | $(BUILD)
 	$(CC) $(CFLAGS) -pthread $(filter %.c,$^) -lm -ldl -o $@
 
-$(BUILD)/evolve_engine: core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c ai_train/hdc.c ai_train/hdc_memory.c core/evolve_isa.h | $(BUILD)
+$(BUILD)/vinext_omega: $(OMEGA_SRC) core/dgm_archive.h core/mem_defrag.h ai_train/seal_bitnet.h ai_train/kolmogorov_pager.h compression/spec_moe.h grammar/layout_flex.h graphics_physics/holo_engine.h targets/phantom_launcher.h targets/proofgrid_proto.h security/hotpatch.h | $(BUILD)
+	$(CC) $(CFLAGS) -pthread $(filter %.c,$^) -lm -o $@
+
+$(BUILD)/evolve_engine: core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c core/evolve_isa.h | $(BUILD)
 	$(CC) $(CFLAGS) $(filter %.c,$^) -lm -o $@
 
 $(BUILD)/proofgrid_node: $(PG_SRC) targets/proofgrid_proto.h core/evolve_isa.h security/security.h | $(BUILD)
@@ -157,8 +167,10 @@ test: all
 	node mcp/test_mcp.mjs
 	node tests/test_v4_suite.mjs
 	node tests/test_v5_suite.mjs
+	./$(BUILD)/vinext_omega selftest
+	node tests/test_v6_omega_suite.mjs
 	@echo "========================================"
-	@echo "ALL 9 DIRECTORIES + v4.0 + v5.0: PASS"
+	@echo "ALL 9 DIRECTORIES + v4.0 + v5.0 + v6.0 OMEGA: PASS"
 	@echo "========================================"
 
 asan: | $(BUILD)
@@ -174,8 +186,9 @@ asan: | $(BUILD)
 	$(CC) $(ASAN) $(SEC_LIB) security/test_security.c -o $(BUILD)/ts_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ts_asan
 	$(CC) $(ASAN) -pthread $(TGT_LIB) security/sha3.c security/pq_sig.c targets/test_targets.c -lm -o $(BUILD)/tt_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tt_asan
 	$(CC) $(ASAN) -pthread tests/test_v2_stack.c $(V2_LIB) graphics_physics/sdf.c graphics_physics/sdf_wasm.c -lm -ldl -o $(BUILD)/tv2_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tv2_asan
-	$(CC) $(ASAN) core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c ai_train/hdc.c ai_train/hdc_memory.c -lm -o $(BUILD)/ev_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ev_asan --fast --fuzz 100 --standalone 10 --seed 99 --compiler $(BUILD)/s1_asan --ref-compiler $(BUILD)/genesis_stage0_asan --out $(BUILD)/ev_asan.json
+	$(CC) $(ASAN) core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c -lm -o $(BUILD)/ev_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ev_asan --fast --fuzz 100 --standalone 10 --seed 99 --compiler $(BUILD)/s1_asan --ref-compiler $(BUILD)/genesis_stage0_asan --out $(BUILD)/ev_asan.json
 	$(CC) $(ASAN) -pthread $(V4_SRC) -lm -ldl -o $(BUILD)/v4_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/v4_asan selftest
+	$(CC) $(ASAN) -pthread $(OMEGA_SRC) -lm -o $(BUILD)/omega_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/omega_asan selftest
 	$(CC) $(ASAN) -pthread $(PG_SRC) -lm -o $(BUILD)/pg_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/pg_asan selftest --opt-in
 	$(CC) $(ASAN) -pthread $(WS_SRC) -lm -ldl -o $(BUILD)/ws_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ws_asan --fast --seed 42 --out $(BUILD)/ws_asan.json
 	$(CC) $(ASAN) tests/test_arm_twin.c $(CT_LIB) targets/tts_formant.c targets/audio_codec.c targets/emit_backends.c targets/net_tls.c ai_train/hdc.c ai_train/hdc_memory.c -lm -ldl -o $(BUILD)/at_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/at_asan

@@ -539,7 +539,8 @@ int hdcmem_causal_replay(const vn_causal_log_t *log, const uint8_t actor_id[16],
         if (memcmp(ev->actor_id, actor_id, 16) != 0) continue;
         if (from_checkpoint && ev->kind != ACT_CHECKPOINT) continue;
         if (!from_checkpoint && ev->kind != ACT_STATE && ev->kind != ACT_CHECKPOINT &&
-            ev->kind != ACT_HEAL && ev->kind != ACT_SKILL)
+            ev->kind != ACT_HEAL && ev->kind != ACT_SKILL &&
+            ev->kind != ACT_DGM && ev->kind != ACT_OTA && ev->kind != ACT_PARTITION)
             continue;
         if (!best || cmp_causal(ev, best) > 0) best = ev;
     }

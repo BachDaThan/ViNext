@@ -1,0 +1,16 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="ai.vinext">
+    <!-- Non-invasive Phantom Launcher: zero root, zero ptrace, zero memory injection -->
+    <application
+        android:label="ViNext Phantom Launcher"
+        android:allowBackup="false">
+        <activity
+            android:name=".PhantomLauncherActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

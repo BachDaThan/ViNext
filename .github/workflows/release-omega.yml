@@ -1,0 +1,100 @@
+name: Living App Omega Release (latest)
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - 'receipts_inbox/**'
+      - 'core/soar_gems.json'
+  workflow_dispatch:
+
+concurrency:
+  group: release-omega-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    name: Build Living App Bundles & OTA Deltas -> latest
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Install cross-compilers (ARMv7 + MinGW PE32+)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-arm-linux-gnueabihf libc6-armhf-cross gcc-mingw-w64-x86-64 zip
+
+      - name: Build & verify ViNext v6.0 Omega core
+        run: |
+          chmod +x vinext
+          make -j2 build/genesis_stage0 build/genesis_compiler build/vinext_assistant build/vinext_pack build/vinext_v4_tool build/vinext_omega build/sdf_engine.wasm
+          bash tests/verify_bootstrap.sh
+          ./build/vinext_omega selftest
+          make -C targets/firmware/phicomm_r1 ARCH=armhf OUT="$(pwd)/build/vinext-r1-armhf"
+
+      - name: Package PC APE, Web/TV PWA, Phantom Launcher & OTA layout
+        run: |
+          mkdir -p build/release_assets
+          ./build/vinext_pack --all --launcher --ota --out build/dist_rel
+          cp build/dist_rel/pc/vinext.com build/release_assets/vinext.com
+          cp build/genesis_compiler build/release_assets/genesis_compiler-linux-x64
+          cp build/vinext-r1-armhf build/release_assets/vinext-r1-armhf
+          cp build/dist_rel/build-manifest.json build/release_assets/build-manifest.json
+          (cd build/dist_rel && zip -qr ../release_assets/vinext-web-tv-pwa.zip web_tv)
+          (cd build/dist_rel && zip -qr ../release_assets/vinext-phantom-launcher-android-src.zip launcher/android)
+          (cd build/dist_rel && zip -qr ../release_assets/vinext-phantom-launcher-ios-swiftpm.zip launcher/ios)
+          (cd build/dist_rel && zip -qr ../release_assets/vinext-living-app-ota.zip ota)
+
+      - name: Build SLH-DSA-signed OTA differential delta (against prior latest if available)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VINEXT_OTA_SEED: ${{ secrets.VINEXT_OTA_SEED || 'vinext-omega-ota-v6-2026' }}
+        run: |
+          mkdir -p build/prev_rel
+          if gh release download latest -p genesis_compiler-linux-x64 -D build/prev_rel 2>/dev/null; then
+            BASE="build/prev_rel/genesis_compiler-linux-x64"
+          else
+            BASE="build/genesis_compiler"
+          fi
+          node scripts/build_ota_delta.mjs \
+            --base "$BASE" \
+            --target build/genesis_compiler \
+            --out build/release_assets/genesis_compiler.vndelta \
+            --manifest build/release_assets/ota-manifest.json
+
+      - name: Build Android APK (only when Android SDK + Gradle are present on runner)
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -d "${ANDROID_HOME}/platforms" ] && command -v gradle >/dev/null 2>&1; then
+            echo "Android SDK detected at $ANDROID_HOME — attempting non-invasive Phantom Launcher APK build"
+            (cd build/dist_rel/launcher/android && gradle assembleRelease --no-daemon) || echo "APK build skipped (missing NDK/deps); full Gradle source archive attached."
+            APK=$(find build/dist_rel/launcher/android -name '*.apk' | head -n 1 || true)
+            if [ -n "$APK" ]; then cp "$APK" build/release_assets/vinext-phantom-launcher.apk; fi
+          else
+            echo "Android SDK/Gradle unavailable on runner; published full Android Gradle project archive (vinext-phantom-launcher-android-src.zip)."
+          fi
+
+      - name: Generate SHA-256 checksums
+        run: |
+          (cd build/release_assets && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: Publish or overwrite fixed GitHub Release tag 'latest'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHA_SHORT="${GITHUB_SHA::7}"
+          NOTES="ViNext v6.0 Omega — automated Living App release from commit \`${SHA_SHORT}\`. Includes PC APE polyglot (\`vinext.com\`), self-hosted \`genesis_compiler\` (Stage 1==2==3 verified), Web/TV PWA, Non-Invasive Phantom Launcher (Android Gradle project + iOS SwiftPM; anti-cheat safe), decoupled Living App OTA layout, and FIPS 205 SLH-DSA-SHAKE-128f signed differential delta (\`genesis_compiler.vndelta\`)."
+          if gh release view latest >/dev/null 2>&1; then
+            gh release edit latest --title "ViNext v6.0 Omega (latest)" --notes "$NOTES" --latest
+            gh release upload latest build/release_assets/* --clobber
+          else
+            gh release create latest build/release_assets/* --title "ViNext v6.0 Omega (latest)" --notes "$NOTES" --latest
+          fi

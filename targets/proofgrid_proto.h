@@ -22,7 +22,8 @@ typedef enum {
     PG_COMPRESS_CHUNK   = 3, /* Raw chunk -> LZ77+rANS -> lossless decompress + SHA3 verified */
     PG_SDF_TILE         = 4, /* 3D SDF tile (tw*th <= 256) -> Fiat-Shamir spot-check verified */
     PG_EVOLVE_DISCOVERY = 5, /* Verified SOAR / Novelty Search bytecode batch -> deterministic re-exec */
-    PG_SKILL_BUNDLE     = 6  /* ViNext v5.0: Swarm skill bundle (SKILL.md + quantized MeZO weights) */
+    PG_SKILL_BUNDLE     = 6, /* ViNext v5.0: Swarm skill bundle (SKILL.md + quantized MeZO weights) */
+    PG_DISPLAY_TILE     = 7  /* ViNext v6.0: Hybrid Swarm Display Offload XOR-delta compressed tile */
 } pg_kind_t;
 
 typedef enum {
@@ -98,6 +99,9 @@ typedef struct {
 
 int  pg_make_skill_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
                          const pg_skill_bundle_t *b);
+int  pg_make_display_tile_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
+                                uint16_t tx, uint16_t ty, uint16_t raw_len,
+                                const uint8_t *comp_delta, uint16_t comp_len);
 int  pg_parse_skill_bundle(const uint8_t *buf, uint32_t len, pg_skill_bundle_t *out);
 int  pg_mesh_fedavg_weights(const pg_skill_bundle_t *bundles, size_t count,
                             int16_t *out_q10, uint32_t *out_loss_q16);

@@ -30,6 +30,9 @@ size_t rans_compress(const uint8_t *in, size_t in_len, uint8_t *out, size_t out_
 size_t rans_decompress(const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap);
 size_t lz77_compress(const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap);
 size_t lz77_decompress(const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap);
+/* ViNext v6.0: Adaptive lossless codec picking smallest of RAW, LZ77, rANS, LZ77+rANS (1-byte tag) */
+size_t lz77_rans_compress(const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, uint8_t *mode_out);
+size_t lz77_rans_decompress(const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap);
 double shannon_entropy_bpb(const uint8_t *data, size_t len);
 
 /* Pillar 10: Tensor Network Contraction & Truncated SVD + O(sqrt(T)) Time Folding */

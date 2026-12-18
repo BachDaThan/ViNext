@@ -1,7 +1,7 @@
 package ai.vinext
 
 /**
- * Kotlin wrapper around ViNext 4.0.0 C11 JNI library + Wasm 1.0 WebView fallback.
+ * Kotlin wrapper around ViNext 6.0.0 Omega C11 JNI library + Wasm 1.0 WebView fallback.
  * Telemetry is strictly opt-in (optIn = false by default).
  */
 object ViNextBridge {

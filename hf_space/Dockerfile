@@ -12,7 +12,8 @@ COPY . /ctx/
 RUN if [ -f /ctx/Makefile ] && [ -d /ctx/core ]; then \
       mkdir -p /src && \
       cp -r /ctx/Makefile /ctx/core /ctx/compression /ctx/graphics_physics \
-            /ctx/ai_train /ctx/security /ctx/targets /ctx/grammar /ctx/hf_space /src/; \
+            /ctx/ai_train /ctx/security /ctx/targets /ctx/grammar /ctx/hf_space \
+            /ctx/scripts /ctx/packages /src/; \
     else \
       echo "[docker] Standalone HF Space context detected — cloning ${VINEXT_REPO} (${VINEXT_REF})..."; \
       rm -rf /src && \
@@ -22,7 +23,7 @@ RUN if [ -f /ctx/Makefile ] && [ -d /ctx/core ]; then \
     fi && \
     rm -rf /ctx /src/build /src/.git
 WORKDIR /src
-RUN make -j2 build/genesis_stage0 build/genesis_compiler build/evolve_engine build/proofgrid_node build/genesis_cli build/world_sim
+RUN make -j2 build/genesis_stage0 build/genesis_compiler build/evolve_engine build/proofgrid_node build/genesis_cli build/world_sim build/vinext_v4_tool build/vinext_omega
 
 FROM node:22-bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
@@ -39,7 +40,14 @@ COPY --from=builder --chown=1000:1000 /src/build/evolve_engine /app/build/
 COPY --from=builder --chown=1000:1000 /src/build/proofgrid_node /app/build/
 COPY --from=builder --chown=1000:1000 /src/build/genesis_cli /app/build/
 COPY --from=builder --chown=1000:1000 /src/build/world_sim /app/build/
+COPY --from=builder --chown=1000:1000 /src/build/vinext_v4_tool /app/build/
+COPY --from=builder --chown=1000:1000 /src/build/vinext_omega /app/build/
 COPY --from=builder --chown=1000:1000 /src/core/soar_gems.json /src/core/std.vn /app/core/
+COPY --from=builder --chown=1000:1000 /src/core/libs /app/core/libs
+COPY --from=builder --chown=1000:1000 /src/core/evolve_engine.c /app/core/
+COPY --from=builder --chown=1000:1000 /src/scripts /app/scripts
+COPY --from=builder --chown=1000:1000 /src/packages /app/packages
+COPY --from=builder --chown=1000:1000 /src/grammar /app/grammar
 COPY --from=builder --chown=1000:1000 /src/hf_space/daemon.mjs /src/hf_space/index.html /app/hf_space/
 
 USER 1000

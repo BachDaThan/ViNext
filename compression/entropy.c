@@ -195,7 +195,68 @@ size_t lz77_decompress(const uint8_t *in, size_t in_len, uint8_t *out, size_t ou
             }
         }
     }
-    return op;
+    return (op == orig) ? op : 0;
+}
+
+/* ViNext v6.0: Adaptive lossless codec picking smallest of RAW(0), LZ77(1), rANS(2), LZ77+rANS(3) */
+size_t lz77_rans_compress(const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap, uint8_t *mode_out) {
+    if (!out || out_cap < 1 || (!in && in_len > 0)) return 0;
+    size_t work_cap = in_len + (in_len / 4u) + 1024u;
+    uint8_t *t_lz = (uint8_t *)malloc(work_cap);
+    uint8_t *t_ra = (uint8_t *)malloc(work_cap);
+    uint8_t *t_lr = (uint8_t *)malloc(work_cap);
+    size_t best_len = in_len + 1u;
+    uint8_t best_mode = 0u;
+    const uint8_t *best_src = in;
+
+    size_t l_lz = t_lz ? lz77_compress(in, in_len, t_lz, work_cap) : 0;
+    if (l_lz > 0 && l_lz + 1u < best_len) {
+        best_len = l_lz + 1u; best_mode = 1u; best_src = t_lz;
+    }
+    size_t l_ra = t_ra ? rans_compress(in, in_len, t_ra, work_cap) : 0;
+    if (l_ra > 0 && l_ra + 1u < best_len) {
+        best_len = l_ra + 1u; best_mode = 2u; best_src = t_ra;
+    }
+    if (l_lz > 0 && t_lr) {
+        size_t l_lr = rans_compress(t_lz, l_lz, t_lr, work_cap);
+        if (l_lr > 0 && l_lr + 1u < best_len) {
+            best_len = l_lr + 1u; best_mode = 3u; best_src = t_lr;
+        }
+    }
+
+    size_t ret = 0;
+    if (best_len <= out_cap) {
+        out[0] = best_mode;
+        if (best_len > 1u && best_src) memcpy(out + 1, best_src, best_len - 1u);
+        if (mode_out) *mode_out = best_mode;
+        ret = best_len;
+    }
+    free(t_lz); free(t_ra); free(t_lr);
+    return ret;
+}
+
+size_t lz77_rans_decompress(const uint8_t *in, size_t in_len, uint8_t *out, size_t out_cap) {
+    if (!in || in_len < 1 || (!out && out_cap > 0)) return 0;
+    uint8_t mode = in[0];
+    const uint8_t *body = in + 1;
+    size_t blen = in_len - 1u;
+    if (mode == 0u) {
+        if (blen > out_cap) return 0;
+        if (blen > 0) memcpy(out, body, blen);
+        return blen;
+    }
+    if (mode == 1u) return lz77_decompress(body, blen, out, out_cap);
+    if (mode == 2u) return rans_decompress(body, blen, out, out_cap);
+    if (mode == 3u) {
+        size_t tmp_cap = out_cap + (out_cap / 4u) + 1024u;
+        uint8_t *tmp = (uint8_t *)malloc(tmp_cap);
+        if (!tmp) return 0;
+        size_t tlen = rans_decompress(body, blen, tmp, tmp_cap);
+        size_t dlen = (tlen > 0) ? lz77_decompress(tmp, tlen, out, out_cap) : 0;
+        free(tmp);
+        return dlen;
+    }
+    return 0;
 }
 
 double shannon_entropy_bpb(const uint8_t *data, size_t len) {
