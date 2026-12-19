@@ -12,9 +12,9 @@ pinned: false
 # ViNext Space 2 — Gradio
 
 Runs the real C ViNext AEON curriculum on demand, using **CPU only**. This is a
-Gradio deployment (so it does not hit the Docker SDK/ZeroGPU incompatibility).
-Select CPU Basic or, if available to your account, ZeroGPU. No GPU is requested:
-there is no `@spaces.GPU` function and this does not get GPU acceleration.
+Gradio deployment. CPU Basic is supported; on ZeroGPU the app registers an
+unused `@spaces.GPU` startup marker. The Submit callback is not decorated, never
+calls the marker, and runs the native CPU workload with GPU visibility disabled.
 Unlike Space 1, it does not run a daemon, push receipts, or need secrets.
 
 Deploy with the **Gradio bundle** from this repo, not just `app.py`: the C source
