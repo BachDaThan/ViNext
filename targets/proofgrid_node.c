@@ -25,6 +25,15 @@ static int load_sk(slh_sk_t *k, const char *path) {
     return ok ? 0 : -1;
 }
 
+static int read_bounded(const char *path, void *buf, size_t cap, size_t *len) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    *len = fread(buf, 1, cap, f);
+    int ok = fgetc(f) == EOF && !ferror(f);
+    if (fclose(f) != 0) return -1;
+    return ok ? 0 : -1;
+}
+
 static void sk_to_pk(const slh_sk_t *sk, slh_pk_t *pk) {
     memcpy(pk->raw, sk->raw + 2 * SLH_N, SLH_PK_BYTES);
 }
@@ -74,6 +83,8 @@ static void usage(void) {
         "  verify       --shard <shard> --receipt <receipt> [--trust <trustfile>] [--allow-self-signed]\n"
         "  coordinator  --opt-in [--bind 127.0.0.1] --port <p> --trust <trust> --shard <s.shard> --out <r.receipt>\n"
         "  worker       --opt-in --connect <ip> --port <p> --key <file>\n"
+        "  sign-module --opt-in --key <file> --in <module.vn> --receipt <signature>\n"
+        "  verify-module --trust <file> --in <module.vn> --receipt <signature>\n"
         "  selftest     --opt-in\n");
 }
 
@@ -104,6 +115,43 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--shard-id") == 0 && i + 1 < argc) shard_id = (uint32_t)strtoul(argv[++i], NULL, 10);
     }
 
+    if ((strcmp(cmd, "sign-module") == 0 || strcmp(cmd, "verify-module") == 0) &&
+        in_p && rec_p) {
+        int signing = strcmp(cmd, "sign-module") == 0;
+        if (signing && (!opt_in || !key_p)) return 2;
+        if (!signing && !trust_p) return 2;
+        uint8_t source[16384], msg[64] = "ViNext 0-libc module v1";
+        size_t len;
+        if (read_bounded(in_p, source, sizeof(source), &len) != 0 || !len) return 1;
+        sha3_256(source, len, msg + 32);
+        uint8_t envelope[4 + SLH_PK_BYTES + SLH_SIG_BYTES];
+        slh_pk_t pk;
+        slh_sig_t sig;
+        if (signing) {
+            slh_sk_t sk;
+            if (load_sk(&sk, key_p) != 0 || slh_sign(&sk, NULL, msg, sizeof(msg), &sig) != 0) return 1;
+            sk_to_pk(&sk, &pk);
+            memcpy(envelope, "VNM1", 4);
+            memcpy(envelope + 4, pk.raw, SLH_PK_BYTES);
+            memcpy(envelope + 4 + SLH_PK_BYTES, sig.raw, SLH_SIG_BYTES);
+            FILE *f = fopen(rec_p, "wb");
+            if (!f) return 1;
+            int ok = fwrite(envelope, 1, sizeof(envelope), f) == sizeof(envelope);
+            if (fclose(f) != 0 || !ok) return 1;
+        } else {
+            if (read_bounded(rec_p, envelope, sizeof(envelope), &len) != 0 || len != sizeof(envelope) ||
+                memcmp(envelope, "VNM1", 4) != 0) return 1;
+            memcpy(pk.raw, envelope + 4, SLH_PK_BYTES);
+            memcpy(sig.raw, envelope + 4 + SLH_PK_BYTES, SLH_SIG_BYTES);
+            pg_trustlist_t trust;
+            if (pg_trust_load(&trust, trust_p) != 0 || !pg_trust_contains(&trust, &pk)) return 1;
+        }
+        if (!slh_verify(&pk, msg, sizeof(msg), &sig)) return 1;
+        char hex[65];
+        keccak_hex(pk.raw, SLH_PK_BYTES, hex);
+        printf("{\"verified\":true,\"scheme\":\"SLH-DSA-SHAKE-128f\",\"pk\":\"%s\"}\n", hex);
+        return 0;
+    }
     if (strcmp(cmd, "selftest") == 0) {
         if (!opt_in) { fprintf(stderr, "Refusing to run without explicit --opt-in flag.\n"); return 2; }
         int rc = pg_selftest_all();

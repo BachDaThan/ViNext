@@ -3,6 +3,9 @@
 
 #include <stdint.h>
 
+#define EV_OMNI_GRAPH_VERSION 1u
+#define EV_OMNI_GRAPH_VERTICES 4u
+
 #define EV_DYNAMIC_VERSION 2u
 #define EV_DYNAMIC_TRIALS 5u
 #define EV_DYNAMIC_BUDGET 256u

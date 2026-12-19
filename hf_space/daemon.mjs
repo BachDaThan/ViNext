@@ -14,6 +14,8 @@
  */
 import crypto from 'node:crypto';
 import { encodeDynamicReport } from './dynamic_receipt.mjs';
+import { distillOmniModule } from './omni_modules.mjs';
+import { proposeOmniTask } from './omni_cortex.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -320,8 +322,9 @@ async function runCycle(cycle, paths, seenFps, harness) {
 
   try {
     const output = path.join(STATE_DIR, 'dynamic-curriculum.json');
+    const macroDb = path.join(STATE_DIR, 'dynamic-macros.hfdb');
     let library = '';
-    if (fs.existsSync(output)) {
+    if (!fs.existsSync(macroDb) && fs.existsSync(output)) {
       const previous = JSON.parse(fs.readFileSync(output, 'utf8'));
       if (((previous.format === 'ViNext-Dynamic-Codec' && previous.version === 1) ||
            (previous.format === 'ViNext-Dynamic-Curriculum' && previous.version === 2)) &&
@@ -329,7 +332,7 @@ async function runCycle(cycle, paths, seenFps, harness) {
         library = previous.macro_encoding;
     }
     const { stdout } = await execFileAsync(EVOLVE_BIN,
-      ['--dynamic-curriculum', '--seed', String(seed), '--dynamic-library', library],
+      ['--dynamic-curriculum', '--seed', String(seed), '--dynamic-library', library, '--macro-db', macroDb],
       { maxBuffer: 1024 * 1024 });
     const curriculum = JSON.parse(stdout);
     if (curriculum.format !== 'ViNext-Dynamic-Curriculum' || curriculum.version !== 2)
@@ -363,6 +366,33 @@ async function runCycle(cycle, paths, seenFps, harness) {
     fs.renameSync(`${output}.tmp`, output);
   } catch (err) {
     log(`cycle ${cycle} dynamic curriculum failed: ${err.message}`);
+  }
+
+  let cortex = null;
+  try {
+    cortex = await proposeOmniTask({ executable: process.env.OMNI_BITNET_CLI,
+      model: process.env.OMNI_BITNET_GGUF, grammar: path.resolve(HERE, '../grammar/vinext.gbnf'), seed });
+  } catch (err) {
+    log(`cycle ${cycle} local OMNI cortex unavailable (${err.code ?? err.name}); using C11 seeds`);
+  }
+  for (const [domain, format] of [['graph', 'Graph'], ['utf8', 'UTF8'], ['protocol', 'Protocol']]) {
+    try {
+      const taskSeed = cortex?.domain === domain ? cortex.seed : seed;
+      const { stdout } = await execFileAsync(EVOLVE_BIN, [`--omni-${domain}`, '--seed', String(taskSeed)],
+        { maxBuffer: 16384 });
+      const report = JSON.parse(stdout);
+      if (report.format !== `ViNext-Omni-${format}` || report.version !== 1)
+        throw new Error(`unsupported ${domain} forge report`);
+      const output = path.join(STATE_DIR, `omni-${domain}.json`);
+      fs.writeFileSync(`${output}.tmp`, stdout, 'utf8');
+      fs.renameSync(`${output}.tmp`, output);
+      const outDir = path.join(STATE_DIR, 'omni-modules');
+      fs.mkdirSync(outDir, { recursive: true });
+      await distillOmniModule({ domain, report, compiler: CC_S2, pg: PG_BIN, key: paths.keyPath,
+        expectedKey: status.slh_pk, outDir, name: `${domain}_${Date.now()}_c${cycle}` });
+    } catch (err) {
+      log(`cycle ${cycle} ${domain} forge failed: ${err.message}`);
+    }
   }
 
   if (fs.existsSync(paths.fuzzPath)) {

@@ -4,6 +4,8 @@
 // strictly filters licenses via an SPDX Firewall (MIT/BSD/Apache-2.0/CC0 only;
 // rejects GPL/AGPL/LGPL/SSPL/BUSL/unknown BEFORE any ingestion), mines dependency-graph
 // pure kernels (DG-Miner), and persists triples into the HDC FlashDB v2 Knowledge Graph.
+import { createHash } from 'node:crypto';
+import { parseAbi, renderAbi, buildWasiAdapter } from './abi_wrappers.mjs';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -320,8 +322,77 @@ export async function runHarvester({
   return report;
 }
 
+export function generateAbiPackage({ mode, input, dest, key, moduleName, compiler, proofgrid }) {
+  if (!input || !dest || !key) throw new Error('ABI generation requires input, --dest and --key');
+  const read = fs.openSync(input, 'r');
+  const buf = Buffer.alloc(65537);
+  let length = 0;
+  try {
+    while (length < buf.length) {
+      const got = fs.readSync(read, buf, length, buf.length - length, null);
+      if (!got) break;
+      length += got;
+    }
+  } finally { fs.closeSync(read); }
+  if (length >= buf.length) throw new Error('ABI input too large');
+  const signatures = parseAbi(buf.subarray(0, length).toString('utf8'), mode);
+  const source = renderAbi(signatures, mode);
+  const extra = mode === 'wit' ? buildWasiAdapter(signatures, moduleName) : null;
+  const target = path.resolve(dest);
+  if (fs.existsSync(target)) throw new Error('refusing to overwrite ABI package');
+  const parent = path.dirname(target);
+  fs.mkdirSync(parent, { recursive: true });
+  const tmp = fs.mkdtempSync(path.join(parent, '.abi-package-'));
+  try {
+    const codePath = path.join(tmp, 'bindings.vn');
+    fs.writeFileSync(codePath, source);
+    if (extra) fs.writeFileSync(path.join(tmp, 'adapter.wasm'), extra);
+    const harnessPath = path.join(tmp, 'check.vn'), binary = path.join(tmp, 'check');
+    // Compile every generated helper and exercise rejected native calls or
+    // valid WASI scalar arguments without acquiring any external capability.
+    const checks = signatures.map(f => {
+      const values = f.params.map(() => '0');
+      const args = mode === 'c' ? ['0', ...(f.result === 'void' ? [] : ['0']), ...values] : values;
+      const name = mode === 'c' ? `ffi_${f.name}` : `wasi_validate_${f.name.replaceAll('-', '_')}`;
+      return `    if (${name}(${args.join(', ')}) != ${mode === 'c' ? 0 : 1}) { return 1; }`;
+    });
+    fs.writeFileSync(harnessPath, `${source}\nfn main() {\n${checks.join('\n')}\n    return 0;\n}\n`);
+    execFileSync(compiler, [harnessPath, '-o', binary], { timeout: 20000 });
+    execFileSync(binary, [], { timeout: 5000 });
+    fs.unlinkSync(harnessPath);
+    fs.unlinkSync(binary);
+    const hash = b => createHash('sha3-256').update(b).digest('hex');
+    const manifest = {
+      format: 'ViNext-Scalar-ABI', version: 1,
+      abi: mode === 'c' ? 'linux-x86_64-sysv-lp64' : 'core-wasm-scalar-imports',
+      ...(extra ? { import_module: moduleName } : {}), signatures,
+      files: { 'bindings.vn': hash(source), ...(extra ? { 'adapter.wasm': hash(extra) } : {}) },
+    };
+    const manifestPath = path.join(tmp, 'manifest.json');
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+    for (const file of [codePath, manifestPath]) {
+      const result = JSON.parse(execFileSync(proofgrid, ['sign-module', '--opt-in', '--key', key,
+        '--in', file, '--receipt', `${file}.slhsig`], { encoding: 'utf8', timeout: 30000 }));
+      if (!result.verified || result.scheme !== 'SLH-DSA-SHAKE-128f') throw new Error('ABI package signing failed');
+    }
+    fs.renameSync(tmp, target);
+    return manifest;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
+  if (args[0] === 'abi') {
+    const get = name => args[args.indexOf(name) + 1];
+    const option = name => args.includes(name) ? get(name) : undefined;
+    const manifest = generateAbiPackage({ mode: args[1], input: args[2], dest: option('--dest'),
+      key: option('--key'), moduleName: option('--module'), compiler: path.join(ROOT, 'build', 'genesis_compiler'),
+      proofgrid: path.join(ROOT, 'build', 'proofgrid_node') });
+    console.log(JSON.stringify(manifest));
+    process.exit(0);
+  }
   const live = args.includes('--live');
   const getArg = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
   const rep = await runHarvester({

@@ -9,6 +9,9 @@
 #endif
 #include "hdc_memory.h"
 #include <ctype.h>
+#include <errno.h>
+#include <inttypes.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1093,4 +1096,152 @@ size_t hdcmem_kg_query(const hdcmem_db_t *db, const char *query, int max_hops,
     size_t take = nc < top_k ? nc : top_k;
     for (size_t i = 0; i < take; i++) hits[i] = cand[i];
     return take;
+}
+
+/* Dedicated fixed-width FlashDB v2 log. Fixed record width allows direct
+ * paging by ID without allocating the regular FlashDB in-memory index. */
+#define MACRO_TEXT_BYTES 16u
+#define MACRO_RECORD_BYTES (280u + MACRO_TEXT_BYTES)
+
+static int macro_seek(FILE *file, uint32_t id) {
+    uint64_t offset = (uint64_t)(id - 1u) * MACRO_RECORD_BYTES;
+    if (id == 0 || offset > (uint64_t)LONG_MAX) return -1;
+    return fseek(file, (long)offset, SEEK_SET);
+}
+
+static int macro_hex(const uint8_t *text, uint32_t *value) {
+    uint32_t out = 0;
+    for (unsigned i = 0; i < 8; ++i) {
+        unsigned ch = text[i];
+        if (ch >= '0' && ch <= '9') ch -= '0';
+        else if (ch >= 'a' && ch <= 'f') ch = ch - 'a' + 10u;
+        else return -1;
+        out = (out << 4) | ch;
+    }
+    *value = out;
+    return 0;
+}
+
+static int macro_read(FILE *file, uint32_t id, hdcmem_macro_t *out) {
+    uint8_t buf[MACRO_RECORD_BYTES];
+    if (macro_seek(file, id) != 0 || fread(buf, 1, sizeof(buf), file) != sizeof(buf) ||
+        rd32(buf) != HDCMEM_MAGIC || rd32(buf + 4) != id || buf[16] != MEM_MACRO_NODE ||
+        buf[17] != 0 || rd16(buf + 18) != MACRO_TEXT_BYTES ||
+        rd32(buf + 276 + MACRO_TEXT_BYTES) != crc32_ieee(buf, 276 + MACRO_TEXT_BYTES)) return -1;
+    hdcmem_macro_t node;
+    if (macro_hex(buf + 276, &node.left) != 0 || macro_hex(buf + 284, &node.right) != 0 ||
+        (node.left >= HDCMEM_MACRO_PRIMITIVES && node.left - HDCMEM_MACRO_PRIMITIVES >= id) ||
+        (node.right >= HDCMEM_MACRO_PRIMITIVES && node.right - HDCMEM_MACRO_PRIMITIVES >= id) ||
+        node.left == HDCMEM_MACRO_PRIMITIVES || node.right == HDCMEM_MACRO_PRIMITIVES) return -1;
+    *out = node;
+    return 0;
+}
+
+int hdcmem_macro_read(const char *path, uint32_t id, hdcmem_macro_t *out) {
+    if (!path || !out || id == 0) return -1;
+    FILE *file = fopen(path, "rb");
+    if (!file) return -1;
+    int rc = macro_read(file, id, out);
+    if (fclose(file) != 0) return -1;
+    return rc;
+}
+
+int hdcmem_macro_append(const char *path, hdcmem_macro_t node, uint32_t *id_out) {
+    if (!path || !*path || !id_out) return -1;
+    FILE *file = fopen(path, "a+b");
+    if (!file) return -1;
+    int rc = -1;
+    if (fseek(file, 0, SEEK_END) != 0) goto done;
+    long size = ftell(file);
+    if (size < 0 || (uint64_t)size % MACRO_RECORD_BYTES != 0) goto done;
+    uint64_t count = (uint64_t)size / MACRO_RECORD_BYTES;
+    if (count >= UINT32_MAX - HDCMEM_MACRO_PRIMITIVES) goto done;
+    hdcmem_macro_t check;
+    if (count && macro_read(file, (uint32_t)count, &check) != 0) goto done;
+    uint32_t children[2] = {node.left, node.right};
+    for (unsigned i = 0; i < 2; ++i) {
+        uint32_t ref = children[i];
+        if (ref < HDCMEM_MACRO_PRIMITIVES) continue;
+        uint32_t id = ref - HDCMEM_MACRO_PRIMITIVES;
+        if (id == 0 || id > count || macro_read(file, id, &check) != 0) goto done;
+    }
+    hdcmem_entry_t entry = {0};
+    entry.id = (uint32_t)count + 1u;
+    entry.kind = MEM_MACRO_NODE;
+    entry.text_len = MACRO_TEXT_BYTES;
+    if (snprintf(entry.text, sizeof(entry.text), "%08" PRIx32 "%08" PRIx32,
+                 node.left, node.right) != MACRO_TEXT_BYTES) goto done;
+    hdc_encode_text_utf8(entry.text, &entry.vec);
+    if (fseek(file, 0, SEEK_END) != 0 || write_record(file, &entry) != 0 || fflush(file) != 0) goto done;
+#ifndef _WIN32
+    if (fsync(fileno(file)) != 0) goto done;
+#endif
+    rc = 0;
+done:
+    if (fclose(file) != 0) return -1;
+    if (rc == 0) *id_out = (uint32_t)count + 1u;
+    return rc;
+}
+
+int hdcmem_macro_count(const char *path, uint32_t *count) {
+    if (!path || !*path || !count) return -1;
+    FILE *file = fopen(path, "rb");
+    if (!file) {
+        if (errno != ENOENT) return -1;
+        *count = 0;
+        return 0;
+    }
+    long size = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
+    hdcmem_macro_t last;
+    uint64_t n = size < 0 ? UINT64_MAX : (uint64_t)size / MACRO_RECORD_BYTES;
+    int valid = size >= 0 && (uint64_t)size % MACRO_RECORD_BYTES == 0 &&
+        n <= UINT32_MAX - HDCMEM_MACRO_PRIMITIVES &&
+        (n == 0 || macro_read(file, (uint32_t)n, &last) == 0);
+    if (fclose(file) != 0 || !valid) return -1;
+    *count = (uint32_t)n;
+    return 0;
+}
+
+int hdcmem_macro_intern(const char *path, hdcmem_macro_t node, uint32_t *id_out) {
+    uint32_t n;
+    if (!id_out || hdcmem_macro_count(path, &n) != 0) return -1;
+    if (n) {
+        FILE *file = fopen(path, "rb");
+        if (!file) return -1;
+        for (uint32_t id = 1; id <= n; ++id) {
+            hdcmem_macro_t old;
+            if (macro_read(file, id, &old) != 0) { fclose(file); return -1; }
+            if (old.left == node.left && old.right == node.right) {
+                if (fclose(file) != 0) return -1;
+                *id_out = id;
+                return 0;
+            }
+        }
+        if (fclose(file) != 0) return -1;
+    }
+    return hdcmem_macro_append(path, node, id_out);
+}
+
+int hdcmem_macro_page(hdcmem_macro_cache_t *cache, const char *path, uint32_t id,
+                      hdcmem_macro_t *out) {
+    if (!cache || !path || !out || id == 0) return -1;
+    size_t victim = 0;
+    for (size_t i = 0; i < HDCMEM_MACRO_CACHE_PAGES; ++i) {
+        if (cache->pages[i].id == id) {
+            if (cache->pages[i].utility < 255u) ++cache->pages[i].utility;
+            *out = cache->pages[i].node;
+            return 0;
+        }
+        if (cache->pages[i].utility < cache->pages[victim].utility) victim = i;
+    }
+    hdcmem_macro_t node;
+    if (hdcmem_macro_read(path, id, &node) != 0) return -1;
+    /* Age on replacement so previously popular, now cold entries can leave. */
+    for (size_t i = 0; i < HDCMEM_MACRO_CACHE_PAGES; ++i)
+        if (cache->pages[i].utility > 1u) --cache->pages[i].utility;
+    cache->pages[victim].id = id;
+    cache->pages[victim].node = node;
+    cache->pages[victim].utility = 1u;
+    *out = node;
+    return 0;
 }

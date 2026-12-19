@@ -24,6 +24,7 @@ typedef enum {
     MEM_SPEAKER_PROFILE = 8,
     MEM_AUDIO_OUTPUT_PROFILE = 9,
     MEM_SESSION_PROFILE = 10,
+    MEM_MACRO_NODE = 11,
     MEM_TOMBSTONE = 0xff
 } hdcmem_kind_t;
 
@@ -64,6 +65,24 @@ int    hdcmem_forget(hdcmem_db_t *db, uint32_t id);
 size_t hdcmem_recall(const hdcmem_db_t *db, const char *query, size_t top_k, hdcmem_hit_t *hits);
 int    hdcmem_compact(hdcmem_db_t *db);
 size_t hdcmem_format_context(const hdcmem_db_t *db, const char *query, size_t top_k, char *out, size_t cap);
+
+/* Immutable DAG store in a dedicated FlashDB v2 file. Single writer only.
+ * References 0..3 denote primitives; references >=5 denote record ID + 4.
+ * Reference 4 is invalid. Partial/corrupt tail records block appends. */
+#define HDCMEM_MACRO_PRIMITIVES 4u
+typedef struct { uint32_t left, right; } hdcmem_macro_t;
+int hdcmem_macro_count(const char *path, uint32_t *count);
+int hdcmem_macro_intern(const char *path, hdcmem_macro_t node, uint32_t *id_out);
+int hdcmem_macro_read(const char *path, uint32_t id, hdcmem_macro_t *out);
+int hdcmem_macro_append(const char *path, hdcmem_macro_t node, uint32_t *id_out);
+
+/* Caller-owned hot pages. Use one zero-initialized cache per immutable log. */
+#define HDCMEM_MACRO_CACHE_PAGES 16u
+typedef struct {
+    struct { uint32_t id, utility; hdcmem_macro_t node; } pages[HDCMEM_MACRO_CACHE_PAGES];
+} hdcmem_macro_cache_t;
+int hdcmem_macro_page(hdcmem_macro_cache_t *cache, const char *path, uint32_t id,
+                      hdcmem_macro_t *out);
 
 /* Voice/device identity: normalized 32-band spectral features (bounded to a
  * central 1024-sample window) are projected to a 2048-bit HDC vector. Enrollment

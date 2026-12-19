@@ -383,6 +383,34 @@ static void test_sdf_rgba(void) {
     printf("[v2] 3D SDF RGBA renderer (64x48, G=%d..%d) PASS\n", minv, maxv);
 }
 
+static void test_flashdb_macros(void) {
+    const char *path = "build/test_macro_pages.hfdb";
+    remove(path);
+    uint32_t id;
+    hdcmem_macro_t initial = {0, 1}, loaded;
+    assert(hdcmem_macro_append(path, initial, &id) == 0 && id == 1);
+    for (uint32_t n = 2; n <= 96; ++n) {
+        hdcmem_macro_t node = {n - 1u + HDCMEM_MACRO_PRIMITIVES, n % 4u};
+        assert(hdcmem_macro_append(path, node, &id) == 0 && id == n);
+    }
+    assert(hdcmem_macro_read(path, 1, &loaded) == 0 && loaded.left == 0 && loaded.right == 1);
+    assert(hdcmem_macro_read(path, 96, &loaded) == 0 && loaded.left == 99 && loaded.right == 0);
+    hdcmem_macro_cache_t cache = {0};
+    for (unsigned n = 0; n < 32; ++n) assert(hdcmem_macro_page(&cache, path, 1, &loaded) == 0);
+    for (uint32_t n = 2; n < 32; ++n) {
+        assert(hdcmem_macro_page(&cache, path, n, &loaded) == 0 && loaded.left == n + 3u);
+    }
+    assert(cache.pages[0].id == 1 && cache.pages[0].utility > 1);
+    assert(hdcmem_macro_read(path, 97, &loaded) != 0);
+    assert(hdcmem_macro_append(path, (hdcmem_macro_t){101, 0}, &id) != 0);
+    FILE *file = fopen(path, "ab");
+    assert(file && fputc(1, file) != EOF && fclose(file) == 0);
+    assert(hdcmem_macro_append(path, initial, &id) != 0);
+    assert(hdcmem_macro_read(path, 96, &loaded) == 0);
+    assert(remove(path) == 0);
+    puts("[v2] FlashDB macro DAG: direct paging past 32 records, invalid references, and partial tail PASS");
+}
+
 int main(void) {
     test_urls();
     test_json_gemini();
@@ -390,6 +418,7 @@ int main(void) {
     test_audio_realtime();
     test_tts_formant();
     test_hdc_memory();
+    test_flashdb_macros();
     test_hdc_audio_profiles();
     test_sdf_rgba();
     printf("[v2] ALL v2.0 STACK TESTS PASS\n");

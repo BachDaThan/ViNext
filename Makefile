@@ -205,6 +205,11 @@ test: all
 	bash scripts/digital_twin.sh --out $(BUILD)/digital_twin_report.json
 	node tests/test_v31_suite.mjs
 	node tests/test_dynamic_curriculum.mjs $(BUILD)/evolve_engine
+	node tests/test_omni_graph.mjs $(BUILD)/evolve_engine
+	node tests/test_omni_text.mjs $(BUILD)/evolve_engine
+	node tests/test_omni_modules.mjs $(BUILD)/evolve_engine $(BUILD)/proofgrid_node $(BUILD)/genesis_compiler
+	node tests/test_omni_cortex.mjs
+	node tests/test_abi_wrappers.mjs
 	node tests/test_dynamic_receipt.mjs $(BUILD)/evolve_engine $(BUILD)/proofgrid_node
 	node targets/test_wasm.mjs
 	node mcp/test_mcp.mjs
