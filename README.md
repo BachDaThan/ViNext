@@ -170,7 +170,7 @@ make bootstrap
 ### Hugging Face: hai Space, hai SDK
 
 - **Space 1:** giữ Docker daemon từ [`hf_space/`](hf_space/), chọn **CPU Basic**. Cấu hình workflow `HF_SPACE_REPO` chỉ chứa các Space **Docker**: workflow này sẽ ghi đè README thành Docker nếu trỏ vào Space Gradio.
-- **Space 2:** dùng [`hf_space_gradio/`](hf_space_gradio/), SDK **Gradio**, chạy curriculum AEON thật theo yêu cầu trên CPU. CPU Basic chạy trực tiếp; với ZeroGPU, app đăng ký marker `@spaces.GPU` lúc khởi động nhưng không gọi từ giao diện. Nút Submit chỉ chạy CPU. App không đẩy receipt và không cần token. Không phải daemon chạy nền.
+- **Space 2:** dùng [`hf_space_gradio/`](hf_space_gradio/), SDK **Gradio**, chạy cùng daemon ViNext tự động trên CPU và hiển thị dashboard chỉ đọc. Worker mặc định `1` / `balanced`; để đẩy receipt có chữ ký, cấu hình `GH_TOKEN` trong secret store của Space 2. `GH_REPO` và `GH_BRANCH` mặc định `BachDaThan/ViNext` và `main`. Marker ZeroGPU không được gọi; Space ngủ thì tiến trình nền dừng.
 
 Từ repo, tạo bundle vào một thư mục chưa tồn tại, sau đó upload **nội dung bên trong** vào root của Space 2 (không upload nguyên thư mục lồng). Giữ `sdk: gradio` từ README của bundle; bỏ Dockerfile cũ ở Space 2 nếu còn.
 
@@ -178,4 +178,4 @@ Từ repo, tạo bundle vào một thư mục chưa tồn tại, sau đó upload
 bash scripts/stage_gradio_space.sh build/space2-gradio
 ```
 
-Mở tab **App**, dùng seed `42` và bấm **Submit**. JSON phải trả `worker_id: 1`, `compute: CPU` và báo cáo `archive`. Bản Gradio chưa được xác minh trên dịch vụ Hugging Face thật.
+Mở tab **App** và chờ build native lần đầu. Không cần bấm chạy: dashboard tự cập nhật chu kỳ và số receipt đã phát hành/đẩy. Bản cập nhật này cần được kiểm chứng trên dịch vụ Hugging Face thật.

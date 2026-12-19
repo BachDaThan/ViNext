@@ -15,7 +15,7 @@
 import crypto from 'node:crypto';
 import { encodeDynamicReport } from './dynamic_receipt.mjs';
 import { distillOmniModule } from './omni_modules.mjs';
-import { proposeOmniTask } from './omni_cortex.mjs';
+import { proposeOmniTask, summarizeArchive, planRepeats } from './omni_cortex.mjs';
 import { publishReceiptPair, swarmWorker } from './swarm_git.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -63,6 +63,9 @@ const INDEX_HTML = fs.readFileSync(path.join(HERE, 'index.html'));
 
 const startedAt = Date.now();
 let stopping = false;
+const cortexHistory = [];
+const cortexOutcomes = [];
+let lastBridgeCall = -Infinity;
 
 const status = {
   version: '8.0.0-vinext',
@@ -350,7 +353,7 @@ async function runCycle(cycle, paths, seenFps, harness) {
     log(`cycle ${cycle} evolve_engine exited ${err.code ?? 'err'} (checking reports)`);
   }
 
-  let civitasTemp;
+  let civitasTemp, coverage = [];
   try {
     civitasTemp = fs.mkdtempSync(path.join(STATE_DIR, '.civitas-'));
     const board = path.join(civitasTemp, 'epoch.hfdb');
@@ -405,6 +408,7 @@ async function runCycle(cycle, paths, seenFps, harness) {
     fs.renameSync(`${output}.tmp`, output);
     status.civitas = curriculum.civitas;
     status.aeon_archive = curriculum.archive;
+    coverage = summarizeArchive(curriculum.discoveries);
   } catch (err) {
     log(`cycle ${cycle} dynamic curriculum failed: ${err.message}`);
   } finally {
@@ -412,15 +416,50 @@ async function runCycle(cycle, paths, seenFps, harness) {
   }
 
   let cortex = null;
+  const cortexStart = performance.now();
+  const cortexMetrics = status.omni_cortex ??= {
+    attempts: 0, proposals: 0, verified_modules: 0, fallback_cycles: 0, last_ms: 0, last_result: 'disabled', repeated_plans: 0, verified_suites: 0,
+  };
+  const cortexEnabled = Boolean(process.env.OMNI_PROPOSAL_BRIDGE || (process.env.OMNI_BITNET_CLI && process.env.OMNI_BITNET_GGUF));
+  const bridgeCoolingDown = Boolean(process.env.OMNI_PROPOSAL_BRIDGE) && cortexStart - lastBridgeCall < 300000;
+  if (cortexEnabled && !bridgeCoolingDown) cortexMetrics.attempts++;
   try {
-    cortex = await proposeOmniTask({ executable: process.env.OMNI_BITNET_CLI,
-      model: process.env.OMNI_BITNET_GGUF, grammar: path.resolve(HERE, '../grammar/vinext.gbnf'), seed });
+    if (!bridgeCoolingDown) {
+      if (process.env.OMNI_PROPOSAL_BRIDGE) lastBridgeCall = cortexStart;
+      cortex = await proposeOmniTask({ executable: process.env.OMNI_BITNET_CLI,
+        model: process.env.OMNI_BITNET_GGUF, grammar: path.resolve(HERE, '../grammar/omni_plan.gbnf'), seed, coverage, history: cortexHistory,
+        bridge: process.env.OMNI_PROPOSAL_BRIDGE, outcomes: cortexOutcomes,
+        onResearch: process.env.VINEXT_URAL_RESEARCH === '1' ? () => {
+          cortexMetrics.structured_proposals = (cortexMetrics.structured_proposals ?? 0) + 1;
+        } : undefined,
+        feedback: { cycle, verified_suites: cortexMetrics.verified_suites, repeated_plans: cortexMetrics.repeated_plans } });
+    }
   } catch (err) {
-    log(`cycle ${cycle} local OMNI cortex unavailable (${err.code ?? err.name}); using C11 seeds`);
+    log(`cycle ${cycle} OMNI cortex unavailable (${err.code ?? err.name}); using C11 seeds`);
   }
-  for (const [domain, format] of [['graph', 'Graph'], ['utf8', 'UTF8'], ['protocol', 'Protocol']]) {
+  cortexMetrics.last_ms = cortexEnabled && !bridgeCoolingDown ? Math.round(performance.now() - cortexStart) : 0;
+  if (cortex && planRepeats(cortex, cortexHistory)) {
+    cortexMetrics.repeated_plans++;
+    cortex = null;
+  }
+  if (cortex) {
+    cortexHistory.push(...cortex);
+    if (cortexHistory.length > 64) cortexHistory.splice(0, cortexHistory.length - 64);
+    cortexMetrics.proposals++;
+    cortexMetrics.last_result = 'proposed';
+  } else if (cortexEnabled) {
+    cortexMetrics.fallback_cycles++;
+    cortexMetrics.last_result = bridgeCoolingDown ? 'cooldown' : 'fallback';
+  }
+  let passedStages = 0;
+  const formats = { graph: 'Graph', utf8: 'UTF8', protocol: 'Protocol' };
+  const order = [...(cortex ?? []).map(stage => stage.domain), ...Object.keys(formats).filter(domain => !cortex?.some(stage => stage.domain === domain))];
+  for (const domain of order) {
+    const format = formats[domain];
+    const stage = cortex?.find(task => task.domain === domain);
+    let verified = false;
     try {
-      const taskSeed = cortex?.domain === domain ? cortex.seed : seed;
+      const taskSeed = stage?.seed ?? seed;
       const { stdout } = await execFileAsync(EVOLVE_BIN, [`--omni-${domain}`, '--seed', String(taskSeed)],
         { maxBuffer: 16384 });
       const report = JSON.parse(stdout);
@@ -433,10 +472,19 @@ async function runCycle(cycle, paths, seenFps, harness) {
       fs.mkdirSync(outDir, { recursive: true });
       await distillOmniModule({ domain, report, compiler: CC_S2, pg: PG_BIN, key: paths.keyPath,
         expectedKey: status.slh_pk, outDir, name: `${domain}_${Date.now()}_c${cycle}` });
+      verified = true;
+      if (stage) { cortexMetrics.verified_modules++; passedStages++; }
     } catch (err) {
       log(`cycle ${cycle} ${domain} forge failed: ${err.message}`);
+    } finally {
+      if (stage) {
+        cortexOutcomes.push({ domain, verified });
+        if (cortexOutcomes.length > 24) cortexOutcomes.shift();
+      }
     }
   }
+
+  if (cortex && passedStages === cortex.length) cortexMetrics.verified_suites++;
 
   if (fs.existsSync(paths.fuzzPath)) {
     try {

@@ -1,12 +1,14 @@
-"""Space 2: bounded, CPU-only ViNext runs behind a Gradio UI."""
+"""Space 2: supervise the shared ViNext daemon behind a read-only Gradio UI."""
+import atexit
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import threading
+from urllib.request import ProxyHandler, build_opener
 
-# Match the Spaces startup convention without routing AEON through ZeroGPU.
-# No UI event calls this marker. CPU-only local installs need no spaces module.
+# Startup compatibility marker only; no UI or worker call requests a GPU.
 try:
     import spaces
 except ImportError:
@@ -19,43 +21,100 @@ if spaces is not None:
 
 
 ROOT = Path(__file__).resolve().parent
-LOCK = threading.Lock()
+TARGETS = ('genesis_stage0', 'genesis_compiler', 'evolve_engine', 'proofgrid_node',
+           'world_sim', 'soph_host', 'vinext_omega')
+LOCAL_HTTP = build_opener(ProxyHandler({}))
 
 
-def run_curriculum(seed: int) -> dict:
-    if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed <= 0xFFFFFF:
-        raise ValueError('Seed must be an integer from 0 to 16777215.')
-    # Reserve the high byte for Space 2, consistent with WORKER_ID=1.
-    actual_seed = (1 << 24) | seed
-    binary = ROOT / 'build' / 'evolve_engine'
-    env = {**os.environ, 'LC_ALL': 'C', 'CUDA_VISIBLE_DEVICES': '-1', 'NVIDIA_VISIBLE_DEVICES': '-1'}
-    with LOCK:
-        subprocess.run(['make', 'build/evolve_engine'], cwd=ROOT, env=env,
-                       check=True, timeout=90, capture_output=True)
-        result = subprocess.run([str(binary), '--dynamic-curriculum', '--aeon', '--seed', str(actual_seed)],
-                                cwd=ROOT, env=env, check=True, timeout=45, capture_output=True)
-    report = json.loads(result.stdout)
-    if report.get('format') != 'ViNext-Dynamic-Curriculum' or report.get('version') != 2:
-        raise ValueError('Unsupported ViNext report.')
-    return {'worker_id': 1, 'seed': actual_seed, 'compute': 'CPU', 'report': report}
+class Worker:
+    def __init__(self, root=ROOT, port=17860):
+        self.root = root
+        self.port = port
+        self.process = None
+        self.state = 'building'
+        self.exit_code = None
+        self.stopping = threading.Event()
+        self.lock = threading.Lock()
+
+    def run(self):
+        env = os.environ.copy()
+        # Fixed loopback listener; Gradio owns the public port.
+        env.update(HOST='127.0.0.1', PORT=str(self.port), BIN_DIR=str(self.root / 'build'),
+                   CUDA_VISIBLE_DEVICES='-1', NVIDIA_VISIBLE_DEVICES='-1')
+        for name, value in {'WORKER_ID': '1', 'WORKER_ROLE': 'balanced', 'STATE_DIR': '/tmp/vinext-space2',
+                            'FUZZ_CASES': '250', 'STANDALONE_CASES': '10', 'STOKE_ITERS': '12000',
+                            'NOVELTY_STEPS': '6000', 'WORLD_EPISODES': '72'}.items():
+            if not env.get(name, '').strip():
+                env[name] = value
+        # Build without service credentials; only the daemon needs those.
+        build_env = {k: v for k, v in env.items() if k in {'PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL'}}
+        try:
+            subprocess.run(['make', '-j2', *(f'build/{target}' for target in TARGETS)],
+                           cwd=self.root, env=build_env, check=True, timeout=300)
+            if env.get('VINEXT_MODEL_BUCKET_MOUNT', '').strip() and not (
+                env.get('OMNI_BITNET_CLI') and env.get('OMNI_BITNET_GGUF')
+            ):
+                try:
+                    from cortex_setup import prepare
+                    self.state = 'preparing_local_model'
+                    env['OMNI_BITNET_CLI'], env['OMNI_BITNET_GGUF'] = prepare(self.root, env, build_env)
+                except Exception as exc:
+                    # Hub/network exceptions can contain URLs; never expose their text.
+                    print(f'[space2] Cortex setup failed ({type(exc).__name__}); using C11 proposals', flush=True)
+            with self.lock:
+                if self.stopping.is_set():
+                    return
+                self.process = subprocess.Popen(['node', 'hf_space/daemon.mjs'], cwd=self.root,
+                                                env=env, start_new_session=True)
+                self.state = 'starting'
+            self.exit_code = self.process.wait()
+            self.state = 'stopped' if self.exit_code == 0 else 'worker_failed'
+        except (OSError, subprocess.SubprocessError) as exc:
+            self.state = 'startup_failed'
+            print(f'[space2] {self.state}: {type(exc).__name__}', flush=True)
+
+    def stop(self):
+        self.stopping.set()
+        with self.lock:
+            process = self.process
+        if process and process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+            except ProcessLookupError:
+                pass
+
+    def status(self):
+        if self.state == 'starting':
+            try:
+                with LOCAL_HTTP.open(f'http://127.0.0.1:{self.port}/api/status', timeout=1) as response:
+                    raw = response.read(131073)
+                if len(raw) <= 131072:
+                    return json.loads(raw)
+            except (OSError, ValueError):
+                pass
+        return {'state': self.state, 'exit_code': self.exit_code}
 
 
-def main() -> None:
+def main():
     import gradio as gr
 
-    def run(seed):
-        try:
-            return run_curriculum(seed)
-        except (TypeError, ValueError) as exc:
-            raise gr.Error(str(exc)) from exc
-        except (OSError, subprocess.SubprocessError) as exc:
-            print(f'ViNext execution failure: {type(exc).__name__}', flush=True)
-            raise gr.Error('ViNext could not build or complete; check Space logs.') from exc
-
-    ui = gr.Interface(fn=run, inputs=gr.Number(value=42, precision=0, label='Seed (24 bits)'),
-                      outputs=gr.JSON(label='ViNext report'), title='ViNext — Space 2',
-                      description='Run a bounded AEON curriculum on CPU. No GPU or credentials are used.')
-    ui.queue(max_size=8, default_concurrency_limit=1).launch()
+    worker = Worker()
+    atexit.register(worker.stop)
+    threading.Thread(target=worker.run, name='vinext-worker', daemon=True).start()
+    with gr.Blocks(title='ViNext — Space 2') as ui:
+        gr.Markdown('# ViNext — Space 2\nAutonomous CPU worker. This dashboard is read-only.')
+        output = gr.JSON(label='Worker status')
+        gr.Button('Refresh').click(worker.status, outputs=output, queue=False)
+        ui.load(worker.status, outputs=output, queue=False)
+        gr.Timer(10).tick(worker.status, outputs=output, queue=False)
+    try:
+        ui.launch()
+    finally:
+        worker.stop()
 
 
 if __name__ == '__main__':
