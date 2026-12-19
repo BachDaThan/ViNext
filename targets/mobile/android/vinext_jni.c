@@ -18,13 +18,16 @@
 #  if __has_include("../../../targets/phantom_reality.h")
 #    include "../../../targets/phantom_reality.h"
 #    include "../../../security/crash_telemetry.h"
+#    include "../../../security/artifact_verify.h"
 #  else
 #    include "../shared/targets/phantom_reality.h"
 #    include "../shared/security/crash_telemetry.h"
+#    include "../shared/security/artifact_verify.h"
 #  endif
 #else
 #  include "../../../targets/phantom_reality.h"
 #  include "../../../security/crash_telemetry.h"
+#  include "../../../security/artifact_verify.h"
 #endif
 
 #define VN_ANDROID_TEXT_LIMIT       4096u
@@ -1140,4 +1143,29 @@ Java_ai_vinext_ViNextBridge_nativeBuildCrashJson(JNIEnv *env, jclass cls,
     char output[4096];
     if (ct_format_issue_json(1, &snap, output, sizeof(output), NULL) != CT_OK) return NULL;
     return (*env)->NewStringUTF(env, output);
+}
+
+JNIEXPORT jint JNICALL Java_ai_vinext_ViNextBridge_nativeVerifyArtifact(
+    JNIEnv *env, jclass type, jbyteArray payload, jbyteArray signature, jbyteArray key, jboolean ota) {
+    (void)type;
+    if (!payload || !key || (*env)->GetArrayLength(env, key) != SLH_PK_BYTES) return -1;
+    jsize len = (*env)->GetArrayLength(env, payload);
+    if (len <= 0 || (size_t)len > (ota ? VN_OTA_MAX_BYTES : VN_MODULE_MAX_BYTES) ||
+        (!ota && (!signature || (*env)->GetArrayLength(env, signature) != VN_MODULE_SIGNATURE_BYTES))) return -1;
+    uint8_t *bytes = (uint8_t *)malloc((size_t)len);
+    if (!bytes) return -1;
+    slh_pk_t trusted;
+    (*env)->GetByteArrayRegion(env, key, 0, SLH_PK_BYTES, (jbyte *)trusted.raw);
+    (*env)->GetByteArrayRegion(env, payload, 0, len, (jbyte *)bytes);
+    if ((*env)->ExceptionCheck(env)) { free(bytes); return -1; }
+    int ok;
+    if (ota) ok = vn_ota_verify_envelope(bytes, (size_t)len, &trusted);
+    else {
+        uint8_t envelope[VN_MODULE_SIGNATURE_BYTES];
+        (*env)->GetByteArrayRegion(env, signature, 0, sizeof(envelope), (jbyte *)envelope);
+        if ((*env)->ExceptionCheck(env)) { free(bytes); return -1; }
+        ok = vn_module_verify(bytes, (size_t)len, envelope, sizeof(envelope), &trusted);
+    }
+    free(bytes);
+    return ok;
 }

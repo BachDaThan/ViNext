@@ -10,6 +10,7 @@ object ViNextBridge {
         System.loadLibrary("vinext")
     }
 
+    external fun nativeVerifyArtifact(payload: ByteArray, signature: ByteArray?, trustedKey: ByteArray, ota: Boolean): Int
     external fun nativeVersion(): String
     external fun nativePhantomContract(): String?
     /** Opens the HDC FlashDB v2 and the 4 KiB on-demand language pager in filesDir. */

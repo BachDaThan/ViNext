@@ -238,7 +238,7 @@ size_t hdcmem_recall(const hdcmem_db_t *db, const char *query, size_t top_k, hdc
     for (size_t i = 0; i < db->count; i++) {
         if (db->entries[i].deleted || db->entries[i].kind == MEM_SPEAKER_PROFILE ||
             db->entries[i].kind == MEM_AUDIO_OUTPUT_PROFILE ||
-            db->entries[i].kind == MEM_SESSION_PROFILE) continue;
+            db->entries[i].kind == MEM_SESSION_PROFILE || db->entries[i].kind == MEM_GUILD_LEDGER) continue;
         int d = hdc_hamming(&qv, &db->entries[i].vec);
         hdcmem_hit_t h = { i, d, 1.0f - ((float)d / 2048.0f) };
         size_t pos = found;

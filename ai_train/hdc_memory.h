@@ -25,6 +25,7 @@ typedef enum {
     MEM_AUDIO_OUTPUT_PROFILE = 9,
     MEM_SESSION_PROFILE = 10,
     MEM_MACRO_NODE = 11,
+    MEM_GUILD_LEDGER = 12,
     MEM_TOMBSTONE = 0xff
 } hdcmem_kind_t;
 

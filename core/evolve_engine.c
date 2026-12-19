@@ -585,7 +585,29 @@ static int dyn_persist(const char *path, const dyn_token_t tokens[DYN_TOKENS],
     return 0;
 }
 
-static int dynamic_curriculum(uint64_t seed, const char *library, const char *macro_db) {
+/* One writer per cycle. An HDC FlashDB record is committed before the
+ * in-memory transfer is visible; failures abort the epoch without a report. */
+static int civitas_trade(ev_civitas_t *ledger, hdcmem_db_t *board, uint64_t seed, uint64_t task,
+                         const char *kind, unsigned from, unsigned to, uint32_t credits) {
+    ev_civitas_t next = *ledger;
+    if (!ev_civitas_move(&next, from, to, credits)) return 0;
+    if (board) {
+        char record[HDCMEM_MAX_TEXT];
+        int len = snprintf(record, sizeof(record), "CIVITAS1 epoch %016" PRIx64 " task %016" PRIx64
+                           " transfer %u %s from %u to %u credits %u",
+                           seed, task, next.transfers, kind, from, to, credits);
+        if (len < 0 || (size_t)len >= sizeof(record) || hdcmem_remember(board, MEM_GUILD_LEDGER, record, NULL) != 0)
+            return 0;
+    }
+    *ledger = next;
+    return 1;
+}
+
+static int dynamic_curriculum_run(uint64_t seed, const char *library, const char *macro_db, hdcmem_db_t *board) {
+    ev_civitas_t ledger;
+    ev_civitas_init(&ledger);
+    if (!civitas_trade(&ledger, board, seed, 0, "miner-budget", EV_GOVERNORS, EV_MINERS, 128) ||
+        !civitas_trade(&ledger, board, seed, 0, "proposer-budget", EV_GOVERNORS, EV_PROPOSERS, 512)) return 2;
     hdcmem_macro_cache_t cache = {0};
     uint32_t refs[DYN_TOKENS] = {0}, pages = 0;
     unsigned paged_proposals = 0;
@@ -628,6 +650,14 @@ static int dynamic_curriculum(uint64_t seed, const char *library, const char *ma
         unsigned len = ws_codec_generate(id, ref), solved = 0;
         unsigned niche = dynamic_niche(family, ref, len, anchors);
         dyn_elite_t *elite = &elites[family][niche];
+        unsigned reuse = 0;
+        const uint32_t search_cost = (EV_DYNAMIC_TRIALS * EV_DYNAMIC_BUDGET + 63u) / 64u;
+        if (!civitas_trade(&ledger, board, seed, id, "mine", EV_MINERS, EV_GOVERNORS, 1) ||
+            !civitas_trade(&ledger, board, seed, id, "task-definition", EV_PROPOSERS, EV_MINERS, 2) ||
+            !civitas_trade(&ledger, board, seed, id, "post-bounty", EV_PROPOSERS, EV_ESCROW, 4) ||
+            !civitas_trade(&ledger, board, seed, id, "solver-budget", EV_GOVERNORS, EV_SOLVERS, search_cost + 5) ||
+            !civitas_trade(&ledger, board, seed, id, "proposal-compute", EV_SOLVERS, EV_GOVERNORS, search_cost)) return 2;
+        ++ledger.bounties;
         for (unsigned trial = 0; trial < EV_DYNAMIC_TRIALS; ++trial) {
             int found = 0;
             rng_state = ev_mix64(id ^ ((uint64_t)(trial + 1u) << 32)) | 1u;
@@ -642,6 +672,7 @@ static int dynamic_curriculum(uint64_t seed, const char *library, const char *ma
                             memcpy(candidate + j, expansion, (size_t)expanded);
                             j += (unsigned)expanded;
                             ++paged_proposals;
+                            ++reuse;
                             if (selected > highest_macro_page) highest_macro_page = selected;
                             continue;
                         }
@@ -649,7 +680,7 @@ static int dynamic_curriculum(uint64_t seed, const char *library, const char *ma
                     unsigned token = dyn_propose(&policy, candidate, j);
                     if (count > WS_CODEC_OPS && rng_next() % 4u == 0) {
                         unsigned macro = WS_CODEC_OPS + (unsigned)(rng_next() % (count - WS_CODEC_OPS));
-                        if (tokens[macro].len <= len - j) token = macro;
+                        if (tokens[macro].len <= len - j) { token = macro; ++reuse; }
                     }
                     memcpy(candidate + j, tokens[token].ops, tokens[token].len);
                     j += tokens[token].len;
@@ -666,7 +697,25 @@ static int dynamic_curriculum(uint64_t seed, const char *library, const char *ma
             }
             solved += (unsigned)found;
         }
-        if (ev_dynamic_zpd(solved)) {
+        if (reuse) {
+            uint32_t royalty = reuse >= 1024u ? 4u : 1u + reuse / 256u;
+            if (!civitas_trade(&ledger, board, seed, id, "macro-royalty", EV_SOLVERS, EV_TOOLSMITHS, royalty)) return 2;
+            ledger.royalties += royalty;
+        }
+        int accepted = ev_dynamic_zpd(solved);
+        if (accepted) {
+            if (!civitas_trade(&ledger, board, seed, id, "judge-budget", EV_GOVERNORS, EV_JUDGES, 1)) return 2;
+            if (!ws_dynamic_verify(family, id, solution, len)) {
+                /* A failing audit is misconduct, not merely a search miss. */
+                if (!civitas_trade(&ledger, board, seed, id, "oracle-penalty", EV_SOLVERS, EV_GOVERNORS, 1)) return 2;
+                ++ledger.penalties;
+                accepted = 0;
+            }
+        }
+        if (!civitas_trade(&ledger, board, seed, id, accepted ? "award-bounty" : "refund-bounty",
+                           EV_ESCROW, accepted ? EV_SOLVERS : EV_PROPOSERS, 4)) return 2;
+        if (accepted) {
+            ++ledger.accepted;
             printf("%s{\"id\":\"%016" PRIx64 "\",\"family\":%u,\"niche\":%u,\"solved\":%u,\"ops\":\"",
                    retained++ ? "," : "", id, family, niche, solved);
             for (unsigned k = 0; k < len; ++k) printf("%u", (unsigned)solution[k]);
@@ -682,8 +731,13 @@ static int dynamic_curriculum(uint64_t seed, const char *library, const char *ma
         }
         if ((t + 1u) % 16u == 0) {
             unsigned first = count;
+            unsigned funded = rows >= 8 ? EV_TOOLSMITHS : EV_PROPOSERS;
+            if (!civitas_trade(&ledger, board, seed, 0, "reallocate", EV_GOVERNORS, funded, 8)) return 2;
+            ++ledger.reallocations;
             dyn_sleep(tokens, &count, corpus, lengths, rows);
             if (macro_db && dyn_persist(macro_db, tokens, refs, first, count, &pages) != 0) return 2;
+            if (count > first && !civitas_trade(&ledger, board, seed, 0, "macro-consolidation", EV_GOVERNORS,
+                                                EV_TOOLSMITHS, count - first)) return 2;
             seal_sample_t lessons[16 * WS_CODEC_MAX];
             size_t lesson_count = 0;
             for (unsigned row = 0; row < rows; ++row) for (unsigned k = 0; k < lengths[row]; ++k) {
@@ -703,9 +757,26 @@ static int dynamic_curriculum(uint64_t seed, const char *library, const char *ma
     printf("],\"macro_count\":%u,\"macro_encoding\":\"", count - WS_CODEC_OPS);
     for (unsigned i = WS_CODEC_OPS; i < count; ++i)
         printf("%c%c", dyn_symbols[tokens[i].left], dyn_symbols[tokens[i].right]);
-    printf("\",\"macro_pages\":%u,\"paged_proposals\":%u,\"highest_macro_page\":%u}\n",
-           pages, paged_proposals, highest_macro_page);
+    printf("\",\"macro_pages\":%u,\"paged_proposals\":%u,\"highest_macro_page\":%u,"
+           "\"civitas\":{\"version\":%u,\"credits\":%u,\"transfers\":%u,\"bounties\":%u,"
+           "\"accepted\":%u,\"royalties\":%u,\"penalties\":%u,\"reallocations\":%u,\"balances\":[",
+           pages, paged_proposals, highest_macro_page, EV_CIVITAS_VERSION, EV_CIVITAS_CREDITS,
+           ledger.transfers, ledger.bounties, ledger.accepted, ledger.royalties, ledger.penalties, ledger.reallocations);
+    for (unsigned i = 0; i < EV_GUILD_ACCOUNTS; ++i) printf("%s%u", i ? "," : "", ledger.balance[i]);
+    puts("]}}");
     return ferror(stdout) ? 1 : 0;
+}
+
+static int dynamic_curriculum(uint64_t seed, const char *library, const char *macro_db, const char *blackboard) {
+    if (!blackboard) return dynamic_curriculum_run(seed, library, macro_db, NULL);
+    /* Fail rather than append a second epoch to a stale or partial board. */
+    FILE *fresh = fopen(blackboard, "wbx");
+    if (!fresh || fclose(fresh) != 0) return 2;
+    hdcmem_db_t board;
+    if (hdcmem_open(&board, blackboard) != 0) return 2;
+    int rc = dynamic_curriculum_run(seed, library, macro_db, &board);
+    hdcmem_close(&board);
+    return rc;
 }
 
 /* Bounded graph synthesis grammar: bit-parallel synchronous frontier
@@ -942,15 +1013,17 @@ int main(int argc, char **argv) {
     const char *fuzz_report = NULL;
     const char *hdc_db_path = NULL;
     int dynamic = 0, omni_graph = 0, omni_utf8 = 0, omni_protocol = 0;
-    const char *dynamic_library = "", *macro_db = NULL;
+    const char *dynamic_library = "", *macro_db = NULL, *blackboard = NULL;
     int json_mode = 0, fuzz_cases = 0, fuzz_standalone = 0, fuzz_only = 0;
     int iters = 60000, novelty_steps = 20000;
+    int egraph_rounds = 20, distill_archive_limit = 32;
     uint64_t seed = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--dynamic-curriculum") == 0) dynamic = 1;
         else if (strcmp(argv[i], "--omni-utf8") == 0) omni_utf8 = 1;
         else if (strcmp(argv[i], "--omni-protocol") == 0) omni_protocol = 1;
         else if (strcmp(argv[i], "--omni-graph") == 0) omni_graph = 1;
+        else if (strcmp(argv[i], "--civitas-board") == 0 && i + 1 < argc) blackboard = argv[++i];
         else if (strcmp(argv[i], "--macro-db") == 0 && i + 1 < argc) macro_db = argv[++i];
         else if (strcmp(argv[i], "--dynamic-library") == 0 && i + 1 < argc) dynamic_library = argv[++i];
         else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_path = argv[++i];
@@ -958,6 +1031,13 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--hdc-db") == 0 && i + 1 < argc) hdc_db_path = argv[++i];
         else if (strcmp(argv[i], "--json") == 0) json_mode = 1;
         else if (strcmp(argv[i], "--fast") == 0) { iters = 25000; novelty_steps = 6000; }
+        else if (strcmp(argv[i], "--worker-role") == 0) {
+            if (++i >= argc) return 2;
+            if (strcmp(argv[i], "fast") == 0) { egraph_rounds = 4; distill_archive_limit = 0; }
+            else if (strcmp(argv[i], "deep") == 0) { egraph_rounds = 40; distill_archive_limit = 64; }
+            else if (strcmp(argv[i], "balanced") == 0) { egraph_rounds = 20; distill_archive_limit = 32; }
+            else return 2;
+        }
         else if (strcmp(argv[i], "--iters") == 0 && i + 1 < argc) iters = atoi(argv[++i]);
         else if (strcmp(argv[i], "--novelty") == 0 && i + 1 < argc) novelty_steps = atoi(argv[++i]);
         else if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) seed = strtoull(argv[++i], NULL, 10);
@@ -974,7 +1054,7 @@ int main(int argc, char **argv) {
     if (omni_utf8) return omni_utf8_forge(seed);
     if (omni_protocol) return omni_protocol_forge(seed);
     if (omni_graph) return omni_graph_forge(seed);
-    if (dynamic) return dynamic_curriculum(seed, dynamic_library, macro_db);
+    if (dynamic) return dynamic_curriculum(seed, dynamic_library, macro_db, blackboard);
 
     int fuzz_rc = 0;
     if (fuzz_cases > 0 || fuzz_standalone > 0) {
@@ -1019,7 +1099,7 @@ int main(int argc, char **argv) {
     ex[7] = eg_add(eg, EN_MUL, 0, eg_add(eg, EN_ADD, 0, vx, eg_add_const(eg, 0)), eg_add_const(eg, 4));
     int cb[8], ca[8]; char eb[8][64];
     for (int i = 0; i < 8; i++) cb[i] = eg_extract_cost(eg, ex[i], NULL);
-    int merges = eg_saturate(eg, 20);
+    int merges = eg_saturate(eg, egraph_rounds);
     int eg_nodes = eg->cur.num_nodes, eg_classes = eg->cur.num_classes;
     for (int i = 0; i < 8; i++) {
         ca[i] = eg_extract_cost(eg, ex[i], NULL);
@@ -1139,7 +1219,7 @@ int main(int argc, char **argv) {
         }
         if (lib_n < MAX_DIST_TOKS) lib_toks[lib_n++] = 255;
     }
-    int dist_arch = arch_n < 32 ? arch_n : 32;
+    int dist_arch = arch_n < distill_archive_limit ? arch_n : distill_archive_limit;
     for (int a = 0; a < dist_arch; a++) {
         for (int i = 0; i < EV_PROG_LEN && lib_n < MAX_DIST_TOKS - 1; i++) {
             sinstr_t ins = archive[a].prog.ins[i];

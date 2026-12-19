@@ -31,7 +31,7 @@ RUN set -e; \
     mkdir -p /out_bins && cp $TARGETS /out_bins/
 
 FROM node:22-bookworm-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git \
     && rm -rf /var/lib/apt/lists/* \
     && id -u node >/dev/null 2>&1 || useradd -m -u 1000 node
 
@@ -46,7 +46,7 @@ COPY --from=builder --chown=1000:1000 /src/core/evolve_engine.c /app/core/
 COPY --from=builder --chown=1000:1000 /src/scripts /app/scripts
 COPY --from=builder --chown=1000:1000 /src/packages /app/packages
 COPY --from=builder --chown=1000:1000 /src/grammar /app/grammar
-COPY --from=builder --chown=1000:1000 /src/hf_space/daemon.mjs /src/hf_space/dynamic_receipt.mjs /src/hf_space/omni_modules.mjs /src/hf_space/omni_cortex.mjs /src/hf_space/index.html /app/hf_space/
+COPY --from=builder --chown=1000:1000 /src/hf_space/daemon.mjs /src/hf_space/dynamic_receipt.mjs /src/hf_space/omni_modules.mjs /src/hf_space/omni_cortex.mjs /src/hf_space/swarm_git.mjs /src/hf_space/index.html /app/hf_space/
 
 USER 1000
 ENV HOST=0.0.0.0 \
