@@ -5,6 +5,19 @@ from pathlib import Path
 import subprocess
 import threading
 
+# Match the Spaces startup convention without routing AEON through ZeroGPU.
+# No UI event calls this marker. CPU-only local installs need no spaces module.
+try:
+    import spaces
+except ImportError:
+    spaces = None
+
+if spaces is not None:
+    @spaces.GPU
+    def zero_gpu_compatibility_marker() -> None:
+        """Register at startup; deliberately not called by the UI."""
+
+
 ROOT = Path(__file__).resolve().parent
 LOCK = threading.Lock()
 
@@ -15,7 +28,7 @@ def run_curriculum(seed: int) -> dict:
     # Reserve the high byte for Space 2, consistent with WORKER_ID=1.
     actual_seed = (1 << 24) | seed
     binary = ROOT / 'build' / 'evolve_engine'
-    env = {**os.environ, 'LC_ALL': 'C'}
+    env = {**os.environ, 'LC_ALL': 'C', 'CUDA_VISIBLE_DEVICES': '-1', 'NVIDIA_VISIBLE_DEVICES': '-1'}
     with LOCK:
         subprocess.run(['make', 'build/evolve_engine'], cwd=ROOT, env=env,
                        check=True, timeout=90, capture_output=True)

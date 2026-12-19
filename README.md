@@ -170,7 +170,7 @@ make bootstrap
 ### Hugging Face: hai Space, hai SDK
 
 - **Space 1:** giữ Docker daemon từ [`hf_space/`](hf_space/), chọn **CPU Basic**. Cấu hình workflow `HF_SPACE_REPO` chỉ chứa các Space **Docker**: workflow này sẽ ghi đè README thành Docker nếu trỏ vào Space Gradio.
-- **Space 2:** dùng [`hf_space_gradio/`](hf_space_gradio/), SDK **Gradio**, chạy curriculum AEON thật theo yêu cầu trên CPU. Có thể chọn ZeroGPU nếu tài khoản hỗ trợ; app không xin GPU, không đẩy receipt và không cần token. Không phải daemon chạy nền.
+- **Space 2:** dùng [`hf_space_gradio/`](hf_space_gradio/), SDK **Gradio**, chạy curriculum AEON thật theo yêu cầu trên CPU. CPU Basic chạy trực tiếp; với ZeroGPU, app đăng ký marker `@spaces.GPU` lúc khởi động nhưng không gọi từ giao diện. Nút Submit chỉ chạy CPU. App không đẩy receipt và không cần token. Không phải daemon chạy nền.
 
 Từ repo, tạo bundle vào một thư mục chưa tồn tại, sau đó upload **nội dung bên trong** vào root của Space 2 (không upload nguyên thư mục lồng). Giữ `sdk: gradio` từ README của bundle; bỏ Dockerfile cũ ở Space 2 nếu còn.
 
