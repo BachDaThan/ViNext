@@ -133,6 +133,8 @@ jobs:
       - name: Build required signed Android Launcher APK
         id: android_apk
         env:
+          VINEXT_ANDROID_SIGNING_POLICY: release
+          ANDROID_RELEASE_CERT_SHA256: ${{ vars.ANDROID_RELEASE_CERT_SHA256 }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -147,12 +149,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ANDROID_SIGNING_MODE: ${{ steps.android_apk.outputs.signing_mode }}
+          ANDROID_CERT_SHA256: ${{ steps.android_apk.outputs.cert_sha256 }}
         run: |
           SHA_SHORT="${GITHUB_SHA::7}"
           ANDROID_VERSION_CODE=$((600000 + GITHUB_RUN_NUMBER))
           case "$ANDROID_SIGNING_MODE" in
             persistent-secrets) APK_SIGNING_NOTE="persistent GitHub keystore (stable signer)" ;;
-            one-run-fallback) APK_SIGNING_NOTE="fresh one-run keystore; cannot install in-place over an APK signed by a different key" ;;
             *) echo "Missing or invalid Android signing mode: $ANDROID_SIGNING_MODE" >&2; exit 1 ;;
           esac
           NOTES="ViNext v8.0 Genesis-Reality — automated Dual-Edition release from commit \`${SHA_SHORT}\`.
@@ -165,7 +167,7 @@ jobs:
           **Edition 2 — ViNext Living App & Non-Invasive Phantom Launcher:**
           - \`vinext.com\` (APE polyglot with real MinGW PE32+ relocated Windows binary + POSIX ELF + PKZIP)
           - \`vinext-phantom-launcher-windows-x64.exe\` (native x86-64 PE; UTF-8 offline formant TTS; not Authenticode-signed)
-          - \`vinext-phantom-launcher.apk\` (signed and apksigner-verified; four ABIs; Android versionCode ${ANDROID_VERSION_CODE}; signer: ${APK_SIGNING_NOTE})
+          - \`vinext-phantom-launcher.apk\` (signed and apksigner-verified; four ABIs; Android versionCode ${ANDROID_VERSION_CODE}; signer: ${APK_SIGNING_NOTE}, certificate SHA-256: ${ANDROID_CERT_SHA256})
           - \`genesis_compiler-linux-x64\` (Stage 1==2==3 SHA-256 verified self-hosted compiler)
           - \`vinext-web-tv-pwa.zip\`, \`vinext-phantom-launcher-android-src.zip\`, \`vinext-phantom-launcher-ios-swiftpm.zip\`, \`vinext-r1-armhf\`
           - \`vinext-living-app-ota.zip\` + FIPS 205 SLH-DSA-SHAKE-128f signed \`genesis_compiler.vndelta\`"

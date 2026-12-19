@@ -178,6 +178,7 @@ bootstrap: $(BUILD)/genesis_stage0
 	bash tests/verify_bootstrap.sh
 
 test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemetry
+	bash tests/test_android_signing_policy.sh
 	./$(BUILD)/test_hil_telemetry
 	$(CC) $(CFLAGS) tests/test_aeon_conformance.c -o $(BUILD)/test_aeon_conformance
 	./$(BUILD)/test_aeon_conformance

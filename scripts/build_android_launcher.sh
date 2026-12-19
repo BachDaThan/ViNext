@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Build, sign, and validate the Phantom Launcher APK for all release ABIs.
-# Persistent GitHub signing secrets are preferred; a one-run keytool fallback
-# produces an installable APK but cannot support in-place future OTA upgrades.
+# CI may use an ephemeral signer; distribution requires a pinned persistent signer.
 set -euo pipefail
 
 ANDROID_PROJECT=${1:?usage: build_android_launcher.sh ANDROID_PROJECT APK_DESTINATION}
 APK_DESTINATION=${2:?usage: build_android_launcher.sh ANDROID_PROJECT APK_DESTINATION}
+SIGNING_POLICY=${VINEXT_ANDROID_SIGNING_POLICY:-test}
 TEMP_ROOT=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
 LOG_FILE="$TEMP_ROOT/vinext-android-gradle-$$.log"
 SIGNING_DIR=""
@@ -42,6 +42,22 @@ fail_with_diagnostic() {
     fi
     exit "$exit_code"
 }
+
+case "$SIGNING_POLICY" in
+    test|release) ;;
+    *) fail_with_diagnostic 'Invalid Android signing policy' 'Expected test or release.' ;;
+esac
+if [[ "$SIGNING_POLICY" == release ]]; then
+    if [[ -z "${ANDROID_KEYSTORE_BASE64:-}" || -z "${ANDROID_KEYSTORE_PASSWORD:-}" ||
+        -z "${ANDROID_KEY_ALIAS:-}" || -z "${ANDROID_KEY_PASSWORD:-}" ]]; then
+        fail_with_diagnostic 'Android release requires persistent signing' \
+            'Configure all four Android keystore secrets. Ephemeral signing is for tests only.'
+    fi
+    if [[ ! "${ANDROID_RELEASE_CERT_SHA256:-}" =~ ^[[:xdigit:]]{64}$ ]]; then
+        fail_with_diagnostic 'Android release certificate pin missing or invalid' \
+            'Set ANDROID_RELEASE_CERT_SHA256 to the 64-hex SHA-256 digest of the existing trusted distribution certificate.'
+    fi
+fi
 
 if [[ ! -d "$ANDROID_PROJECT" ]]; then
     fail_with_diagnostic \
@@ -242,6 +258,20 @@ else
     fail_with_diagnostic \
         'Android launcher APK signature verification failed' \
         "apksigner verify --verbose rejected the release APK.\n$VERIFY_DETAILS"
+fi
+
+# Check the certificate from the verified APK, not a declared keystore alias.
+mapfile -t CERTS < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]{64})$/\1/p' "$VERIFY_LOG")
+if [[ ${#CERTS[@]} -ne 1 ]]; then
+    fail_with_diagnostic 'Unexpected Android APK signer count' 'Expected exactly one verified APK signer certificate.'
+fi
+CERT_SHA256=${CERTS[0],,}
+if [[ "$SIGNING_POLICY" == release && "$CERT_SHA256" != "${ANDROID_RELEASE_CERT_SHA256,,}" ]]; then
+    fail_with_diagnostic 'Android release certificate pin mismatch' \
+        'The APK signer does not match the trusted release certificate. Nothing was published.'
+fi
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    printf 'cert_sha256=%s\n' "$CERT_SHA256" >> "$GITHUB_OUTPUT"
 fi
 
 if unzip -tqq "$SIGNED_APK" > "$SIGNING_DIR/unzip-verify.log" 2>&1; then
