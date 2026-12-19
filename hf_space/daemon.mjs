@@ -412,11 +412,25 @@ async function runCycle(cycle, paths, seenFps, harness) {
   }
 
   let cortex = null;
+  const cortexStart = performance.now();
+  const cortexMetrics = status.omni_cortex ??= {
+    attempts: 0, proposals: 0, verified_modules: 0, fallback_cycles: 0, last_ms: 0, last_result: 'disabled',
+  };
+  const cortexEnabled = Boolean(process.env.OMNI_BITNET_CLI && process.env.OMNI_BITNET_GGUF);
+  if (cortexEnabled) cortexMetrics.attempts++;
   try {
     cortex = await proposeOmniTask({ executable: process.env.OMNI_BITNET_CLI,
       model: process.env.OMNI_BITNET_GGUF, grammar: path.resolve(HERE, '../grammar/vinext.gbnf'), seed });
   } catch (err) {
     log(`cycle ${cycle} local OMNI cortex unavailable (${err.code ?? err.name}); using C11 seeds`);
+  }
+  cortexMetrics.last_ms = cortexEnabled ? Math.round(performance.now() - cortexStart) : 0;
+  if (cortex) {
+    cortexMetrics.proposals++;
+    cortexMetrics.last_result = 'proposed';
+  } else if (cortexEnabled) {
+    cortexMetrics.fallback_cycles++;
+    cortexMetrics.last_result = 'fallback';
   }
   for (const [domain, format] of [['graph', 'Graph'], ['utf8', 'UTF8'], ['protocol', 'Protocol']]) {
     try {
@@ -433,6 +447,7 @@ async function runCycle(cycle, paths, seenFps, harness) {
       fs.mkdirSync(outDir, { recursive: true });
       await distillOmniModule({ domain, report, compiler: CC_S2, pg: PG_BIN, key: paths.keyPath,
         expectedKey: status.slh_pk, outDir, name: `${domain}_${Date.now()}_c${cycle}` });
+      if (cortex?.domain === domain) cortexMetrics.verified_modules++;
     } catch (err) {
       log(`cycle ${cycle} ${domain} forge failed: ${err.message}`);
     }

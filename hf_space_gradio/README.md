@@ -33,3 +33,30 @@ Check logs for compilation, then the dashboard for `worker.id`, `cycle`,
 `receipts_emitted` and `receipts_pushed`. A push only occurs for an eligible fresh
 discovery according to the shared daemon policy. Keep this Space out of the
 Docker sync list `HF_SPACE_REPO`.
+
+## Optional local model experiment (CPU only)
+
+Start with **Qwen2.5-Coder-0.5B-Instruct GGUF Q4_K_M** and a compatible Linux
+`llama-cli` built for the Space's CPU. Provision both in readable local storage
+outside the GitHub source tree. Leave Space 1 unconfigured as a control. In
+Space 2 set these two variables to **absolute paths**:
+
+| Variable | Example (after provisioning the files) |
+| --- | --- |
+| `OMNI_BITNET_CLI` | `/data/vinext/bin/llama-cli` (executable) |
+| `OMNI_BITNET_GGUF` | `/data/vinext/models/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf` |
+
+The legacy `BITNET` name does not select a model architecture. The CLI must
+support the GGUF and flags in `hf_space/omni_cortex.mjs`. The app does not fetch
+or run an arbitrary binary based on a public UI request. If `/data` is not
+available, use another known readable directory and plan to restore the files
+on rebuild. Without both variables this feature stays off.
+
+Each cycle runs at most one proposal (2 CPU threads, 64 output tokens, 30 s
+limit). The grammar and parser accept only a domain and a 32-bit seed. Invalid
+output or errors fall back to C11 seeds; accepted proposals still go through
+the same verification and signing path. `omni_cortex` in the dashboard reports
+attempts, successful proposals, verified modules, fallback cycles and the last
+latency. A verified module is not necessarily a new discovery. Compare runs
+with equivalent workloads and measure output per hour and coverage before
+raising model size. No model is bundled and live GGUF inference is unverified.
