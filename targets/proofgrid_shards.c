@@ -3,6 +3,7 @@
  * Strictly opt-in; never scans external networks or discovers remote hosts.
  */
 #define _POSIX_C_SOURCE 200809L
+#include "../core/world_sim.h"
 #include "proofgrid_proto.h"
 #include "targets.h"
 #include "../compression/compression.h"
@@ -153,6 +154,40 @@ int pg_make_evolve_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
     put32(s->payload, count);
     memcpy(s->payload + 4, packed_recs, (size_t)count * EV_REC_BYTES);
     finalize_shard_hdr(s, PG_EVOLVE_DISCOVERY, job_id, shard_id, nbytes);
+    return 0;
+}
+
+_Static_assert(PG_DYNAMIC_HEADER + PG_DYNAMIC_LIMIT * PG_DYNAMIC_RECORD <= PG_MAX_PAYLOAD,
+               "dynamic batch must fit in a ProofGrid shard");
+
+static int verify_dynamic_payload(const uint8_t *p, uint32_t len) {
+    if (len < PG_DYNAMIC_HEADER || memcmp(p, "DYN2", 4) != 0) return 0;
+    uint32_t count = get32(p + 4);
+    if (count == 0 || count > PG_DYNAMIC_LIMIT || len != PG_DYNAMIC_HEADER + count * PG_DYNAMIC_RECORD)
+        return 0;
+    p += PG_DYNAMIC_HEADER;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint8_t *rec = p + i * PG_DYNAMIC_RECORD;
+        uint64_t id = get64(rec);
+        unsigned family = rec[8], niche = rec[9], solved = rec[10], n = rec[11];
+        unsigned packed = (unsigned)rec[12] | ((unsigned)rec[13] << 8);
+        if (family >= WS_DYN_FAMILIES || niche >= 16 || solved < 1 || solved > 4 ||
+            n != 3u + id % 5u || (packed >> (2u * n)) != 0) return 0;
+        for (uint32_t j = 0; j < i; ++j)
+            if (get64(p + j * PG_DYNAMIC_RECORD) == id) return 0;
+        uint8_t ops[WS_CODEC_MAX];
+        for (unsigned j = 0; j < n; ++j) ops[j] = (uint8_t)((packed >> (2u * j)) & 3u);
+        if (!ws_dynamic_verify(family, id, ops, n)) return 0;
+    }
+    return 1;
+}
+
+int pg_make_dynamic_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
+                          const uint8_t *payload, uint32_t len) {
+    if (!payload || len > PG_MAX_PAYLOAD || len < PG_DYNAMIC_HEADER) return -1;
+    memset(s, 0, sizeof(*s));
+    memcpy(s->payload, payload, len);
+    finalize_shard_hdr(s, PG_DYNAMIC_DISCOVERY, job_id, shard_id, len);
     return 0;
 }
 
@@ -338,6 +373,10 @@ pg_status_t pg_solve_shard(const pg_shard_t *s, const slh_sk_t *worker_key, pg_r
             for (uint32_t dx = 0; dx < tw; dx++)
                 eval_sdf_pixel(iw, ih, x0 + dx, y0 + dy, r->output + (dy * tw + dx) * 3);
         r->output_len = tw * th * 3;
+    } else if (s->kind == PG_DYNAMIC_DISCOVERY) {
+        if (!verify_dynamic_payload(s->payload, s->payload_len)) return PG_ERR_BAD_PROOF;
+        memcpy(r->output, s->payload, s->payload_len);
+        r->output_len = s->payload_len;
     } else if (s->kind == PG_EVOLVE_DISCOVERY) {
         if (!verify_evolve_payload(s->payload, s->payload_len)) return PG_ERR_BAD_PROOF;
         memcpy(r->output, s->payload, s->payload_len);
@@ -458,6 +497,14 @@ pg_status_t pg_verify_receipt(const pg_shard_t *s, const pg_receipt_t *r, const 
         }
         return PG_OK;
     }
+    if (s->kind == PG_DYNAMIC_DISCOVERY) {
+        if (s->payload_len > PG_MAX_PAYLOAD || r->output_len != s->payload_len ||
+            memcmp(r->output, s->payload, s->payload_len) != 0) return PG_ERR_BAD_PROOF;
+        pg_shard_t expected;
+        if (pg_make_dynamic_shard(&expected, s->job_id, s->shard_id, s->payload, s->payload_len) != 0 ||
+            memcmp(expected.input_hash, s->input_hash, 32) != 0) return PG_ERR_INPUT_MISMATCH;
+        return verify_dynamic_payload(r->output, r->output_len) ? PG_OK : PG_ERR_BAD_PROOF;
+    }
     if (s->kind == PG_EVOLVE_DISCOVERY) {
         if (r->output_len != s->payload_len || memcmp(r->output, s->payload, s->payload_len) != 0)
             return PG_ERR_BAD_PROOF;
@@ -506,6 +553,7 @@ const char *pg_kind_str(uint32_t kind) {
     case PG_AI_MEZO_SLICE: return "ai_mezo_slice";
     case PG_COMPRESS_CHUNK: return "compress_chunk";
     case PG_SDF_TILE: return "sdf_tile";
+    case PG_DYNAMIC_DISCOVERY: return "dynamic_discovery";
     case PG_EVOLVE_DISCOVERY: return "evolve_discovery";
     case PG_SKILL_BUNDLE: return "skill_bundle";
     case PG_DISPLAY_TILE: return "display_tile";

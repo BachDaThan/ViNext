@@ -14,6 +14,9 @@
 #define PG_MAX_TRUSTED   32
 #define PG_SDF_SPOT_K    32
 #define PG_FREIVALDS_R   64
+#define PG_DYNAMIC_HEADER 40u /* DYN2, count:u32le, report SHA3-256 */
+#define PG_DYNAMIC_RECORD 14u /* id:u64le, family, niche, solves, length, packed ops:u16le */
+#define PG_DYNAMIC_LIMIT 64u
 #define PG_MAX_EV_RECS   16          /* 4 + 16*48 = 772 B <= PG_MAX_PAYLOAD */
 
 typedef enum {
@@ -24,7 +27,8 @@ typedef enum {
     PG_EVOLVE_DISCOVERY = 5, /* Verified SOAR / Novelty Search bytecode batch -> deterministic re-exec */
     PG_SKILL_BUNDLE     = 6, /* ViNext v5.0: Swarm skill bundle (SKILL.md + quantized MeZO weights) */
     PG_DISPLAY_TILE     = 7, /* ViNext v6.0: Hybrid Swarm Display Offload XOR-delta compressed tile */
-    PG_MATTER_PLAN      = 8  /* ViNext v8.0: Programmable Matter catom swarm pose plan + SHA3 digest */
+    PG_MATTER_PLAN      = 8, /* ViNext v8.0: Programmable Matter catom swarm pose plan + SHA3 digest */
+    PG_DYNAMIC_DISCOVERY = 9 /* DYN2 exhaustive dynamic curriculum */
 } pg_kind_t;
 
 typedef enum {
@@ -83,6 +87,8 @@ int  pg_make_compress_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
 int  pg_make_sdf_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
                        uint32_t img_w, uint32_t img_h,
                        uint32_t x0, uint32_t y0, uint32_t tw, uint32_t th);
+int  pg_make_dynamic_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
+                           const uint8_t *payload, uint32_t len);
 int  pg_make_evolve_shard(pg_shard_t *s, uint32_t job_id, uint32_t shard_id,
                           const uint8_t *packed_recs, uint32_t count);
 

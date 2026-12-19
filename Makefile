@@ -97,10 +97,10 @@ $(BUILD)/vinext_omega: $(OMEGA_SRC) core/dgm_archive.h core/mem_defrag.h ai_trai
 $(BUILD)/vinext_v8: $(V8_SRC) core/os_kernel/kernel.h targets/phantom_edition.h security/heracles.h targets/transcendent_hw.h targets/embodied_vla.h targets/proofgrid_proto.h | $(BUILD)
 	$(CC) $(CFLAGS) -pthread $(filter %.c,$^) -lm -o $@
 
-$(BUILD)/evolve_engine: core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c core/evolve_isa.h | $(BUILD)
+$(BUILD)/evolve_engine: core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c core/evolve_isa.h core/evolve_engine.h core/world_sim.h | $(BUILD)
 	$(CC) $(CFLAGS) $(filter %.c,$^) -lm -o $@
 
-$(BUILD)/proofgrid_node: $(PG_SRC) targets/proofgrid_proto.h core/evolve_isa.h security/security.h | $(BUILD)
+$(BUILD)/proofgrid_node: $(PG_SRC) targets/proofgrid_proto.h core/evolve_isa.h core/world_sim.h security/security.h | $(BUILD)
 	$(CC) $(CFLAGS) -pthread $(filter %.c,$^) -lm -o $@
 
 $(BUILD)/genesis_cli: core/genesis_cli.c core/cache_blake3.c core/smt.c $(GRAM_LIB) targets/emit_backends.c | $(BUILD)
@@ -204,6 +204,8 @@ test: all
 	./$(BUILD)/world_sim --seed 20261217 --episodes 180 --out $(BUILD)/world_report.json
 	bash scripts/digital_twin.sh --out $(BUILD)/digital_twin_report.json
 	node tests/test_v31_suite.mjs
+	node tests/test_dynamic_curriculum.mjs $(BUILD)/evolve_engine
+	node tests/test_dynamic_receipt.mjs $(BUILD)/evolve_engine $(BUILD)/proofgrid_node
 	node targets/test_wasm.mjs
 	node mcp/test_mcp.mjs
 	node tests/test_v4_suite.mjs
@@ -236,6 +238,7 @@ asan: | $(BUILD)
 	$(CC) $(ASAN) -pthread $(OMEGA_SRC) -lm -o $(BUILD)/omega_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/omega_asan selftest
 	$(CC) $(ASAN) -pthread $(V8_SRC) -lm -o $(BUILD)/v8_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/v8_asan selftest
 	$(CC) $(ASAN) -pthread $(PG_SRC) -lm -o $(BUILD)/pg_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/pg_asan selftest --opt-in
+	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 node tests/test_dynamic_receipt.mjs $(BUILD)/ev_asan $(BUILD)/pg_asan
 	$(CC) $(ASAN) -pthread $(WS_SRC) -lm -ldl -o $(BUILD)/ws_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ws_asan --fast --seed 42 --out $(BUILD)/ws_asan.json
 	$(CC) $(ASAN) tests/test_arm_twin.c $(CT_LIB) targets/tts_formant.c targets/audio_codec.c targets/emit_backends.c targets/net_url.c targets/net_tls.c ai_train/hdc.c ai_train/hdc_memory.c -lm -ldl -o $(BUILD)/at_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/at_asan
 	$(CC) $(ASAN) targets/vinext_pack.c targets/ape_packer.c targets/emit_backends.c core/type_effects.c graphics_physics/sdf.c graphics_physics/sdf_wasm.c security/sha3.c -lm -o $(BUILD)/vp_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/vp_asan --all --out $(BUILD)/dist_asan >/dev/null
