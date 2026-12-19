@@ -10,6 +10,8 @@
 #include "egraph.h"
 #include "evolve_engine.h"
 #include "world_sim.h"
+#include "aeon_mspd.h"
+#include "../security/aeon_conformance.h"
 #include <inttypes.h>
 #include "smt.h"
 #include "cache_blake3.h"
@@ -535,10 +537,17 @@ static unsigned dyn_propose(const transition_policy_t *policy, const uint8_t *op
 typedef struct {
     uint64_t id;
     uint8_t ops[WS_CODEC_MAX];
-    unsigned len, solves;
+    unsigned len, solves, divergence;
+    aeon_path_t path;
 } dyn_elite_t;
 
-static unsigned dynamic_niche(unsigned family, const uint8_t *ref, unsigned len,
+static unsigned dynamic_niche(unsigned family, const aeon_path_t *path, const hdc_vec_t anchors[DYN_NICHES]) {
+    hdc_vec_t behavior;
+    aeon_descriptor(family, path, &behavior);
+    return (unsigned)hdc_query_nearest(&behavior, anchors, DYN_NICHES, NULL);
+}
+
+static unsigned legacy_dynamic_niche(unsigned family, const uint8_t *ref, unsigned len,
                               const hdc_vec_t anchors[DYN_NICHES]) {
     hdc_vec_t samples[9], behavior;
     for (unsigned i = 0; i < 9; ++i) {
@@ -603,7 +612,38 @@ static int civitas_trade(ev_civitas_t *ledger, hdcmem_db_t *board, uint64_t seed
     return 1;
 }
 
-static int dynamic_curriculum_run(uint64_t seed, const char *library, const char *macro_db, hdcmem_db_t *board) {
+enum { AEON_GROWTH = 8, AEON_RECORD_BYTES = 24 };
+static int aeon_load_chain(const char *text, aeon_stage_t *spec, aeon_stage_t *candidate,
+                           uint64_t *ids, unsigned *depth) {
+    size_t bytes = strlen(text);
+    if (bytes % AEON_RECORD_BYTES || bytes > AEON_MAX_STAGES * AEON_RECORD_BYTES) return 0;
+    *depth = (unsigned)(bytes / AEON_RECORD_BYTES);
+    for (unsigned i = 0; i < *depth; ++i, text += AEON_RECORD_BYTES) {
+        uint64_t id = 0;
+        for (unsigned j = 0; j < 16; ++j) {
+            char ch = text[j];
+            if (ch >= '0' && ch <= '9') id = (id << 4) | (unsigned)(ch - '0');
+            else if (ch >= 'a' && ch <= 'f') id = (id << 4) | (unsigned)(10 + ch - 'a');
+            else return 0;
+        }
+        for (unsigned j = 0; j < i; ++j) if (ids[j] == id) return 0;
+        ids[i] = id;
+        spec[i].len = ws_codec_generate(id, spec[i].ops);
+        if (text[16] != (char)('0' + spec[i].len)) return 0;
+        candidate[i].len = spec[i].len;
+        for (unsigned j = 0; j < WS_CODEC_MAX; ++j) {
+            char ch = text[17 + j];
+            if (j >= spec[i].len) { if (ch != '.') return 0; }
+            else {
+                if (ch < '0' || ch >= '0' + (int)WS_CODEC_OPS) return 0;
+                candidate[i].ops[j] = (uint8_t)(ch - '0');
+            }
+        }
+    }
+    return !*depth || aeon_grade(spec, candidate, *depth);
+}
+
+static int dynamic_curriculum_run(uint64_t seed, const char *library, const char *macro_db, hdcmem_db_t *board, int aeon, const char *chain) {
     ev_civitas_t ledger;
     ev_civitas_init(&ledger);
     if (!civitas_trade(&ledger, board, seed, 0, "miner-budget", EV_GOVERNORS, EV_MINERS, 128) ||
@@ -616,6 +656,12 @@ static int dynamic_curriculum_run(uint64_t seed, const char *library, const char
     dyn_token_t tokens[DYN_TOKENS] = {0};
     unsigned count = WS_CODEC_OPS, retained = 0, rows = 0;
     unsigned lengths[16] = {0};
+    aeon_stage_t chained_spec[AEON_MAX_STAGES], chained_candidate[AEON_MAX_STAGES];
+    unsigned depth = 0, max_divergence = 0;
+    uint64_t chain_ids[AEON_MAX_STAGES];
+    if (!aeon_load_chain(chain, chained_spec, chained_candidate, chain_ids, &depth)) return 2;
+    const unsigned inherited_depth = depth;
+    unsigned verified_depth = depth;
     dyn_elite_t elites[WS_DYN_FAMILIES][DYN_NICHES] = {{{0}}};
     hdc_vec_t anchors[DYN_NICHES];
     for (unsigned i = 0; i < DYN_NICHES; ++i) hdc_random(&anchors[i], ev_mix64(i + 8192u));
@@ -648,7 +694,9 @@ static int dynamic_curriculum_run(uint64_t seed, const char *library, const char
         if (host->len) id = ev_mix64(id ^ host->id);
         uint8_t ref[WS_CODEC_MAX], solution[WS_CODEC_MAX];
         unsigned len = ws_codec_generate(id, ref), solved = 0;
-        unsigned niche = dynamic_niche(family, ref, len, anchors);
+        aeon_path_t task_path;
+        aeon_path(family, ref, len, &task_path);
+        unsigned niche = aeon ? dynamic_niche(family, &task_path, anchors) : legacy_dynamic_niche(family, ref, len, anchors);
         dyn_elite_t *elite = &elites[family][niche];
         unsigned reuse = 0;
         const uint32_t search_cost = (EV_DYNAMIC_TRIALS * EV_DYNAMIC_BUDGET + 63u) / 64u;
@@ -705,7 +753,7 @@ static int dynamic_curriculum_run(uint64_t seed, const char *library, const char
         int accepted = ev_dynamic_zpd(solved);
         if (accepted) {
             if (!civitas_trade(&ledger, board, seed, id, "judge-budget", EV_GOVERNORS, EV_JUDGES, 1)) return 2;
-            if (!ws_dynamic_verify(family, id, solution, len)) {
+            if (!ws_dynamic_verify(family, id, solution, len) || (aeon && !aeon_audit(family, id, solution, len))) {
                 /* A failing audit is misconduct, not merely a search miss. */
                 if (!civitas_trade(&ledger, board, seed, id, "oracle-penalty", EV_SOLVERS, EV_GOVERNORS, 1)) return 2;
                 ++ledger.penalties;
@@ -720,16 +768,43 @@ static int dynamic_curriculum_run(uint64_t seed, const char *library, const char
                    retained++ ? "," : "", id, family, niche, solved);
             for (unsigned k = 0; k < len; ++k) printf("%u", (unsigned)solution[k]);
             fputs("\"}", stdout);
-            if (!elite->len || len < elite->len || (len == elite->len && solved < elite->solves)) {
+            aeon_path_t candidate_path;
+            aeon_path(family, solution, len, &candidate_path);
+            unsigned divergence = 0, peers = 0;
+            for (unsigned cell = 0; cell < DYN_NICHES; ++cell) {
+                if (cell == niche || !elites[family][cell].len) continue;
+                divergence += aeon_divergence(&elites[family][cell].path, &candidate_path);
+                ++peers;
+            }
+            if (peers) divergence /= peers;
+            if (divergence > max_divergence) max_divergence = divergence;
+            if (!elite->len || len < elite->len || (len == elite->len &&
+                (solved < elite->solves || (aeon && solved == elite->solves && divergence > elite->divergence)))) {
                 elite->id = id;
                 elite->len = len;
                 elite->solves = solved;
+                elite->path = candidate_path;
+                elite->divergence = divergence;
                 memcpy(elite->ops, solution, len);
+            }
+            int distinct = 1;
+            for (unsigned i = 0; i < depth; ++i) if (chain_ids[i] == id) distinct = 0;
+            if (aeon && distinct && family == WS_DYN_CODEC && depth < AEON_MAX_STAGES &&
+                depth - inherited_depth < AEON_GROWTH) {
+                chain_ids[depth] = id;
+                chained_spec[depth].len = chained_candidate[depth].len = len;
+                memcpy(chained_spec[depth].ops, ref, len);
+                memcpy(chained_candidate[depth].ops, solution, len);
+                ++depth;
             }
             memcpy(corpus[rows], solution, len);
             lengths[rows++] = len;
         }
         if ((t + 1u) % 16u == 0) {
+            if (depth > verified_depth) {
+                if (!aeon_grade(chained_spec, chained_candidate, depth)) return 2;
+                verified_depth = depth;
+            }
             unsigned first = count;
             unsigned funded = rows >= 8 ? EV_TOOLSMITHS : EV_PROPOSERS;
             if (!civitas_trade(&ledger, board, seed, 0, "reallocate", EV_GOVERNORS, funded, 8)) return 2;
@@ -763,18 +838,26 @@ static int dynamic_curriculum_run(uint64_t seed, const char *library, const char
            pages, paged_proposals, highest_macro_page, EV_CIVITAS_VERSION, EV_CIVITAS_CREDITS,
            ledger.transfers, ledger.bounties, ledger.accepted, ledger.royalties, ledger.penalties, ledger.reallocations);
     for (unsigned i = 0; i < EV_GUILD_ACCOUNTS; ++i) printf("%s%u", i ? "," : "", ledger.balance[i]);
-    puts("]}}");
+    printf("]},\"archive\":{\"mspd_max\":%u,\"composed_depth\":%u,\"inherited_depth\":%u,\"chain\":\"",
+           max_divergence, verified_depth, inherited_depth);
+    for (unsigned i = 0; i < verified_depth; ++i) {
+        const aeon_stage_t *stage = &chained_candidate[i];
+        printf("%016" PRIx64 "%u", chain_ids[i], stage->len);
+        for (unsigned j = 0; j < WS_CODEC_MAX; ++j)
+            putchar(j < stage->len ? '0' + stage->ops[j] : '.');
+    }
+    puts("\"}}");
     return ferror(stdout) ? 1 : 0;
 }
 
-static int dynamic_curriculum(uint64_t seed, const char *library, const char *macro_db, const char *blackboard) {
-    if (!blackboard) return dynamic_curriculum_run(seed, library, macro_db, NULL);
+static int dynamic_curriculum(uint64_t seed, const char *library, const char *macro_db, const char *blackboard, int aeon, const char *chain) {
+    if (!blackboard) return dynamic_curriculum_run(seed, library, macro_db, NULL, aeon, chain);
     /* Fail rather than append a second epoch to a stale or partial board. */
     FILE *fresh = fopen(blackboard, "wbx");
     if (!fresh || fclose(fresh) != 0) return 2;
     hdcmem_db_t board;
     if (hdcmem_open(&board, blackboard) != 0) return 2;
-    int rc = dynamic_curriculum_run(seed, library, macro_db, &board);
+    int rc = dynamic_curriculum_run(seed, library, macro_db, &board, aeon, chain);
     hdcmem_close(&board);
     return rc;
 }
@@ -1013,6 +1096,8 @@ int main(int argc, char **argv) {
     const char *fuzz_report = NULL;
     const char *hdc_db_path = NULL;
     int dynamic = 0, omni_graph = 0, omni_utf8 = 0, omni_protocol = 0;
+    int aeon = 0;
+    const char *aeon_chain = "";
     const char *dynamic_library = "", *macro_db = NULL, *blackboard = NULL;
     int json_mode = 0, fuzz_cases = 0, fuzz_standalone = 0, fuzz_only = 0;
     int iters = 60000, novelty_steps = 20000;
@@ -1023,6 +1108,8 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--omni-utf8") == 0) omni_utf8 = 1;
         else if (strcmp(argv[i], "--omni-protocol") == 0) omni_protocol = 1;
         else if (strcmp(argv[i], "--omni-graph") == 0) omni_graph = 1;
+        else if (strcmp(argv[i], "--aeon") == 0) aeon = 1;
+        else if (strcmp(argv[i], "--aeon-chain") == 0 && i + 1 < argc) aeon_chain = argv[++i];
         else if (strcmp(argv[i], "--civitas-board") == 0 && i + 1 < argc) blackboard = argv[++i];
         else if (strcmp(argv[i], "--macro-db") == 0 && i + 1 < argc) macro_db = argv[++i];
         else if (strcmp(argv[i], "--dynamic-library") == 0 && i + 1 < argc) dynamic_library = argv[++i];
@@ -1054,7 +1141,8 @@ int main(int argc, char **argv) {
     if (omni_utf8) return omni_utf8_forge(seed);
     if (omni_protocol) return omni_protocol_forge(seed);
     if (omni_graph) return omni_graph_forge(seed);
-    if (dynamic) return dynamic_curriculum(seed, dynamic_library, macro_db, blackboard);
+    if (*aeon_chain && (!dynamic || !aeon)) return 2;
+    if (dynamic) return dynamic_curriculum(seed, dynamic_library, macro_db, blackboard, aeon, aeon_chain);
 
     int fuzz_rc = 0;
     if (fuzz_cases > 0 || fuzz_standalone > 0) {

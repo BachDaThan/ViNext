@@ -175,6 +175,8 @@ async function run() {
   /* 4. Daemon with local Git remote + live status endpoint check */
   const stPush = path.join(tmp, 'state_push');
   const pushPort = skipPort + 1;
+  const battery = path.join(tmp, 'battery_capacity');
+  fs.writeFileSync(battery, '5\n');
   const dPush = spawn(process.execPath, ['hf_space/daemon.mjs'], {
     env: {
       ...process.env,
@@ -191,6 +193,7 @@ async function run() {
       PROOFGRID_SEED: 'v3-test-push-seed',
       GH_TOKEN: '',
       SWARM_LOCAL_REMOTE: remote,
+      SOPH_BATTERY_PATH: battery,
       HF_TOKEN: 'hf_dummy_local_test_token',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -201,9 +204,17 @@ async function run() {
 
   await waitForHealth(pushPort);
   let statusJson = null;
+  let paused = false;
   for (let i = 0; i < 240; i++) {
     const r = await fetch(`http://127.0.0.1:${pushPort}/api/status`);
     statusJson = await r.json();
+    if (statusJson.state === 'dehydrated' && !paused) {
+      assert.equal(statusJson.soph.compute, 0);
+      assert.equal(statusJson.cycle, 0);
+      assert.equal(fs.statSync(path.join(stPush, 'soph.hfdb')).size, 140);
+      fs.writeFileSync(battery, '100\n');
+      paused = true;
+    }
     if (statusJson.state === 'done') break;
     await new Promise((r) => setTimeout(r, 150));
   }
@@ -211,6 +222,7 @@ async function run() {
   dPush.kill('SIGTERM');
   await new Promise((resolve) => dPush.on('exit', resolve));
 
+  assert.ok(paused && statusJson.soph.ticks >= 128 && statusJson.soph.compute > 0);
   assert.equal(statusJson.state, 'done', `daemon finished cycle (got ${statusJson.state})\n${pushOut}`);
   assert.ok(statusJson.fuzz_total >= 120, 'daemon ran differential fuzzing');
   assert.equal(statusJson.fuzz_failed, 0, '0 fuzz failures');

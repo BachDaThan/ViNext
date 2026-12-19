@@ -265,49 +265,32 @@ jobs:
             echo "### HF Space Sync: skipped (missing:${MISSING})" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          HF_SPACE_REPO=$(printf '%s' "$HF_SPACE_REPO" | tr -d '[:space:]' | sed -E 's#^https?://(huggingface\.co|hf\.co)/spaces/##; s#/+$##')
-          if ! echo "$HF_SPACE_REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
-            echo "Invalid HF_SPACE_REPO format (expected owner/space-name)." >&2
-            exit 1
-          fi
           AUTH_B64=$(printf 'hf:%s' "$HF_TOKEN" | base64 -w0)
           echo "::add-mask::$HF_TOKEN"
           echo "::add-mask::$AUTH_B64"
-          SPACE_URL="https://huggingface.co/spaces/${HF_SPACE_REPO}"
-          STAGE=$(mktemp -d)
-          trap 'rm -rf "$STAGE"' EXIT
-          if GIT_TERMINAL_PROMPT=0 git -c "http.extraHeader=AUTHORIZATION: basic ${AUTH_B64}" \
-              clone --depth 1 --quiet "$SPACE_URL" "$STAGE" 2>/dev/null; then
-            find "$STAGE" -mindepth 1 -maxdepth 1 ! -name '.git' ! -name '.gitattributes' -exec rm -rf {} +
-          else
-            git init -q -b main "$STAGE"
-            git -C "$STAGE" remote add origin "$SPACE_URL"
+          IFS=',' read -r -a spaces <<< "$HF_SPACE_REPO"
+          if [[ "$HF_SPACE_REPO" == *$'\n'* || "$HF_SPACE_REPO" == *, ]]; then
+            echo 'Invalid HF_SPACE_REPO list.' >&2
+            exit 1
           fi
-          cp Makefile LICENSE "$STAGE/"
-          [ -f .dockerignore ] && cp .dockerignore "$STAGE/"
-          cp -r core compression graphics_physics ai_train security targets grammar scripts hf_space "$STAGE/"
-          cp hf_space/Dockerfile "$STAGE/Dockerfile"
-          cp hf_space/README.md "$STAGE/README.md"
-          cd "$STAGE"
-          git config user.name "Genesis-Evolution-Bot"
-          git config user.email "bot@infinite-genesis.local"
-          git add -A
-          if ! git diff --staged --quiet; then
-            git commit -q -m "sync: ViNext main $(echo "${GITHUB_SHA}" | cut -c1-8)"
-            GIT_TERMINAL_PROMPT=0 git -c "http.extraHeader=AUTHORIZATION: basic ${AUTH_B64}" \
-              push --quiet origin HEAD:main
-            echo "Synced updated source to Hugging Face Space: ${HF_SPACE_REPO}"
-            echo "### HF Space Sync: pushed to \`${HF_SPACE_REPO}\`" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "Hugging Face Space already up to date — skipping unnecessary Docker rebuild."
-            echo "### HF Space Sync: already up to date (\`${HF_SPACE_REPO}\`)" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          STAGE_JSON=$(curl -sf -H "Authorization: Bearer ${HF_TOKEN}" \
-            "https://huggingface.co/api/spaces/${HF_SPACE_REPO}/runtime" || echo '{}')
-          RT_STAGE=$(echo "$STAGE_JSON" | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.stage||'UNKNOWN');" 2>/dev/null || echo "UNKNOWN")
-          echo "HF Space runtime stage: ${RT_STAGE}"
-          if [ "$RT_STAGE" = "SLEEPING" ]; then
-            curl -sf -X POST -H "Authorization: Bearer ${HF_TOKEN}" \
-              "https://huggingface.co/api/spaces/${HF_SPACE_REPO}/restart" >/dev/null || true
-            echo "Requested wake restart for sleeping HF Space."
-          fi
+          declare -A seen=()
+          normalized=()
+          for entry in "${spaces[@]}"; do
+            repo=$(printf '%s' "$entry" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s#^https?://(huggingface\.co|hf\.co)/spaces/##; s#/+$##')
+            if [[ ! "$repo" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+              echo 'Invalid HF_SPACE_REPO entry (expected owner/space-name).' >&2
+              exit 1
+            fi
+            if [[ ! ${seen[$repo]+present} ]]; then
+              normalized+=("$repo")
+              seen[$repo]=1
+            fi
+          done
+          result=0
+          for repo in "${normalized[@]}"; do
+            if ! bash scripts/sync_hf_space.sh "$repo" "$AUTH_B64"; then
+              echo "HF Space sync or wake failed for $repo" >&2
+              result=1
+            fi
+          done
+          exit "$result"

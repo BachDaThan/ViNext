@@ -273,17 +273,55 @@ function saveSeenSet(seenPath, set) {
   fs.writeFileSync(seenPath, JSON.stringify(arr), 'utf8');
 }
 
+/* Read local instrumentation only; cloud hosts generally expose neither
+ * battery nor thermal readings. Missing configured sensors fail closed. */
+async function updateSoph(paths) {
+  const q = (v) => Math.round(Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0)) * 4096);
+  function instrument(name, convert) {
+    const file = process.env[name];
+    if (!file) return 1;
+    try {
+      const raw = fs.readFileSync(file, 'utf8').trim();
+      return /^-?\d+$/.test(raw) ? convert(Number(raw)) : 0;
+    } catch { return 0; }
+  }
+  const battery = instrument('SOPH_BATTERY_PATH', (v) => Math.max(0, Math.min(1, (v - 10) / 25)));
+  const thermal = instrument('SOPH_THERMAL_PATH', (v) => Math.max(0, Math.min(1, (90000 - v) / 20000)));
+  const energy = q(Math.min(battery, thermal));
+  const integrity = status.fuzz_failed || status.world_hard_failures ? 1024 : 4096;
+  const sensors = [q(battery), q(thermal), q(os.loadavg()[0] / os.availableParallelism()),
+    integrity, q(status.world_crc_ub * 100), q(status.soar_verified / 14),
+    q(status.civitas?.accepted / 64), q(status.aeon_archive?.composed_depth / 32)];
+  const bin = path.join(BIN_DIR, 'soph_host');
+  if (!fs.existsSync(bin) && !process.env.SOPH_BATTERY_PATH && !process.env.SOPH_THERMAL_PATH) return null;
+  try {
+    const { stdout } = await execFileAsync(bin, [paths.sophPath, ...[energy, integrity, ...sensors].map(String)],
+      { timeout: 5000, maxBuffer: 4096 });
+    return JSON.parse(stdout);
+  } catch (err) {
+    log(`SOPH stopped scheduling: ${err.code ?? err.message}`);
+    return { energy, integrity, compute: 0, error: 'checkpoint or controller failure' };
+  }
+}
+
 async function runCycle(cycle, paths, seenFps, harness) {
   status.cycle = cycle;
   status.worker = { id: WORKER.id, role: WORKER.role };
   status.state = 'evolving';
-  const hp = harness ? harness.propose(cycle) : { stoke_iters: STOKE_ITERS, novelty_steps: NOVELTY_STEPS, fuzz_cases: FUZZ_CASES };
+  const proposed = harness ? harness.propose(cycle) : { stoke_iters: STOKE_ITERS, novelty_steps: NOVELTY_STEPS, fuzz_cases: FUZZ_CASES };
+  const hp = { ...proposed };
   if (WORKER.role === 'fast') {
     hp.stoke_iters = Math.min(hp.stoke_iters, 25000);
     hp.novelty_steps = Math.min(hp.novelty_steps, 6000);
   } else if (WORKER.role === 'deep') {
     hp.stoke_iters = Math.max(hp.stoke_iters, 60000);
     hp.novelty_steps = Math.max(hp.novelty_steps, 20000);
+  }
+  const control = status.soph;
+  if (control) {
+    const scale = (v, signal) => Math.ceil(v * Math.max(1024, signal) / 4096);
+    hp.stoke_iters = scale(hp.stoke_iters, control.compute);
+    hp.novelty_steps = scale(hp.novelty_steps, control.explore);
   }
   const seed = WORKER.seed(cycle, Date.now());
   log(`cycle ${cycle} start (seed=${seed}, fuzz=${hp.fuzz_cases}, novelty=${hp.novelty_steps}, stoke=${hp.stoke_iters})`);
@@ -318,16 +356,21 @@ async function runCycle(cycle, paths, seenFps, harness) {
     const board = path.join(civitasTemp, 'epoch.hfdb');
     const output = path.join(STATE_DIR, 'dynamic-curriculum.json');
     const macroDb = path.join(STATE_DIR, 'dynamic-macros.hfdb');
-    let library = '';
-    if (!fs.existsSync(macroDb) && fs.existsSync(output)) {
+    let library = '', chain = '';
+    if (fs.existsSync(output)) {
       const previous = JSON.parse(fs.readFileSync(output, 'utf8'));
-      if (((previous.format === 'ViNext-Dynamic-Codec' && previous.version === 1) ||
+      if (!fs.existsSync(macroDb) && ((previous.format === 'ViNext-Dynamic-Codec' && previous.version === 1) ||
            (previous.format === 'ViNext-Dynamic-Curriculum' && previous.version === 2)) &&
           typeof previous.macro_encoding === 'string' && /^(?:[0-9a-z]{2}){0,32}$/.test(previous.macro_encoding))
         library = previous.macro_encoding;
+      if (previous.archive?.chain !== undefined) {
+        if (typeof previous.archive.chain !== 'string' || !/^(?:[0-9a-f]{16}[3-7][0-3.]{7}){0,32}$/.test(previous.archive.chain))
+          throw new Error('invalid AEON archive chain');
+        chain = previous.archive.chain;
+      }
     }
     const { stdout } = await execFileAsync(EVOLVE_BIN,
-      ['--dynamic-curriculum', '--seed', String(seed), '--dynamic-library', library, '--macro-db', macroDb, '--civitas-board', board],
+      ['--dynamic-curriculum', '--aeon', '--aeon-chain', chain, '--seed', String(seed), '--dynamic-library', library, '--macro-db', macroDb, '--civitas-board', board],
       { maxBuffer: 1024 * 1024 });
     const curriculum = JSON.parse(stdout);
     if (curriculum.format !== 'ViNext-Dynamic-Curriculum' || curriculum.version !== 2)
@@ -361,6 +404,7 @@ async function runCycle(cycle, paths, seenFps, harness) {
     fs.writeFileSync(`${output}.tmp`, stdout, 'utf8');
     fs.renameSync(`${output}.tmp`, output);
     status.civitas = curriculum.civitas;
+    status.aeon_archive = curriculum.archive;
   } catch (err) {
     log(`cycle ${cycle} dynamic curriculum failed: ${err.message}`);
   } finally {
@@ -622,6 +666,7 @@ async function main() {
     seenPath: path.join(STATE_DIR, 'seen_fps.json'),
     receiptsDir: path.join(STATE_DIR, 'receipts'),
     regressDir: path.join(STATE_DIR, 'regressions'),
+    sophPath: path.join(STATE_DIR, 'soph.hfdb'),
   };
   fs.mkdirSync(paths.receiptsDir, { recursive: true });
   fs.mkdirSync(paths.regressDir, { recursive: true });
@@ -656,6 +701,12 @@ async function main() {
   status.harness = harness.summary();
   let cycle = 0;
   while (!stopping) {
+    status.soph = await updateSoph(paths);
+    if (status.soph?.compute === 0) {
+      status.state = 'dehydrated';
+      await sleep(Math.min(CYCLE_REST_MS, 5000));
+      continue;
+    }
     cycle++;
     await runCycle(cycle, paths, seenFps, harness);
     const reward = status.soar_verified * 10 + Math.log1p(status.novel_unique_total) - status.fuzz_failed * 100;

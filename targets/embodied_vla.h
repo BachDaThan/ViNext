@@ -47,6 +47,18 @@ float evla_eval_shape_sdf(evla_shape_t shape, vec3_t p);
 int   evla_matter_assemble(evla_shape_t shape, int catom_count, int steps, uint64_t seed,
                            pg_shard_t *shard_out, evla_matter_report_t *rep);
 
+/* Called only at completed simulation steps. Return 1 to continue, 0 to
+ * checkpoint and suspend, or a negative value to stop without a checkpoint.
+ * On return 1, checkpoint_size is the number of verified packet bytes written.
+ * A resumed report counts collisions in its current segment only. Do not
+ * treat a checkpoint received from an untrusted sender as authenticated. */
+typedef int (*evla_power_gate_fn)(void *context, uint32_t completed);
+int evla_matter_assemble_gated(evla_shape_t shape, int catom_count, int steps, uint64_t seed,
+                              pg_shard_t *shard_out, evla_matter_report_t *rep,
+                              evla_power_gate_fn gate, void *context,
+                              const uint8_t *resume, size_t resume_size,
+                              uint8_t *checkpoint, size_t checkpoint_cap, size_t *checkpoint_size);
+
 /* ---- 6-DOF IMU Complementary Quaternion Filter + 24^3 TSDF World Model ---- */
 typedef struct {
     float qw, qx, qy, qz;
