@@ -418,13 +418,15 @@ async function runCycle(cycle, paths, seenFps, harness) {
   const cortexMetrics = status.omni_cortex ??= {
     attempts: 0, proposals: 0, verified_modules: 0, fallback_cycles: 0, last_ms: 0, last_result: 'disabled', repeated_plans: 0, verified_suites: 0,
   };
-  const cortexEnabled = Boolean(process.env.OMNI_BITNET_CLI && process.env.OMNI_BITNET_GGUF);
+  const cortexEnabled = Boolean(process.env.OMNI_PROPOSAL_BRIDGE || (process.env.OMNI_BITNET_CLI && process.env.OMNI_BITNET_GGUF));
   if (cortexEnabled) cortexMetrics.attempts++;
   try {
     cortex = await proposeOmniTask({ executable: process.env.OMNI_BITNET_CLI,
-      model: process.env.OMNI_BITNET_GGUF, grammar: path.resolve(HERE, '../grammar/omni_plan.gbnf'), seed, coverage, history: cortexHistory });
+      model: process.env.OMNI_BITNET_GGUF, grammar: path.resolve(HERE, '../grammar/omni_plan.gbnf'), seed, coverage, history: cortexHistory,
+      bridge: process.env.OMNI_PROPOSAL_BRIDGE,
+      feedback: { cycle, verified_suites: cortexMetrics.verified_suites, repeated_plans: cortexMetrics.repeated_plans } });
   } catch (err) {
-    log(`cycle ${cycle} local OMNI cortex unavailable (${err.code ?? err.name}); using C11 seeds`);
+    log(`cycle ${cycle} OMNI cortex unavailable (${err.code ?? err.name}); using C11 seeds`);
   }
   cortexMetrics.last_ms = cortexEnabled ? Math.round(performance.now() - cortexStart) : 0;
   if (cortex && planRepeats(cortex, cortexHistory)) {

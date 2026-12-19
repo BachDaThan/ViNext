@@ -40,15 +40,25 @@ export function planRepeats(plan, history) {
   return plan.some(stage => history.some(previous => previous.domain === stage.domain && previous.seed === stage.seed));
 }
 
-export async function proposeOmniTask({ executable, model, grammar, seed, coverage = [], history = [] }) {
-  if (!executable || !model) return null;
-  if (![executable, model, grammar].every(p => path.isAbsolute(p))) throw new Error('OMNI cortex requires absolute local paths');
-  await Promise.all([access(executable, constants.X_OK), access(model, constants.R_OK), access(grammar, constants.R_OK)]);
+export async function proposeOmniTask({ executable, model, grammar, seed, coverage = [], history = [], bridge, feedback }) {
+  if (!bridge && (!executable || !model)) return null;
   const prompt = 'Propose a suite of one to three distinct oracle tasks. Output only domain:seed separated by semicolons, ' +
     'for example graph:42;utf8:43. Domains: graph, utf8, protocol. Seeds are unsigned 32-bit integers. ' +
     'Avoid recently attempted tasks. AEON archive context is separate from these task domains; empty niches ' +
     'are hints, not seed targets. Empty niches by codec/stream/hash family: ' + JSON.stringify(coverage) +
     '. Recently attempted tasks: ' + history.slice(-12).map(x => `${x.domain}:${x.seed}`).join(';');
+  if (bridge) {
+    if (!path.isAbsolute(bridge)) throw new Error('OMNI bridge requires an absolute local path');
+    await access(bridge, constants.X_OK);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+      ['PATH', 'HOME', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'VINEXT_URAL_GEMINI_KEY'].includes(name)));
+    const guidance = '\nOracle tools: graph checks reachability and minimality; utf8 checks shaped byte prefixes; ' +
+      'protocol checks finite record layouts. Prior worker counters (not claims of novelty): ' + JSON.stringify(feedback ?? {});
+    const { stdout } = await exec(bridge, [prompt + guidance], { env, timeout: 30000, maxBuffer: 4096 });
+    return parseOmniPlan(stdout);
+  }
+  if (![executable, model, grammar].every(p => path.isAbsolute(p))) throw new Error('OMNI cortex requires absolute local paths');
+  await Promise.all([access(executable, constants.X_OK), access(model, constants.R_OK), access(grammar, constants.R_OK)]);
   const { stdout } = await exec(executable, ['-m', model, '--grammar-file', grammar,
     '-p', prompt, '-n', '64', '-t', '2', '-ngl', '0', '--seed', String(seed),
     '--no-display-prompt', '--no-conversation'], { timeout: 30000, maxBuffer: 65536 });

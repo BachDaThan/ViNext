@@ -47,3 +47,24 @@ Any bucket-backed Cortex provisioning requires a runtime bucket mount and
 `huggingface_hub` in the Ural Python environment. Keep model storage separate
 from chatbot state. This integration has not been deployed to the actual Ural
 Space and does not establish that its current model makes ViNext more creative.
+
+## Use Ural's existing model path instead of a ViNext local model
+
+Set the **Space secret** `VINEXT_URAL_GEMINI_KEY` for the worker. The bridge
+imports Ural's existing `ural_gemini_brain.call_gemini` from the Space root,
+without importing `app.py`. It uses the same model integration as Ural but a
+separate worker credential and no chat history. Prefer a dedicated provider
+key/quota. The backend still needs its normal Python dependencies (including
+`openai` and `requests`) from the Ural image. The wrapper removes the worker
+key from the chatbot's environment. Without a worker key, use C11 proposals;
+this deployment does not build llama.cpp, download GGUF, or require a model
+bucket.
+
+The provider receives only task-domain descriptions and bounded numeric
+archive/repeat summaries, not chat history, tokens, or file contents. A call
+is bounded to 30 seconds by the daemon and a short token budget by the Ural
+adapter. Output is parsed independently on both sides; only allowlisted
+`domain:seed` plans enter the existing ViNext oracles. No general Ural tool
+execution, source changes, or PR generation is exposed to the model. Current
+repo guidance is a curated oracle catalog and convergence counters, not a
+full search of the repository by Ural's tools.
