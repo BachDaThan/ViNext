@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const bin = process.argv[2] ?? 'build/evolve_engine';
 const run = () => execFileSync(bin, ['--dynamic-curriculum', '--seed', '42'], { encoding: 'utf8' });
@@ -62,3 +65,21 @@ const persisted = JSON.parse(execFileSync(bin, ['--dynamic-curriculum', '--seed'
   '--dynamic-library', report.macro_encoding], { encoding: 'utf8' }));
 assert.ok(persisted.macro_encoding.startsWith(report.macro_encoding));
 assert.throws(() => execFileSync(bin, ['--dynamic-curriculum', '--dynamic-library', '40']));
+
+const dir = mkdtempSync(join(tmpdir(), 'vinext-macro-paging-'));
+try {
+  const db = join(dir, 'macros.hfdb');
+  let last;
+  for (let seed = 42; seed <= 47; ++seed) {
+    const next = JSON.parse(execFileSync(bin, ['--dynamic-curriculum', '--seed', String(seed),
+      '--macro-db', db], { encoding: 'utf8' }));
+    assert.ok(next.paged_proposals > 0);
+    assert.ok(next.macro_pages >= (last?.macro_pages ?? 0));
+    last = next;
+  }
+  assert.ok(last.macro_pages > 32);
+  assert.ok(last.highest_macro_page > 32, 'expected the solver to execute an expansion above page 32');
+  console.log(`[dynamic] paged macros across cycles: ${last.macro_pages} stored, page ${last.highest_macro_page} executed`);
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}

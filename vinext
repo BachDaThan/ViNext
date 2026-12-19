@@ -87,6 +87,12 @@ VNEOF
         exec "$ROOT/build/vinext_v4_tool" emit "$src" "$tgt" "$out"
         ;;
     get)
+        if [[ "${1:-}" == "--ffi" || "${1:-}" == "--wasi" ]]; then
+            mode=c; [ "$1" != "--wasi" ] || mode=wit
+            shift
+            make -C "$ROOT" build/genesis_compiler build/proofgrid_node >/dev/null
+            exec node "$ROOT/scripts/open_harvester.mjs" abi "$mode" "$@"
+        fi
         ensure_build
         pkg="${1:?Usage: ./vinext get <package> [--from dir] [--dest dir]}"
         shift

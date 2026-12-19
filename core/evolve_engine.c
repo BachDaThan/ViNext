@@ -552,7 +552,45 @@ static unsigned dynamic_niche(unsigned family, const uint8_t *ref, unsigned len,
     return (unsigned)hdc_query_nearest(&behavior, anchors, DYN_NICHES, NULL);
 }
 
-static int dynamic_curriculum(uint64_t seed, const char *library) {
+static int dyn_page_expand(hdcmem_macro_cache_t *cache, const char *path, uint32_t id,
+                           uint8_t out[WS_CODEC_MAX], unsigned cap) {
+    uint32_t stack[WS_CODEC_MAX];
+    unsigned pending = 1, n = 0;
+    stack[0] = id + HDCMEM_MACRO_PRIMITIVES;
+    while (pending) {
+        uint32_t ref = stack[--pending];
+        if (ref < HDCMEM_MACRO_PRIMITIVES) out[n++] = (uint8_t)ref;
+        else {
+            hdcmem_macro_t node;
+            /* Each pending edge needs at least one output instruction. */
+            if (n + pending + 2 > cap || hdcmem_macro_page(cache, path,
+                ref - HDCMEM_MACRO_PRIMITIVES, &node) != 0) return 0;
+            stack[pending++] = node.right;
+            stack[pending++] = node.left;
+        }
+    }
+    return (int)n;
+}
+
+static int dyn_persist(const char *path, const dyn_token_t tokens[DYN_TOKENS],
+                       uint32_t refs[DYN_TOKENS], unsigned first, unsigned count,
+                       uint32_t *pages) {
+    for (unsigned i = first; i < count; ++i) {
+        hdcmem_macro_t node = {refs[tokens[i].left], refs[tokens[i].right]};
+        uint32_t id;
+        if (hdcmem_macro_intern(path, node, &id) != 0) return -1;
+        refs[i] = id + HDCMEM_MACRO_PRIMITIVES;
+        if (id > *pages) *pages = id;
+    }
+    return 0;
+}
+
+static int dynamic_curriculum(uint64_t seed, const char *library, const char *macro_db) {
+    hdcmem_macro_cache_t cache = {0};
+    uint32_t refs[DYN_TOKENS] = {0}, pages = 0;
+    unsigned paged_proposals = 0;
+    uint32_t highest_macro_page = 0;
+    if (macro_db && hdcmem_macro_count(macro_db, &pages) != 0) return 2;
     dyn_token_t tokens[DYN_TOKENS] = {0};
     unsigned count = WS_CODEC_OPS, retained = 0, rows = 0;
     unsigned lengths[16] = {0};
@@ -565,6 +603,7 @@ static int dynamic_curriculum(uint64_t seed, const char *library) {
     transition_policy_init(&policy, &net);
     uint8_t corpus[16][WS_CODEC_MAX];
     for (unsigned i = 0; i < WS_CODEC_OPS; ++i) {
+        refs[i] = i;
         tokens[i].ops[0] = (uint8_t)i;
         tokens[i].len = 1;
     }
@@ -576,6 +615,7 @@ static int dynamic_curriculum(uint64_t seed, const char *library) {
         if (!a || !b || !dyn_join(tokens, &count, (unsigned)(a - dyn_symbols),
                                  (unsigned)(b - dyn_symbols))) return 2;
     }
+    if (macro_db && dyn_persist(macro_db, tokens, refs, WS_CODEC_OPS, count, &pages) != 0) return 2;
     printf("{\"format\":\"ViNext-Dynamic-Curriculum\",\"version\":%u,\"trials\":%u,"
            "\"budget\":%u,\"discoveries\":[", EV_DYNAMIC_VERSION, EV_DYNAMIC_TRIALS,
            EV_DYNAMIC_BUDGET);
@@ -594,6 +634,18 @@ static int dynamic_curriculum(uint64_t seed, const char *library) {
             for (unsigned step = 0; step < EV_DYNAMIC_BUDGET; ++step) {
                 uint8_t candidate[WS_CODEC_MAX];
                 for (unsigned j = 0; j < len;) {
+                    if (pages && len - j >= 2 && rng_next() % 4u == 0) {
+                        uint8_t expansion[WS_CODEC_MAX];
+                        uint32_t selected = 1u + (uint32_t)(rng_next() % pages);
+                        int expanded = dyn_page_expand(&cache, macro_db, selected, expansion, len - j);
+                        if (expanded) {
+                            memcpy(candidate + j, expansion, (size_t)expanded);
+                            j += (unsigned)expanded;
+                            ++paged_proposals;
+                            if (selected > highest_macro_page) highest_macro_page = selected;
+                            continue;
+                        }
+                    }
                     unsigned token = dyn_propose(&policy, candidate, j);
                     if (count > WS_CODEC_OPS && rng_next() % 4u == 0) {
                         unsigned macro = WS_CODEC_OPS + (unsigned)(rng_next() % (count - WS_CODEC_OPS));
@@ -629,7 +681,9 @@ static int dynamic_curriculum(uint64_t seed, const char *library) {
             lengths[rows++] = len;
         }
         if ((t + 1u) % 16u == 0) {
+            unsigned first = count;
             dyn_sleep(tokens, &count, corpus, lengths, rows);
+            if (macro_db && dyn_persist(macro_db, tokens, refs, first, count, &pages) != 0) return 2;
             seal_sample_t lessons[16 * WS_CODEC_MAX];
             size_t lesson_count = 0;
             for (unsigned row = 0; row < rows; ++row) for (unsigned k = 0; k < lengths[row]; ++k) {
@@ -649,8 +703,234 @@ static int dynamic_curriculum(uint64_t seed, const char *library) {
     printf("],\"macro_count\":%u,\"macro_encoding\":\"", count - WS_CODEC_OPS);
     for (unsigned i = WS_CODEC_OPS; i < count; ++i)
         printf("%c%c", dyn_symbols[tokens[i].left], dyn_symbols[tokens[i].right]);
-    puts("\"}");
+    printf("\",\"macro_pages\":%u,\"paged_proposals\":%u,\"highest_macro_page\":%u}\n",
+           pages, paged_proposals, highest_macro_page);
     return ferror(stdout) ? 1 : 0;
+}
+
+/* Bounded graph synthesis grammar: bit-parallel synchronous frontier
+ * rounds with a cyclic row order. The scalar oracle enumerates walks. */
+static unsigned omni_walk_oracle(unsigned edges, unsigned n, unsigned root, unsigned hops) {
+    unsigned seen = 1u << root;
+    for (unsigned depth = 1, paths = n; depth <= hops; ++depth, paths *= n) {
+        for (unsigned code = 0; code < paths; ++code) {
+            unsigned walk = code, vertex = root;
+            int valid = 1;
+            for (unsigned k = 0; k < depth; ++k) {
+                unsigned next = walk % n;
+                walk /= n;
+                if (!(edges & (1u << (vertex * n + next)))) { valid = 0; break; }
+                vertex = next;
+            }
+            if (valid) seen |= 1u << vertex;
+        }
+    }
+    return seen;
+}
+
+static unsigned omni_frontier(unsigned edges, unsigned n, unsigned root,
+                              unsigned rounds, unsigned rotation) {
+    unsigned mask = (1u << n) - 1u, seen = 1u << root, wave = seen;
+    for (unsigned i = 0; i < rounds && wave; ++i) {
+        unsigned next = 0;
+        for (unsigned k = 0; k < n; ++k) {
+            unsigned v = (k + rotation) % n;
+            if (wave & (1u << v)) next |= (edges >> (v * n)) & mask;
+        }
+        wave = next & ~seen;
+        seen |= wave;
+    }
+    return seen;
+}
+
+static unsigned omni_flip_edges(unsigned edges, unsigned n) {
+    unsigned flipped = 0;
+    for (unsigned i = 0; i < n * n; ++i)
+        flipped |= ((edges >> i) & 1u) << (n * n - 1u - i);
+    return flipped;
+}
+
+static int omni_graph_verify(unsigned n, unsigned root, unsigned hops,
+                             unsigned rounds, unsigned rotation) {
+    unsigned total = 1u << (n * n);
+    for (unsigned edges = 0; edges < total; ++edges) {
+        unsigned got = omni_frontier(edges, n, root, rounds, rotation);
+        if (got != omni_walk_oracle(edges, n, root, hops)) return 0;
+        unsigned renamed = omni_frontier(omni_flip_edges(edges, n), n, n - 1u - root, rounds, rotation);
+        for (unsigned j = 0; j < n; ++j)
+            if (((got >> j) & 1u) != ((renamed >> (n - 1u - j)) & 1u)) return 0;
+    }
+    return 1;
+}
+
+static int omni_graph_forge(uint64_t seed) {
+    unsigned n = 2u + (unsigned)(ev_mix64(seed) % (EV_OMNI_GRAPH_VERTICES - 1u));
+    unsigned root = (unsigned)(ev_mix64(seed + 1u) % n);
+    unsigned hops = 1u + (unsigned)(ev_mix64(seed + 2u) % (n - 1u));
+    unsigned total = 1u << (n * n), rounds = 0, rotation = 0;
+    int found = 0;
+    /* Synthesize the smallest round bound that survives the oracle. The
+     * seed independently chooses the task and the proposal tie-break. */
+    for (unsigned r = 0; r <= n && !found; ++r) {
+        for (unsigned k = 0; k < n && !found; ++k) {
+            unsigned order = (k + (unsigned)(ev_mix64(seed + 3u) % n)) % n;
+            int passed = 1;
+            for (unsigned j = 0; j < 32; ++j) {
+                unsigned edges = (unsigned)ev_mix64(seed + j) & (total - 1u);
+                if (omni_frontier(edges, n, root, r, order) != omni_walk_oracle(edges, n, root, hops)) {
+                    passed = 0;
+                    break;
+                }
+            }
+            if (passed && omni_graph_verify(n, root, hops, r, order)) {
+                rounds = r;
+                rotation = order;
+                found = 1;
+            }
+        }
+    }
+    if (!found) return 1;
+    printf("{\"format\":\"ViNext-Omni-Graph\",\"version\":%u,\"vertices\":%u,"
+           "\"root\":%u,\"hops\":%u,\"rounds\":%u,\"rotation\":%u,\"graphs_checked\":%u}\n",
+           EV_OMNI_GRAPH_VERSION, n, root, hops, rounds, rotation, total);
+    return ferror(stdout) ? 1 : 0;
+}
+
+/* Decoder synthesis grammar: independently selectable scalar guards.
+ * Each candidate consumes precisely one prefix, allowing caller-side framing. */
+static int omni_utf8_decode(const uint8_t *p, unsigned len, unsigned guards, uint32_t *scalar) {
+    if (!len) return 0;
+    unsigned b = p[0], n;
+    uint32_t value;
+    if (b < 0x80u) { n = 1; value = b; }
+    else if (b >= 0xc0u && b <= 0xdfu) { n = 2; value = b & 31u; }
+    else if (b >= 0xe0u && b <= 0xefu) { n = 3; value = b & 15u; }
+    else if (b >= 0xf0u && b <= 0xf7u) { n = 4; value = b & 7u; }
+    else return 0;
+    if (n > len) return 0;
+    for (unsigned i = 1; i < n; ++i) {
+        if ((p[i] & 0xc0u) != 0x80u) return 0;
+        value = (value << 6) | (p[i] & 63u);
+    }
+    static const uint32_t minimum[] = {0, 0, 0x80, 0x800, 0x10000};
+    if (((guards & 1u) && value < minimum[n]) ||
+        ((guards & 2u) && value >= 0xd800u && value <= 0xdfffu) ||
+        ((guards & 4u) && value > 0x10ffffu)) return 0;
+    *scalar = value;
+    return (int)n;
+}
+
+static unsigned omni_utf8_encode(uint32_t value, uint8_t p[4]) {
+    if (value > 0x10ffffu || (value >= 0xd800u && value <= 0xdfffu)) return 0;
+    unsigned n = value < 0x80u ? 1u : value < 0x800u ? 2u : value < 0x10000u ? 3u : 4u;
+    if (n == 1) { p[0] = (uint8_t)value; return 1; }
+    for (unsigned i = n; i-- > 1;) { p[i] = (uint8_t)(0x80u | (value & 63u)); value >>= 6; }
+    static const uint8_t prefix[] = {0, 0, 0xc0, 0xe0, 0xf0};
+    p[0] = (uint8_t)(prefix[n] | value);
+    return n;
+}
+
+/* Independent RFC 3629 byte-range oracle for structurally shaped prefixes. */
+static int omni_utf8_allowed(unsigned b, unsigned second) {
+    if (b < 0x80u) return 1;
+    if (b < 0xc2u || b > 0xf4u) return 0;
+    if (b == 0xe0u && second < 0xa0u) return 0;
+    if (b == 0xedu && second > 0x9fu) return 0;
+    if (b == 0xf0u && second < 0x90u) return 0;
+    if (b == 0xf4u && second > 0x8fu) return 0;
+    return 1;
+}
+
+static int omni_utf8_verify(unsigned guards, unsigned *prefixes) {
+    *prefixes = 0;
+    for (unsigned b = 0; b < 256; ++b) {
+        unsigned n = b < 0x80u ? 1u : b >= 0xc0u && b < 0xe0u ? 2u :
+            b >= 0xe0u && b < 0xf0u ? 3u : b >= 0xf0u && b < 0xf8u ? 4u : 0u;
+        unsigned variants = n == 0 ? 1u : 1u << (6u * (n - 1u));
+        for (unsigned bits = 0; bits < variants; ++bits) {
+            uint8_t p[5] = {(uint8_t)b, 0, 0, 0, 0x41};
+            for (unsigned i = 1; i < n; ++i) p[i] = (uint8_t)(0x80u | ((bits >> (6u * (n - 1u - i))) & 63u));
+            uint32_t scalar = 0;
+            int got = omni_utf8_decode(p, n ? n : 1u, guards, &scalar);
+            int allowed = n != 0 && omni_utf8_allowed(b, p[1]);
+            ++*prefixes;
+            if (got != (allowed ? (int)n : 0)) return 0;
+            if (allowed) {
+                uint8_t encoded[4];
+                if (omni_utf8_encode(scalar, encoded) != n || memcmp(p, encoded, n) != 0) return 0;
+                p[n] = 0x41u;
+                uint32_t appended;
+                if (omni_utf8_decode(p, n + 1u, guards, &appended) != got || appended != scalar ||
+                    omni_utf8_decode(p + n, 1, guards, &appended) != 1 || appended != 0x41u) return 0;
+                if (omni_utf8_decode(p, n - 1u, guards, &appended) != 0) return 0;
+                for (unsigned j = 1; j < n; ++j) {
+                    uint8_t saved = p[j];
+                    p[j] = 0x41u;
+                    if (omni_utf8_decode(p, n, guards, &appended) != 0) return 0;
+                    p[j] = saved;
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+static int omni_utf8_forge(uint64_t seed) {
+    unsigned checked;
+    unsigned start = (unsigned)ev_mix64(seed) & 7u;
+    for (unsigned k = 0; k < 8; ++k) {
+        unsigned guards = (start + k) & 7u;
+        if (!omni_utf8_verify(guards, &checked)) continue;
+        printf("{\"format\":\"ViNext-Omni-UTF8\",\"version\":1,\"guards\":%u,"
+               "\"prefixes_checked\":%u}\n", guards, checked);
+        return ferror(stdout) ? 1 : 0;
+    }
+    return 1;
+}
+
+/* A bounded two-field telemetry record: a byte-range ID in a 16-bit wire
+ * slot and a byte-valued measurement. Seeded ABI specifies endian and order. */
+static int omni_protocol_emit(unsigned variant, unsigned tag, unsigned id, unsigned value,
+                              uint8_t wire[4], char json[48]) {
+    unsigned little = variant & 1u;
+    wire[0] = (uint8_t)tag;
+    wire[1] = little ? (uint8_t)id : 0;
+    wire[2] = little ? 0 : (uint8_t)id;
+    wire[3] = (uint8_t)value;
+    return (variant & 2u) ? snprintf(json, 48, "{\"value\":%u,\"id\":%u}", value, id) :
+                           snprintf(json, 48, "{\"id\":%u,\"value\":%u}", id, value);
+}
+
+static int omni_protocol_verify(unsigned variant, unsigned spec, unsigned tag) {
+    for (unsigned id = 0; id < 256; ++id) for (unsigned value = 0; value < 256; ++value) {
+        uint8_t wire[4], canonical[4];
+        char json[48], canonical_json[48];
+        int len = omni_protocol_emit(variant, tag, id, value, wire, json);
+        unsigned decoded = spec & 1u ? (unsigned)wire[1] + 256u * wire[2] :
+                                        (unsigned)wire[2] + 256u * wire[1];
+        if (len <= 0 || len >= 48 || wire[0] != tag || decoded != id || wire[3] != value) return 0;
+        unsigned a, b;
+        int consumed = 0;
+        const char *pattern = spec & 2u ? "{\"value\":%u,\"id\":%u}%n" : "{\"id\":%u,\"value\":%u}%n";
+        if (sscanf(json, pattern, &a, &b, &consumed) != 2 || consumed != len) return 0;
+        unsigned parsed_id = spec & 2u ? b : a, parsed_value = spec & 2u ? a : b;
+        if (parsed_id != decoded || parsed_value != wire[3]) return 0;
+        if (omni_protocol_emit(variant, wire[0], parsed_id, parsed_value, canonical, canonical_json) != len ||
+            memcmp(wire, canonical, sizeof(wire)) != 0 || strcmp(json, canonical_json) != 0) return 0;
+    }
+    return 1;
+}
+
+static int omni_protocol_forge(uint64_t seed) {
+    uint64_t spec_id = ev_mix64(seed);
+    unsigned spec = (unsigned)spec_id & 3u, tag = (unsigned)(spec_id >> 8) & 255u;
+    for (unsigned variant = 0; variant < 4; ++variant) {
+        if (!omni_protocol_verify(variant, spec, tag)) continue;
+        printf("{\"format\":\"ViNext-Omni-Protocol\",\"version\":1,\"variant\":%u,"
+               "\"tag\":%u,\"records_checked\":65536}\n", variant, tag);
+        return ferror(stdout) ? 1 : 0;
+    }
+    return 1;
 }
 
 int main(int argc, char **argv) {
@@ -661,13 +941,17 @@ int main(int argc, char **argv) {
     const char *regress_dir = "tests/regressions";
     const char *fuzz_report = NULL;
     const char *hdc_db_path = NULL;
-    int dynamic = 0;
-    const char *dynamic_library = "";
+    int dynamic = 0, omni_graph = 0, omni_utf8 = 0, omni_protocol = 0;
+    const char *dynamic_library = "", *macro_db = NULL;
     int json_mode = 0, fuzz_cases = 0, fuzz_standalone = 0, fuzz_only = 0;
     int iters = 60000, novelty_steps = 20000;
     uint64_t seed = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--dynamic-curriculum") == 0) dynamic = 1;
+        else if (strcmp(argv[i], "--omni-utf8") == 0) omni_utf8 = 1;
+        else if (strcmp(argv[i], "--omni-protocol") == 0) omni_protocol = 1;
+        else if (strcmp(argv[i], "--omni-graph") == 0) omni_graph = 1;
+        else if (strcmp(argv[i], "--macro-db") == 0 && i + 1 < argc) macro_db = argv[++i];
         else if (strcmp(argv[i], "--dynamic-library") == 0 && i + 1 < argc) dynamic_library = argv[++i];
         else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_path = argv[++i];
         else if (strcmp(argv[i], "--out-discovery") == 0 && i + 1 < argc) out_disc = argv[++i];
@@ -686,7 +970,11 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--fuzz-report") == 0 && i + 1 < argc) fuzz_report = argv[++i];
     }
 
-    if (dynamic) return dynamic_curriculum(seed, dynamic_library);
+    if (omni_graph + omni_utf8 + omni_protocol + dynamic > 1) return 2;
+    if (omni_utf8) return omni_utf8_forge(seed);
+    if (omni_protocol) return omni_protocol_forge(seed);
+    if (omni_graph) return omni_graph_forge(seed);
+    if (dynamic) return dynamic_curriculum(seed, dynamic_library, macro_db);
 
     int fuzz_rc = 0;
     if (fuzz_cases > 0 || fuzz_standalone > 0) {
