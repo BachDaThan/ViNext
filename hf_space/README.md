@@ -6,7 +6,7 @@ colorTo: blue
 sdk: docker
 app_port: 7860
 pinned: false
-short_description: 24/7 Zero-API v4.0 evolution brain (ExpEvolve & CASCADE)
+short_description: CPU-ready Zero-API evolution brain (ExpEvolve & CASCADE)
 ---
 
 # ViNext v4.0 — Autonomous Cloud Evolution Brain
@@ -22,6 +22,19 @@ CPU hardware (2 vCPU, 16 GB RAM):
 - **FIPS 205 `SLH-DSA-SHAKE-128f`** stateless receipts pushed to
   `/receipts_inbox` when `GH_TOKEN` is configured (gracefully skipped otherwise)
 - Read-only telemetry status page on port **7860** (no interaction required)
+
+## Hardware setup (including Space 2)
+
+Choose **CPU Basic** in the Space's **Settings → Space hardware**. The application
+uses the Docker SDK (`sdk: docker`, `app_port: 7860`); it does not require a GPU.
+**ZeroGPU is not compatible with this Docker Space**: the hardware selection is
+set in Hugging Face, not by adding a GPU key to this README. Do not copy the
+Gradio `app_file: app.py` template over this Docker configuration.
+
+For two deployments, set the Space variables `WORKER_ID=0` on Space 1 and
+`WORKER_ID=1` on Space 2. Use `WORKER_ROLE=fast` for a lighter initial run. After
+switching hardware, check the build logs and `/api/status`; free CPU Spaces can
+sleep, so this deployment does not promise continuous uptime.
 
 ## Space Secrets (Settings → Variables and secrets)
 
