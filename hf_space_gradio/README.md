@@ -53,9 +53,7 @@ available, use another known readable directory and plan to restore the files
 on rebuild. Without both variables this feature stays off.
 
 Each cycle runs at most one proposal (2 CPU threads, 64 output tokens, 30 s
-limit). The grammar and parser accept only a domain and a 32-bit seed. Invalid
-output or errors fall back to C11 seeds; accepted proposals still go through
-the same verification and signing path. `omni_cortex` in the dashboard reports
+limit). The dedicated grammar and parser accept up to three distinct `domain:seed` stages, with 32-bit seeds. The prompt contains empty AEON niches as context and recent local proposals; repeated stages, invalid output or errors fall back to C11 seeds. A suite is counted only when each requested stage passes its existing oracle/signing path. Outputs are not chained as inputs across domains. `omni_cortex` in the dashboard reports
 attempts, successful proposals, verified modules, fallback cycles and the last
 latency. A verified module is not necessarily a new discovery. Compare runs
 with equivalent workloads and measure output per hour and coverage before

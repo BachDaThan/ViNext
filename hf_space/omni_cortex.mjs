@@ -13,15 +13,44 @@ export function parseOmniProposal(source) {
   return { domain: m[1], seed: Number(m[2]) };
 }
 
-export async function proposeOmniTask({ executable, model, grammar, seed }) {
+export function parseOmniPlan(text) {
+  if (typeof text !== 'string' || text.length > 128) return null;
+  const stages = text.trim().split(';');
+  if (stages.length < 1 || stages.length > 3) return null;
+  const used = new Set(), plan = [];
+  for (const stage of stages) {
+    const match = /^(graph|utf8|protocol):([0-9]{1,10})$/.exec(stage);
+    if (!match || used.has(match[1]) || Number(match[2]) > 0xffffffff) return null;
+    used.add(match[1]);
+    plan.push({ domain: match[1], seed: Number(match[2]) });
+  }
+  return plan;
+}
+
+export function summarizeArchive(discoveries) {
+  const occupied = [new Set(), new Set(), new Set()];
+  if (Array.isArray(discoveries)) for (const d of discoveries.slice(0, 64)) {
+    if (Number.isInteger(d?.family) && d.family >= 0 && d.family < 3 &&
+        Number.isInteger(d.niche) && d.niche >= 0 && d.niche < 16) occupied[d.family].add(d.niche);
+  }
+  return occupied.map(cells => Array.from({ length: 16 }, (_, i) => i).filter(i => !cells.has(i)));
+}
+
+export function planRepeats(plan, history) {
+  return plan.some(stage => history.some(previous => previous.domain === stage.domain && previous.seed === stage.seed));
+}
+
+export async function proposeOmniTask({ executable, model, grammar, seed, coverage = [], history = [] }) {
   if (!executable || !model) return null;
   if (![executable, model, grammar].every(p => path.isAbsolute(p))) throw new Error('OMNI cortex requires absolute local paths');
   await Promise.all([access(executable, constants.X_OK), access(model, constants.R_OK), access(grammar, constants.R_OK)]);
-  const prompt = 'Propose one bounded algorithmic task as a single ViNext function. ' +
-    'Choose omni_graph_seed, omni_utf8_seed, or omni_protocol_seed and return a decimal unsigned 32-bit seed. ' +
-    'Example: fn omni_graph_seed() { return 42; } Output only the function.';
+  const prompt = 'Propose a suite of one to three distinct oracle tasks. Output only domain:seed separated by semicolons, ' +
+    'for example graph:42;utf8:43. Domains: graph, utf8, protocol. Seeds are unsigned 32-bit integers. ' +
+    'Avoid recently attempted tasks. AEON archive context is separate from these task domains; empty niches ' +
+    'are hints, not seed targets. Empty niches by codec/stream/hash family: ' + JSON.stringify(coverage) +
+    '. Recently attempted tasks: ' + history.slice(-12).map(x => `${x.domain}:${x.seed}`).join(';');
   const { stdout } = await exec(executable, ['-m', model, '--grammar-file', grammar,
     '-p', prompt, '-n', '64', '-t', '2', '-ngl', '0', '--seed', String(seed),
     '--no-display-prompt', '--no-conversation'], { timeout: 30000, maxBuffer: 65536 });
-  return parseOmniProposal(stdout);
+  return parseOmniPlan(stdout);
 }
