@@ -98,6 +98,17 @@ async function testPackaging() {
   ]);
   console.log('[v3.1] PASS Mobile Android JNI & iOS C-ABI (0 errors, 0 warnings)');
 
+  const artifactTest = path.join(ROOT, 'build', 'test_android_artifact');
+  await execFileAsync('gcc', [
+    '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-ffunction-sections', '-fdata-sections',
+    '-Wl,--gc-sections', '-I', path.join(ROOT, 'tests', 'mobile_stubs'),
+    ...['tests/test_android_artifact.c', 'targets/mobile/android/vinext_jni.c',
+      'security/pq_sig.c', 'security/sha3.c', 'security/hotpatch.c', 'compression/entropy.c'].map(f => path.join(ROOT, f)),
+    '-o', artifactTest,
+  ]);
+  const artifactResult = await execFileAsync(artifactTest, []);
+  console.log(artifactResult.stdout.trim());
+
   /* 1c.1 Packaged Edition 2 bridges must resolve against their shipped shared source tree. */
   for (const platformRoot of [path.join(DIST, 'mobile'), path.join(DIST, 'launcher')]) {
     const androidRoot = path.join(platformRoot, 'android');
@@ -150,7 +161,7 @@ async function testPackaging() {
   const launcherBridge = fs.readFileSync(path.join(launcherKotlinRoot, 'ViNextBridge.kt'), 'utf8');
   const launcherJni = fs.readFileSync(path.join(launcherAndroidRoot, 'vinext_jni.c'), 'utf8');
   for (const method of [
-    'nativeInitialize', 'nativeLanguageRoute', 'nativeCalibrateLanguage', 'nativePhrasebookEntries',
+    'nativeVerifyArtifact', 'nativeInitialize', 'nativeLanguageRoute', 'nativeCalibrateLanguage', 'nativePhrasebookEntries',
     'nativeSetLanguageLock', 'nativeDubForApp', 'nativeSetMixerGain', 'nativeMixVoiceChannels', 'nativeSynthesizeVoice',
     'nativeEnrollSpeaker', 'nativeMatchSpeaker', 'nativeRemember', 'nativeRecall',
     'nativeSessionActivate', 'nativeGovernorUpdate', 'nativeVadProcess', 'nativeRenderSdfRgba',
@@ -158,6 +169,8 @@ async function testPackaging() {
     assert.ok(launcherBridge.includes(`external fun ${method}(`), `Kotlin bridge missing ${method}`);
     assert.ok(launcherJni.includes(`Java_ai_vinext_ViNextBridge_${method}`), `JNI implementation missing ${method}`);
   }
+  assert.match(launcherActivity, /Intent.ACTION_OPEN_DOCUMENT/);
+  assert.match(launcherActivity, /nativeVerifyArtifact/);
   assert.match(launcherActivity, /AudioTrack\.Builder/);
   assert.match(launcherActivity, /requestNavDuckFocus\(\)/);
   assert.match(launcherActivity, /AudioRecord\(/);

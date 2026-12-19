@@ -28,9 +28,11 @@ struct JNINativeInterface_ {
     void        (*SetShortArrayRegion)(JNIEnv *, jshortArray, jsize, jsize, const jshort *);
     void        (*GetShortArrayRegion)(JNIEnv *, jshortArray, jsize, jsize, jshort *);
     jbyteArray  (*NewByteArray)(JNIEnv *, jsize);
+    void        (*GetByteArrayRegion)(JNIEnv *, jbyteArray, jsize, jsize, jbyte *);
     void        (*SetByteArrayRegion)(JNIEnv *, jbyteArray, jsize, jsize, const jbyte *);
     jintArray   (*NewIntArray)(JNIEnv *, jsize);
     void        (*SetIntArrayRegion)(JNIEnv *, jintArray, jsize, jsize, const jint *);
     jsize       (*GetArrayLength)(JNIEnv *, jarray);
+    jboolean    (*ExceptionCheck)(JNIEnv *);
 };
 #endif

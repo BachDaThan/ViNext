@@ -3,11 +3,11 @@
  * ViNext v3.0 — End-to-End Autonomous Cloud Evolution Integration Test
  * Tests without external network access:
  * 1. hf_space/Dockerfile & hf_space/README.md frontmatter + required files check
- * 2. Spawns a local mock GitHub Contents API server (127.0.0.1 ephemeral port)
+ * 2. Creates a local bare Git remote for atomic receipt publication
  * 3. Runs hf_space/daemon.mjs in graceful-skip mode (GH_TOKEN unset) — verifies
  *    local SLH-DSA receipt emission and live /health + /api/status + / HTML page
- * 4. Runs hf_space/daemon.mjs with GH_TOKEN pointing at local mock API — verifies
- *    end-to-end signed receipt PUT to receipts_inbox/ (both .shard and .receipt)
+ * 4. Runs hf_space/daemon.mjs against that local remote and verifies that
+ *    the signed shard and receipt arrive in a single commit
  * 5. Feeds those exact pushed receipts into scripts/ingest_receipts.mjs in:
  *    (a) strict allowlist mode (trusted key -> accepted & merged)
  *    (b) strict allowlist mode with untrusted key -> rejected
@@ -18,7 +18,6 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
@@ -127,29 +126,17 @@ async function run() {
   assert.equal(seenCalls[1].i, undefined);
   assert.equal(seenCalls[2].i.headers.get('authorization'), `Bearer ${tok}`);
 
-  /* 2. Local mock GitHub Contents API */
-  const uploaded = new Map();
-  let lastAuth = '';
-  const apiSrv = http.createServer((req, res) => {
-    const chunks = [];
-    req.on('data', (c) => chunks.push(c));
-    req.on('end', () => {
-      if (req.method === 'PUT' && req.url && req.url.startsWith('/repos/BachDaThan/ViNext/contents/')) {
-        lastAuth = req.headers.authorization || '';
-        const rel = req.url.slice('/repos/BachDaThan/ViNext/contents/'.length);
-        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-        assert.equal(body.branch, 'main');
-        uploaded.set(rel, Buffer.from(body.content, 'base64'));
-        res.writeHead(201, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ content: { path: rel } }));
-      } else {
-        res.writeHead(404);
-        res.end('not found');
-      }
-    });
-  });
-  await new Promise((r) => apiSrv.listen(0, '127.0.0.1', r));
-  const apiPort = apiSrv.address().port;
+  /* 2. Local Git remote, with no authentication or network. */
+  const remote = path.join(tmp, 'remote.git');
+  const work = path.join(tmp, 'initial');
+  fs.mkdirSync(work);
+  execFileSync('git', ['init', '--bare', '--initial-branch=main', remote]);
+  const git = (...args) => execFileSync('git', args, { cwd: work });
+  git('init', '--initial-branch=main');
+  fs.writeFileSync(path.join(work, 'README'), 'receipt test\n');
+  git('add', 'README');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'init');
+  git('push', remote, 'main');
 
   /* 3. Daemon graceful skip when GH_TOKEN is unset */
   const stSkip = path.join(tmp, 'state_skip');
@@ -169,6 +156,7 @@ async function run() {
       EXIT_AFTER_MAX: '1',
       PROOFGRID_SEED: 'v3-test-skip-seed',
       GH_TOKEN: '',
+      SWARM_LOCAL_REMOTE: '',
       HF_TOKEN: '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -184,7 +172,7 @@ async function run() {
   const localReceipts = fs.readdirSync(path.join(stSkip, 'receipts')).filter((f) => f.endsWith('.receipt'));
   assert.ok(localReceipts.length >= 1, 'daemon signs and retains receipt locally when GH_TOKEN unset');
 
-  /* 4. Daemon with GH_TOKEN -> mock GitHub API + live status endpoint check */
+  /* 4. Daemon with local Git remote + live status endpoint check */
   const stPush = path.join(tmp, 'state_push');
   const pushPort = skipPort + 1;
   const dPush = spawn(process.execPath, ['hf_space/daemon.mjs'], {
@@ -201,8 +189,8 @@ async function run() {
       CYCLE_REST_MS: '200',
       MAX_CYCLES: '1',
       PROOFGRID_SEED: 'v3-test-push-seed',
-      GH_TOKEN: 'ghp_dummy_local_test_token',
-      GH_API_BASE: `http://127.0.0.1:${apiPort}`,
+      GH_TOKEN: '',
+      SWARM_LOCAL_REMOTE: remote,
       HF_TOKEN: 'hf_dummy_local_test_token',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -213,7 +201,7 @@ async function run() {
 
   await waitForHealth(pushPort);
   let statusJson = null;
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 240; i++) {
     const r = await fetch(`http://127.0.0.1:${pushPort}/api/status`);
     statusJson = await r.json();
     if (statusJson.state === 'done') break;
@@ -222,7 +210,6 @@ async function run() {
   const html = await (await fetch(`http://127.0.0.1:${pushPort}/`)).text();
   dPush.kill('SIGTERM');
   await new Promise((resolve) => dPush.on('exit', resolve));
-  apiSrv.close();
 
   assert.equal(statusJson.state, 'done', `daemon finished cycle (got ${statusJson.state})\n${pushOut}`);
   assert.ok(statusJson.fuzz_total >= 120, 'daemon ran differential fuzzing');
@@ -232,7 +219,6 @@ async function run() {
   assert.match(html, /ViNext v3\.1/, 'status HTML served');
   assert.ok(statusJson.world_episodes_total > 0, 'daemon ran v3.1 world_sim');
   assert.equal(statusJson.world_hard_failures, 0, '0 world_sim hard failures');
-  assert.equal(lastAuth, 'Bearer ghp_dummy_local_test_token');
   assert.equal(statusJson.hf_status, 'configured (HF_TOKEN set)');
   assert.match(pushOut, /HF_TOKEN is set/, 'daemon logs HF_TOKEN activation without leaking value');
   assert.ok(!JSON.stringify(statusJson).includes('ghp_dummy'), 'GH_TOKEN never leaked in /api/status');
@@ -240,12 +226,13 @@ async function run() {
   assert.ok(!JSON.stringify(statusJson).includes('hf_dummy'), 'HF_TOKEN never leaked in /api/status');
   assert.ok(!pushOut.includes('hf_dummy'), 'HF_TOKEN never leaked in logs');
 
-  const uploadedKeys = Array.from(uploaded.keys()).sort();
-  assert.equal(uploadedKeys.length, 2, 'uploaded .receipt and .shard');
-  const shardKey = uploadedKeys.find((k) => k.endsWith('.shard'));
-  const recKey = uploadedKeys.find((k) => k.endsWith('.receipt'));
-  const shardBytes = uploaded.get(shardKey);
-  const recBytes = uploaded.get(recKey);
+  const uploadedKeys = execFileSync('git', ['--git-dir', remote, 'diff-tree', '--no-commit-id',
+    '--name-only', '-r', 'main'], { encoding: 'utf8' }).trim().split('\n').sort();
+  assert.equal(uploadedKeys.length, 2, 'one commit contains .receipt and .shard');
+  const shardKey = uploadedKeys.find(k => k.endsWith('.shard'));
+  const recKey = uploadedKeys.find(k => k.endsWith('.receipt'));
+  const shardBytes = execFileSync('git', ['--git-dir', remote, 'show', `main:${shardKey}`]);
+  const recBytes = execFileSync('git', ['--git-dir', remote, 'show', `main:${recKey}`]);
   assert.ok(recBytes.length === 19256, `pg_receipt_t is 19256 B (got ${recBytes.length})`);
 
   /* 5. Test scripts/ingest_receipts.mjs across strict/untrusted/tampered/self-signed */

@@ -4,6 +4,7 @@
  * Strictly opt-in: never scans networks, never connects without explicit host:port.
  */
 #include "proofgrid_proto.h"
+#include "../security/artifact_verify.h"
 #include "../core/evolve_isa.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -120,10 +121,11 @@ int main(int argc, char **argv) {
         int signing = strcmp(cmd, "sign-module") == 0;
         if (signing && (!opt_in || !key_p)) return 2;
         if (!signing && !trust_p) return 2;
-        uint8_t source[16384], msg[64] = "ViNext 0-libc module v1";
+        uint8_t source[VN_MODULE_MAX_BYTES], msg[64];
         size_t len;
         if (read_bounded(in_p, source, sizeof(source), &len) != 0 || !len) return 1;
-        sha3_256(source, len, msg + 32);
+        size_t source_len = len;
+        vn_module_commit(source, len, msg);
         uint8_t envelope[4 + SLH_PK_BYTES + SLH_SIG_BYTES];
         slh_pk_t pk;
         slh_sig_t sig;
@@ -146,7 +148,7 @@ int main(int argc, char **argv) {
             pg_trustlist_t trust;
             if (pg_trust_load(&trust, trust_p) != 0 || !pg_trust_contains(&trust, &pk)) return 1;
         }
-        if (!slh_verify(&pk, msg, sizeof(msg), &sig)) return 1;
+        if (!vn_module_verify(source, source_len, envelope, sizeof(envelope), &pk)) return 1;
         char hex[65];
         keccak_hex(pk.raw, SLH_PK_BYTES, hex);
         printf("{\"verified\":true,\"scheme\":\"SLH-DSA-SHAKE-128f\",\"pk\":\"%s\"}\n", hex);

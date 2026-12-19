@@ -24,6 +24,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -48,6 +49,7 @@ import android.content.pm.ApplicationInfo
 import android.text.Editable
 import android.text.TextWatcher
 import android.os.BatteryManager
+import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -257,6 +259,7 @@ class PhantomLauncherActivity : Activity(), SensorEventListener {
         buildVoicePanel()
         buildLanguagePanel()
         buildMemoryPanel()
+        buildArtifactVerifier()
         buildThermalVadPanel()
         buildSdfPanel()
 
@@ -442,6 +445,92 @@ class PhantomLauncherActivity : Activity(), SensorEventListener {
             11, colorAccent, true, top = 16)
         phrasebookRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         addView(phrasebookRows, body, top = 6)
+    }
+
+    private var artifactModule: Uri? = null
+    private var artifactSignature: Uri? = null
+    private var artifactDelta: Uri? = null
+    private lateinit var artifactKey: EditText
+    private lateinit var artifactStatus: TextView
+    private var artifactBusy = false
+
+    private fun buildArtifactVerifier() {
+        val body = section("Post-quantum verifier", "Offline SLH-DSA-SHAKE-128f verification. Paste a public key you obtained from a trusted source. No code is executed or installed.")
+        artifactKey = editText("Trusted public key (64 hex characters)")
+        addView(artifactKey, body)
+        addButton(body, "Select .vn module") { pickArtifact(REQUEST_PQ_MODULE) }
+        addButton(body, "Select detached .slhsig") { pickArtifact(REQUEST_PQ_SIGNATURE) }
+        addButton(body, "Verify module") { verifyArtifact(false) }
+        addButton(body, "Select .vndelta") { pickArtifact(REQUEST_PQ_DELTA) }
+        addButton(body, "Verify OTA signature and payload") { verifyArtifact(true) }
+        artifactStatus = textView("No files selected. OTA verification does not check or patch the installed base.", 13, colorAccent)
+        addView(artifactStatus, body)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pickArtifact(request: Int) {
+        if (artifactBusy) return
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        try { startActivityForResult(pick, request) }
+        catch (_: ActivityNotFoundException) { artifactStatus.text = "No document picker available." }
+    }
+
+    @Deprecated("Uses the platform document picker without external storage permissions.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        when (requestCode) {
+            REQUEST_PQ_MODULE -> { artifactModule = uri; artifactStatus.text = "Module selected." }
+            REQUEST_PQ_SIGNATURE -> { artifactSignature = uri; artifactStatus.text = "Signature selected." }
+            REQUEST_PQ_DELTA -> { artifactDelta = uri; artifactStatus.text = "OTA delta selected." }
+        }
+    }
+
+    private fun readArtifact(uri: Uri, maxBytes: Int): ByteArray {
+        return contentResolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val chunk = ByteArray(8192)
+            while (true) {
+                val n = input.read(chunk)
+                if (n < 0) break
+                if (n == 0 || n > maxBytes - out.size()) throw IllegalArgumentException("Unreadable or oversized artifact")
+                out.write(chunk, 0, n)
+            }
+            out.toByteArray()
+        } ?: throw IllegalArgumentException("Cannot open selected artifact")
+    }
+
+    private fun verifyArtifact(ota: Boolean) {
+        if (artifactBusy) return
+        val selected = if (ota) artifactDelta else artifactModule
+        val sig = artifactSignature
+        val hex = artifactKey.text.toString().trim()
+        if (selected == null || (!ota && sig == null) || !Regex("[0-9a-fA-F]{64}").matches(hex)) {
+            artifactStatus.text = "Select the required files and paste a trusted 64-character hex key."
+            return
+        }
+        val key = ByteArray(32) { i -> hex.substring(2 * i, 2 * i + 2).toInt(16).toByte() }
+        artifactBusy = true
+        artifactStatus.text = "Verifying locally…"
+        backgroundExecutor.execute {
+            val message = try {
+                val payload = readArtifact(selected, if (ota) 16 * 1024 * 1024 else 16384)
+                val envelope = if (ota) null else readArtifact(requireNotNull(sig), 4 + 32 + 17088)
+                if (ViNextBridge.nativeVerifyArtifact(payload, envelope, key, ota) == 1) {
+                    if (ota) "Verified publisher and OTA payload. Installed base not checked; nothing applied."
+                    else "Verified module bytes against the supplied trusted key. Nothing executed."
+                } else "Verification failed. Check the files and trusted key."
+            } catch (_: Exception) { "Could not read the selected files within the verification limits." }
+            catch (_: LinkageError) { "Native verifier unavailable." }
+            runOnUiThread {
+                artifactBusy = false
+                if (!isDestroyed) artifactStatus.text = message
+            }
+        }
     }
 
     private fun buildMemoryPanel() {
@@ -1560,5 +1649,8 @@ class PhantomLauncherActivity : Activity(), SensorEventListener {
 
     companion object {
         private const val REQUEST_RECORD_AUDIO = 304
+        private const val REQUEST_PQ_MODULE = 305
+        private const val REQUEST_PQ_SIGNATURE = 306
+        private const val REQUEST_PQ_DELTA = 307
     }
 }

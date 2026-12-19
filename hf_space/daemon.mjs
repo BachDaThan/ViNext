@@ -16,12 +16,13 @@ import crypto from 'node:crypto';
 import { encodeDynamicReport } from './dynamic_receipt.mjs';
 import { distillOmniModule } from './omni_modules.mjs';
 import { proposeOmniTask } from './omni_cortex.mjs';
+import { publishReceiptPair, swarmWorker } from './swarm_git.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -43,7 +44,9 @@ const MAX_CYCLES = Number(process.env.MAX_CYCLES || 0); /* 0 = run forever */
 const GH_TOKEN = (process.env.GH_TOKEN || '').trim();
 const GH_REPO = (process.env.GH_REPO || 'BachDaThan/ViNext').trim();
 const GH_BRANCH = (process.env.GH_BRANCH || 'main').trim();
-const GH_API_BASE = (process.env.GH_API_BASE || 'https://api.github.com').replace(/\/+$/, '');
+const WORKER = swarmWorker(process.env.WORKER_ID, process.env.WORKER_ROLE);
+const LOCAL_SWARM_REMOTE = !GH_TOKEN && path.isAbsolute(process.env.SWARM_LOCAL_REMOTE || '')
+  ? pathToFileURL(process.env.SWARM_LOCAL_REMOTE).href : null;
 const VALID_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(GH_REPO);
 
 const RAW_HF_TOKEN = (process.env.HF_TOKEN || '').trim();
@@ -255,27 +258,7 @@ export function installHfAuthFetch(token = HF_TOKEN, target = globalThis) {
   return wrapped;
 }
 
-async function githubPutFile(repoRelPath, bytes, message) {
-  const url = `${GH_API_BASE}/repos/${GH_REPO}/contents/${repoRelPath}`;
-  const res = await fetch(url, {
-    method: 'PUT',
-    headers: {
-      Authorization: `Bearer ${GH_TOKEN}`,
-      Accept: 'application/vnd.github+json',
-      'Content-Type': 'application/json',
-      'User-Agent': 'ViNext-v3-Brain',
-      'X-GitHub-Api-Version': '2022-11-28',
-    },
-    body: JSON.stringify({
-      message,
-      content: bytes.toString('base64'),
-      branch: GH_BRANCH,
-    }),
-  });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
-  }
-}
+
 
 function loadSeenSet(seenPath) {
   try {
@@ -292,13 +275,22 @@ function saveSeenSet(seenPath, set) {
 
 async function runCycle(cycle, paths, seenFps, harness) {
   status.cycle = cycle;
+  status.worker = { id: WORKER.id, role: WORKER.role };
   status.state = 'evolving';
   const hp = harness ? harness.propose(cycle) : { stoke_iters: STOKE_ITERS, novelty_steps: NOVELTY_STEPS, fuzz_cases: FUZZ_CASES };
-  const seed = ((cycle * 104729) ^ (Date.now() & 0xfffffff)) >>> 0;
+  if (WORKER.role === 'fast') {
+    hp.stoke_iters = Math.min(hp.stoke_iters, 25000);
+    hp.novelty_steps = Math.min(hp.novelty_steps, 6000);
+  } else if (WORKER.role === 'deep') {
+    hp.stoke_iters = Math.max(hp.stoke_iters, 60000);
+    hp.novelty_steps = Math.max(hp.novelty_steps, 20000);
+  }
+  const seed = WORKER.seed(cycle, Date.now());
   log(`cycle ${cycle} start (seed=${seed}, fuzz=${hp.fuzz_cases}, novelty=${hp.novelty_steps}, stoke=${hp.stoke_iters})`);
 
   const args = [
     '--seed', String(seed),
+    '--worker-role', WORKER.role,
     '--iters', String(hp.stoke_iters),
     '--novelty', String(hp.novelty_steps),
     '--compiler', CC_S2,
@@ -320,7 +312,10 @@ async function runCycle(cycle, paths, seenFps, harness) {
     log(`cycle ${cycle} evolve_engine exited ${err.code ?? 'err'} (checking reports)`);
   }
 
+  let civitasTemp;
   try {
+    civitasTemp = fs.mkdtempSync(path.join(STATE_DIR, '.civitas-'));
+    const board = path.join(civitasTemp, 'epoch.hfdb');
     const output = path.join(STATE_DIR, 'dynamic-curriculum.json');
     const macroDb = path.join(STATE_DIR, 'dynamic-macros.hfdb');
     let library = '';
@@ -332,7 +327,7 @@ async function runCycle(cycle, paths, seenFps, harness) {
         library = previous.macro_encoding;
     }
     const { stdout } = await execFileAsync(EVOLVE_BIN,
-      ['--dynamic-curriculum', '--seed', String(seed), '--dynamic-library', library, '--macro-db', macroDb],
+      ['--dynamic-curriculum', '--seed', String(seed), '--dynamic-library', library, '--macro-db', macroDb, '--civitas-board', board],
       { maxBuffer: 1024 * 1024 });
     const curriculum = JSON.parse(stdout);
     if (curriculum.format !== 'ViNext-Dynamic-Curriculum' || curriculum.version !== 2)
@@ -362,10 +357,14 @@ async function runCycle(cycle, paths, seenFps, harness) {
         fs.rmSync(temp, { recursive: true, force: true });
       }
     }
+    fs.renameSync(board, path.join(STATE_DIR, 'civitas-latest.hfdb'));
     fs.writeFileSync(`${output}.tmp`, stdout, 'utf8');
     fs.renameSync(`${output}.tmp`, output);
+    status.civitas = curriculum.civitas;
   } catch (err) {
     log(`cycle ${cycle} dynamic curriculum failed: ${err.message}`);
+  } finally {
+    if (civitasTemp) fs.rmSync(civitasTemp, { recursive: true, force: true });
   }
 
   let cortex = null;
@@ -440,7 +439,7 @@ async function runCycle(cycle, paths, seenFps, harness) {
   }
 
   if (!evFailed && hasFreshDiscovery && fs.existsSync(paths.discPath)) {
-    const tag = `ev_${Date.now()}_c${cycle}_${status.slh_pk.slice(0, 8)}`;
+    const tag = `ev_${Date.now()}_c${cycle}_w${WORKER.id}_${status.slh_pk.slice(0, 8)}`;
     const shardOut = path.join(paths.receiptsDir, `${tag}.shard`);
     const recOut = path.join(paths.receiptsDir, `${tag}.receipt`);
     try {
@@ -457,11 +456,10 @@ async function runCycle(cycle, paths, seenFps, harness) {
       if (packed.ok) {
         status.receipts_emitted++;
         log(`signed SLH-DSA receipt ${tag} (${packed.count} verified algos, ${packed.receipt_bytes} B)`);
-        if (GH_TOKEN && VALID_REPO) {
+        if (LOCAL_SWARM_REMOTE || (GH_TOKEN && VALID_REPO)) {
           try {
-            const msg = `chore(inbox): verified SLH-DSA evolution receipt ${tag}`;
-            await githubPutFile(`receipts_inbox/${tag}.shard`, fs.readFileSync(shardOut), msg);
-            await githubPutFile(`receipts_inbox/${tag}.receipt`, fs.readFileSync(recOut), msg);
+            await publishReceiptPair({ remote: LOCAL_SWARM_REMOTE || `https://github.com/${GH_REPO}.git`, branch: GH_BRANCH,
+              tag, shard: fs.readFileSync(shardOut), receipt: fs.readFileSync(recOut), token: GH_TOKEN });
             status.receipts_pushed++;
             status.gh_status = `pushed (${status.receipts_pushed} ok)`;
             log(`pushed ${tag}.{shard,receipt} -> ${GH_REPO}/receipts_inbox`);
@@ -519,7 +517,7 @@ async function runCycle(cycle, paths, seenFps, harness) {
       log(`harvester skipped: ${he.code ?? he.message}`);
     }
   }
-  if ((cycle === 1 || cycle % 8 === 0) && fs.existsSync(forgeScript) && fs.existsSync(path.join(BIN_DIR, 'genesis_compiler'))) {
+  if (WORKER.role !== 'fast' && (cycle === 1 || cycle % 8 === 0) && fs.existsSync(forgeScript) && fs.existsSync(path.join(BIN_DIR, 'genesis_compiler'))) {
     try {
       const fOut = path.join(STATE_DIR, 'forge_report.json');
       await execFileAsync('node', [forgeScript, '--no-sign', '--out', fOut]);
@@ -633,7 +631,7 @@ async function main() {
 
   installHfAuthFetch(HF_TOKEN);
   await ensureIdentity(paths.keyPath, paths.seedPath);
-  if (!GH_TOKEN) log('GH_TOKEN is unset — receipts will be signed and retained locally only');
+  if (!GH_TOKEN && !LOCAL_SWARM_REMOTE) log('GH_TOKEN is unset — receipts will be signed and retained locally only');
   if (HF_TOKEN) log('HF_TOKEN is set — Authorization: Bearer will be attached to HTTPS huggingface.co / hf.co requests');
   else if (HF_TOKEN_INVALID) log('HF_TOKEN contains invalid newline characters — ignored (requests stay anonymous)');
   else log('HF_TOKEN is unset — requests to huggingface.co / hf.co will remain anonymous');

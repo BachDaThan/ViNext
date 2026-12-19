@@ -18,6 +18,7 @@ add_library(vinext SHARED
     ${VINEXT_ROOT}/graphics_physics/sdf.c
     ${VINEXT_ROOT}/graphics_physics/sdf_wasm.c
     ${VINEXT_ROOT}/security/sha3.c
+    ${VINEXT_ROOT}/security/pq_sig.c
     ${VINEXT_ROOT}/security/caps_mtd_mfotl_tt.c
     ${VINEXT_ROOT}/security/mfotl_media.c
     ${VINEXT_ROOT}/security/crash_telemetry.c

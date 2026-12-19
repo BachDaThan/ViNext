@@ -66,7 +66,7 @@ static const char *const PHANTOM_SHARED_FILES[] = {
     "grammar/layout_flex.h", "grammar/layout_flex.c",
     "graphics_physics/gp.h", "graphics_physics/ntc.c", "graphics_physics/pino.c",
     "graphics_physics/sdf.c", "graphics_physics/sdf_wasm.c",
-    "security/security.h", "security/ct.h", "security/sha3.c", "security/caps_mtd_mfotl_tt.c",
+    "security/security.h", "security/ct.h", "security/sha3.c", "security/pq_sig.c", "security/artifact_verify.h", "security/caps_mtd_mfotl_tt.c",
     "security/mfotl_media.c", "security/crash_telemetry.h", "security/crash_telemetry.c"
 };
 

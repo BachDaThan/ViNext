@@ -100,7 +100,7 @@ $(BUILD)/vinext_v8: $(V8_SRC) core/os_kernel/kernel.h targets/phantom_edition.h 
 $(BUILD)/evolve_engine: core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c core/evolve_isa.h core/evolve_engine.h core/world_sim.h | $(BUILD)
 	$(CC) $(CFLAGS) $(filter %.c,$^) -lm -o $@
 
-$(BUILD)/proofgrid_node: $(PG_SRC) targets/proofgrid_proto.h core/evolve_isa.h core/world_sim.h security/security.h | $(BUILD)
+$(BUILD)/proofgrid_node: $(PG_SRC) targets/proofgrid_proto.h core/evolve_isa.h core/world_sim.h security/security.h security/artifact_verify.h | $(BUILD)
 	$(CC) $(CFLAGS) -pthread $(filter %.c,$^) -lm -o $@
 
 $(BUILD)/genesis_cli: core/genesis_cli.c core/cache_blake3.c core/smt.c $(GRAM_LIB) targets/emit_backends.c | $(BUILD)
@@ -210,6 +210,8 @@ test: all
 	node tests/test_omni_modules.mjs $(BUILD)/evolve_engine $(BUILD)/proofgrid_node $(BUILD)/genesis_compiler
 	node tests/test_omni_cortex.mjs
 	node tests/test_abi_wrappers.mjs
+	node tests/test_swarm_git.mjs
+	node tests/test_civitas.mjs $(BUILD)/evolve_engine
 	node tests/test_dynamic_receipt.mjs $(BUILD)/evolve_engine $(BUILD)/proofgrid_node
 	node targets/test_wasm.mjs
 	node mcp/test_mcp.mjs
