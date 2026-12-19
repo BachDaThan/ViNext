@@ -8,8 +8,13 @@ import { tmpdir } from 'node:os';
 const exec = promisify(execFile);
 
 export function swarmWorker(id = '0', role = 'balanced') {
-  if (!/^(0|[1-9][0-9]{0,2})$/.test(id) || Number(id) > 255 || !['balanced', 'fast', 'deep'].includes(role))
-    throw new Error('WORKER_ID must be 0–255; WORKER_ROLE must be balanced, fast, or deep');
+  // Space settings may preserve whitespace or an explicitly empty variable.
+  id = id.trim() || '0';
+  role = role.trim().toLowerCase() || 'balanced';
+  if (!/^(0|[1-9][0-9]{0,2})$/.test(id) || Number(id) > 255)
+    throw new Error('Invalid WORKER_ID in Space Settings: enter a number from 0 to 255 (e.g. 0), without quotes or WORKER_ID=.');
+  if (!['balanced', 'fast', 'deep'].includes(role))
+    throw new Error('Invalid WORKER_ROLE in Space Settings: enter balanced, fast, or deep (e.g. fast), without quotes or WORKER_ROLE=.');
   const worker = Number(id);
   return { id: worker, role, seed(cycle, time) {
     // Distinct worker IDs own disjoint 24-bit seed subspaces.

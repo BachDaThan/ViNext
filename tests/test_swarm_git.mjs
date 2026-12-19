@@ -20,8 +20,12 @@ try {
   const one = swarmWorker('17', 'fast'), two = swarmWorker('18', 'deep');
   assert.equal(one.seed(9, 1234) >>> 24, 17);
   assert.equal(two.seed(9, 1234) >>> 24, 18);
-  assert.throws(() => swarmWorker('256', 'fast'));
-  assert.throws(() => swarmWorker('1', 'unknown'));
+  assert.equal(swarmWorker(' 0\n', ' FAST ').role, 'fast');
+  assert.equal(swarmWorker('', ' ').id, 0);
+  assert.equal(swarmWorker('', ' ').role, 'balanced');
+  assert.throws(() => swarmWorker('256', 'fast'), /Invalid WORKER_ID/);
+  assert.throws(() => swarmWorker('WORKER_ID=0', 'fast'), /Invalid WORKER_ID/);
+  assert.throws(() => swarmWorker('1', 'unknown'), /Invalid WORKER_ROLE/);
   const pair = i => ({ remote: pathToFileURL(remote).href, branch: 'main', tag: `ev_test_w${i}`,
     shard: Buffer.from(`shard-${i}`), receipt: Buffer.from(`receipt-${i}`) });
   const results = await Promise.all([17, 18, 19, 20].map(i => publishReceiptPair(pair(i))));
