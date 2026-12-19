@@ -57,7 +57,7 @@ V8_SRC    := core/vinext_v8_tool.c \
              ai_train/hdc.c ai_train/hdc_memory.c \
              compression/bitnet.c compression/entropy.c compression/tensor_net.c \
              graphics_physics/sdf.c graphics_physics/pino.c \
-             targets/transcendent_hw.c targets/embodied_vla.c \
+             targets/transcendent_hw.c targets/embodied_vla.c targets/evla_snapshot.c ai_train/hdc_snapshot.c \
              targets/proofgrid.c targets/proofgrid_shards.c
 
 .PHONY: all os-images bootstrap test asan evolve pack ui portal mcp clean
@@ -97,7 +97,18 @@ $(BUILD)/vinext_omega: $(OMEGA_SRC) core/dgm_archive.h core/mem_defrag.h ai_trai
 $(BUILD)/vinext_v8: $(V8_SRC) core/os_kernel/kernel.h targets/phantom_edition.h security/heracles.h targets/transcendent_hw.h targets/embodied_vla.h targets/proofgrid_proto.h | $(BUILD)
 	$(CC) $(CFLAGS) -pthread $(filter %.c,$^) -lm -o $@
 
-$(BUILD)/evolve_engine: core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c core/evolve_isa.h core/evolve_engine.h core/world_sim.h | $(BUILD)
+EVLA_TEST_SRC := $(filter-out core/vinext_v8_tool.c,$(V8_SRC))
+
+$(BUILD)/test_hil_telemetry: tests/test_hil_telemetry.c targets/hil_telemetry.c targets/hil_hal.c $(EVLA_TEST_SRC) | $(BUILD)
+	$(CC) $(CFLAGS) -pthread $^ -lm -o $@
+
+$(BUILD)/test_evla_resume: tests/test_evla_resume.c $(EVLA_TEST_SRC) | $(BUILD)
+	$(CC) $(CFLAGS) -pthread $^ -lm -o $@
+
+$(BUILD)/soph_host: targets/soph_host.c core/soph_active.c core/soph_snapshot.c ai_train/hdc_snapshot.c security/sha3.c core/soph_active.h core/soph_snapshot.h ai_train/hdc_memory.h | $(BUILD)
+	$(CC) $(CFLAGS) $(filter %.c,$^) -o $@
+
+$(BUILD)/evolve_engine: core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c core/evolve_isa.h core/evolve_engine.h core/world_sim.h core/aeon_mspd.h security/aeon_conformance.h | $(BUILD)
 	$(CC) $(CFLAGS) $(filter %.c,$^) -lm -o $@
 
 $(BUILD)/proofgrid_node: $(PG_SRC) targets/proofgrid_proto.h core/evolve_isa.h core/world_sim.h security/security.h security/artifact_verify.h | $(BUILD)
@@ -166,7 +177,23 @@ $(BUILD)/test_windows_launcher_wav: tests/test_windows_launcher_wav.c $(BUILD)/v
 bootstrap: $(BUILD)/genesis_stage0
 	bash tests/verify_bootstrap.sh
 
-test: all
+test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemetry
+	./$(BUILD)/test_hil_telemetry
+	$(CC) $(CFLAGS) tests/test_aeon_conformance.c -o $(BUILD)/test_aeon_conformance
+	./$(BUILD)/test_aeon_conformance
+	$(CC) $(CFLAGS) tests/test_hil_stream.c targets/hil_hal.c targets/hil_stream.c -o $(BUILD)/test_hil_stream
+	./$(BUILD)/test_hil_stream
+	./$(BUILD)/test_evla_resume
+	node tests/test_soph_host.mjs $(BUILD)/soph_host
+	$(CC) $(CFLAGS) tests/test_aeon_mspd.c ai_train/hdc.c -lm -o $(BUILD)/test_aeon_mspd
+	./$(BUILD)/test_aeon_mspd
+	node tests/test_aeon_mspd.mjs $(BUILD)/evolve_engine
+	$(CC) $(CFLAGS) tests/test_aeon_snapshot.c core/soph_active.c core/soph_snapshot.c targets/evla_snapshot.c ai_train/hdc_snapshot.c security/sha3.c -o $(BUILD)/test_aeon_snapshot
+	./$(BUILD)/test_aeon_snapshot
+	$(CC) $(CFLAGS) tests/test_hil_hal.c targets/hil_hal.c -o $(BUILD)/test_hil_hal
+	./$(BUILD)/test_hil_hal
+	$(CC) $(CFLAGS) tests/test_soph_active.c core/soph_active.c -o $(BUILD)/test_soph_active
+	./$(BUILD)/test_soph_active
 	bash tests/verify_bootstrap.sh
 	./$(BUILD)/test_core
 	./$(BUILD)/evolve_engine --fast --fuzz 600 --standalone 40 --seed 1337 \
@@ -227,6 +254,18 @@ test: all
 	@echo "========================================"
 
 asan: | $(BUILD)
+	$(CC) $(ASAN) -pthread tests/test_hil_telemetry.c targets/hil_telemetry.c targets/hil_hal.c $(EVLA_TEST_SRC) -lm -o $(BUILD)/hil_telemetry_asan
+	UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/hil_telemetry_asan
+	$(CC) $(ASAN) tests/test_hil_stream.c targets/hil_hal.c targets/hil_stream.c -o $(BUILD)/hil_stream_asan
+	UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/hil_stream_asan
+	$(CC) $(ASAN) -pthread tests/test_evla_resume.c $(EVLA_TEST_SRC) -lm -o $(BUILD)/evla_resume_asan
+	UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/evla_resume_asan
+	$(CC) -std=c11 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -Wall -Wextra -Werror tests/test_aeon_snapshot.c core/soph_active.c core/soph_snapshot.c targets/evla_snapshot.c ai_train/hdc_snapshot.c security/sha3.c -o $(BUILD)/aeon_asan
+	UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/aeon_asan
+	$(CC) -std=c11 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -Wall -Wextra -Werror tests/test_hil_hal.c targets/hil_hal.c -o $(BUILD)/hil_asan
+	UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/hil_asan
+	$(CC) -std=c11 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -Wall -Wextra -Werror tests/test_soph_active.c core/soph_active.c -o $(BUILD)/soph_asan
+	UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/soph_asan
 	$(CC) $(ASAN) core/stage0/genesis0.c -o $(BUILD)/genesis_stage0_asan
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/genesis_stage0_asan core/selfhost/genesis.vn -o $(BUILD)/s1_asan
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/genesis_stage0_asan tests/test_std.vn -o $(BUILD)/tstd_asan
@@ -246,6 +285,7 @@ asan: | $(BUILD)
 	$(CC) $(ASAN) -pthread $(V8_SRC) -lm -o $(BUILD)/v8_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/v8_asan selftest
 	$(CC) $(ASAN) -pthread $(PG_SRC) -lm -o $(BUILD)/pg_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/pg_asan selftest --opt-in
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 node tests/test_dynamic_receipt.mjs $(BUILD)/ev_asan $(BUILD)/pg_asan
+	UBSAN_OPTIONS=halt_on_error=1 node tests/test_aeon_mspd.mjs $(BUILD)/ev_asan
 	$(CC) $(ASAN) -pthread $(WS_SRC) -lm -ldl -o $(BUILD)/ws_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ws_asan --fast --seed 42 --out $(BUILD)/ws_asan.json
 	$(CC) $(ASAN) tests/test_arm_twin.c $(CT_LIB) targets/tts_formant.c targets/audio_codec.c targets/emit_backends.c targets/net_url.c targets/net_tls.c ai_train/hdc.c ai_train/hdc_memory.c -lm -ldl -o $(BUILD)/at_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/at_asan
 	$(CC) $(ASAN) targets/vinext_pack.c targets/ape_packer.c targets/emit_backends.c core/type_effects.c graphics_physics/sdf.c graphics_physics/sdf_wasm.c security/sha3.c -lm -o $(BUILD)/vp_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/vp_asan --all --out $(BUILD)/dist_asan >/dev/null

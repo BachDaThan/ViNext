@@ -5,6 +5,7 @@
  *   - 6-DOF IMU complementary quaternion filter + 24^3 Curless-Levoy TSDF + VLA reflex guard
  */
 #include "embodied_vla.h"
+#include "evla_snapshot.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,7 +69,19 @@ static vec3_t sdf_grad(evla_shape_t shape, vec3_t p) {
 
 int evla_matter_assemble(evla_shape_t shape, int catom_count, int steps, uint64_t seed,
                          pg_shard_t *shard_out, evla_matter_report_t *rep) {
-    if (!rep || catom_count < 4 || catom_count > EVLA_MAX_CATOMS || steps < 20) return -1;
+    return evla_matter_assemble_gated(shape, catom_count, steps, seed, shard_out, rep,
+                                     NULL, NULL, NULL, 0, NULL, 0, NULL);
+}
+
+int evla_matter_assemble_gated(evla_shape_t shape, int catom_count, int steps, uint64_t seed,
+                              pg_shard_t *shard_out, evla_matter_report_t *rep,
+                              evla_power_gate_fn gate, void *context,
+                              const uint8_t *resume, size_t resume_size,
+                              uint8_t *checkpoint, size_t checkpoint_cap, size_t *checkpoint_size) {
+    if (!rep || catom_count < 4 || catom_count > EVLA_MAX_CATOMS || steps < 20 ||
+        (unsigned)shape > EVLA_SHAPE_SCENE || (!resume && resume_size) ||
+        (gate && (!checkpoint || !checkpoint_size))) return -1;
+    if (checkpoint_size) *checkpoint_size = 0;
     memset(rep, 0, sizeof(*rep));
     rep->shape = shape;
     rep->catom_count = catom_count;
@@ -137,7 +150,26 @@ int evla_matter_assemble(evla_shape_t shape, int catom_count, int steps, uint64_
     const float d_min = 0.08f, k_rep = 28.0f, max_acc = 24.0f * (float)rep->thermal_throttle;
     int col_prevented = 0;
 
-    for (int s = 0; s < steps; s++) {
+    uint32_t completed = 0;
+    if (resume) {
+        unsigned saved_count;
+        evla_shape_t saved_shape;
+        if (evla_rehydrate(cats, EVLA_MAX_CATOMS, &saved_count, &saved_shape, &completed, resume, resume_size) ||
+            saved_count != (unsigned)catom_count || saved_shape != shape || completed > (uint32_t)steps) return -1;
+        for (unsigned i = 0; i < saved_count; ++i)
+            if (cats[i].target.x != targets[i].x || cats[i].target.y != targets[i].y ||
+                cats[i].target.z != targets[i].z) return -1;
+    }
+    for (int s = (int)completed; s < steps; s++) {
+        if (gate) {
+            int power = gate(context, (uint32_t)s);
+            if (power < 0) return -1;
+            if (!power) {
+                *checkpoint_size = evla_dehydrate(cats, (unsigned)catom_count, shape, (uint32_t)s,
+                                                  checkpoint, checkpoint_cap);
+                return *checkpoint_size ? 1 : -1;
+            }
+        }
         for (int i = 0; i < catom_count; i++) {
             vec3_t e = v3_sub(cats[i].target, cats[i].pos);
             cats[i].err_int = v3_add(cats[i].err_int, v3_mul(e, dt));
@@ -185,7 +217,7 @@ int evla_matter_assemble(evla_shape_t shape, int catom_count, int steps, uint64_
     rep->collisions_prevented = col_prevented;
 
     /* 5. Package & verify PG_MATTER_PLAN (kind=8) ProofGrid shard with SLH-DSA */
-    pg_shard_t local_shard;
+    pg_shard_t local_shard = {0};
     uint32_t err_um = (uint32_t)(rep->final_mean_err_m * 1e6);
     uint32_t th_q16 = (uint32_t)(rep->thermal_throttle * 65536.0);
     if (pg_make_matter_plan_shard(&local_shard, 8001u, (uint32_t)shape,

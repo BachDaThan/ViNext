@@ -24,7 +24,7 @@ RUN if [ -f /ctx/Makefile ] && [ -d /ctx/core ]; then \
     rm -rf /ctx /src/build /src/.git
 WORKDIR /src
 RUN set -e; \
-    TARGETS="build/genesis_stage0 build/genesis_compiler build/evolve_engine build/proofgrid_node build/genesis_cli build/world_sim"; \
+    TARGETS="build/genesis_stage0 build/genesis_compiler build/evolve_engine build/proofgrid_node build/genesis_cli build/world_sim build/soph_host"; \
     if [ -f core/vinext_v4_tool.c ]; then TARGETS="$TARGETS build/vinext_v4_tool"; fi; \
     if [ -f core/vinext_omega_tool.c ]; then TARGETS="$TARGETS build/vinext_omega"; fi; \
     make -j2 $TARGETS; \

@@ -189,4 +189,21 @@ int    hdcmem_kg_add(hdcmem_db_t *db, const char *subj, const char *pred,
 size_t hdcmem_kg_query(const hdcmem_db_t *db, const char *query, int max_hops,
                        size_t top_k, hdcmem_kg_hit_t *hits);
 
+/* HFS1 FlashDB checkpoint record. The caller fills the payload in place.
+ * CRC and SHA3 detect corruption; they do not authenticate an untrusted writer. */
+enum { HDC_SNAPSHOT_HEADER = 16, HDC_SNAPSHOT_OVERHEAD = 52, HDC_SNAPSHOT_LIMIT = 8191 };
+enum { HDC_SNAPSHOT_SOPH = 1, HDC_SNAPSHOT_CATOMS = 2 };
+typedef struct {
+    const uint8_t *payload;
+    uint32_t generation;
+    uint16_t size;
+    uint8_t kind;
+} hdcmem_snapshot_t;
+size_t hdcmem_snapshot_seal(uint8_t *packet, size_t capacity, uint8_t kind,
+                            uint32_t generation, uint16_t size);
+int hdcmem_snapshot_open(const uint8_t *packet, size_t size, hdcmem_snapshot_t *out);
+/* Atomically replace a checkpoint on POSIX. The parent directory must exist.
+ * A sync failure after rename may mean the replacement is visible but not durable. */
+int hdcmem_snapshot_save(const char *path, const uint8_t *packet, size_t size);
+
 #endif
