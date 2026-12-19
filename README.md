@@ -166,3 +166,16 @@ make bootstrap
 - **Checkpoints and HIL:** Verified codecs serialize SOPH and up to 128 catoms below 8 KiB. The gated catom simulation API checkpoints at completed steps when its power callback requests suspension. Resume restores the exact PID trajectory; collision counters are segment-local. HIL framing is transport-neutral; it does not authorize hardware commands. The HF workflow accepts comma-separated Space IDs and reports sync or wake failures per Space.
 - **Defensive conformance audit:** AEON judges cross-check each retained closed-grammar program with a second byte-vector interpreter over its full finite domain. DYN2 signatures attest replayable results and the exact report, not cryptographic strength or resistance to real-world attacks.
 - **HIL exchange:** The POSIX adapter accepts a nonblocking connected stream (TCP or configured raw serial), uses a single deadline, matches request/response sequence and kernel IDs, and never automatically retries a possibly delivered command. Loopback TCP and socket-pair tests cover framing, mismatches and timeouts. Versioned binary64 telemetry adapters round-trip reports from Ising, MZI, SNN/AER, VQE, QEC and matter kernels. These payloads are passive telemetry, not actuator commands. Physical device behavior is not certified.
+
+### Hugging Face: hai Space, hai SDK
+
+- **Space 1:** giữ Docker daemon từ [`hf_space/`](hf_space/), chọn **CPU Basic**. Cấu hình workflow `HF_SPACE_REPO` chỉ chứa các Space **Docker**: workflow này sẽ ghi đè README thành Docker nếu trỏ vào Space Gradio.
+- **Space 2:** dùng [`hf_space_gradio/`](hf_space_gradio/), SDK **Gradio**, chạy curriculum AEON thật theo yêu cầu trên CPU. Có thể chọn ZeroGPU nếu tài khoản hỗ trợ; app không xin GPU, không đẩy receipt và không cần token. Không phải daemon chạy nền.
+
+Từ repo, tạo bundle vào một thư mục chưa tồn tại, sau đó upload **nội dung bên trong** vào root của Space 2 (không upload nguyên thư mục lồng). Giữ `sdk: gradio` từ README của bundle; bỏ Dockerfile cũ ở Space 2 nếu còn.
+
+```bash
+bash scripts/stage_gradio_space.sh build/space2-gradio
+```
+
+Mở tab **App**, dùng seed `42` và bấm **Submit**. JSON phải trả `worker_id: 1`, `compute: CPU` và báo cáo `archive`. Bản Gradio chưa được xác minh trên dịch vụ Hugging Face thật.

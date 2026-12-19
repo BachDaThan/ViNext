@@ -9,6 +9,16 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 git_hf() { GIT_TERMINAL_PROMPT=0 git -c "http.extraHeader=AUTHORIZATION: basic $auth" "$@"; }
 git_hf clone --depth 1 --branch main --quiet "https://huggingface.co/spaces/$repo" "$stage"
+# Do not replace a Gradio Space with the legacy Docker sync layout.
+if [[ -f "$stage/README.md" ]] && awk '
+    NR == 1 && $0 != "---" { exit }
+    NR > 1 && /^---[[:space:]]*$/ { exit }
+    NR > 1 && /^sdk:[[:space:]]*["\047]?gradio["\047]?[[:space:]]*$/ { found=1 }
+    END { exit !found }
+' "$stage/README.md"; then
+  echo "Refusing Docker sync to Gradio Space $repo; deploy the Gradio bundle separately." >&2
+  exit 2
+fi
 find "$stage" -mindepth 1 -maxdepth 1 ! -name '.git' ! -name '.gitattributes' -exec rm -rf {} +
 cp Makefile LICENSE "$stage/"
 if [[ -f .dockerignore ]]; then cp .dockerignore "$stage/"; fi
