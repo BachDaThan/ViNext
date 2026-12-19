@@ -216,7 +216,9 @@ async function testPackaging() {
   assert.match(androidBuildScript, /"\$APKSIGNER" sign/);
   assert.match(androidBuildScript, /verify --verbose --print-certs/);
   assert.match(androidBuildScript, /one-run fallback/);
-  assert.match(androidBuildScript, /cannot support in-place future OTA upgrades/);
+  assert.match(androidBuildScript, /Android release certificate pin mismatch/);
+  assert.match(releaseWorkflow, /VINEXT_ANDROID_SIGNING_POLICY: release/);
+  assert.match(releaseWorkflow, /vars\.ANDROID_RELEASE_CERT_SHA256/);
   assert.match(androidBuildScript, /"\$ZIPALIGN" -c -P 16 -v 4/);
   assert.match(androidBuildScript, /PT_LOAD alignment/);
   for (const secret of [
@@ -232,6 +234,7 @@ async function testPackaging() {
   assert.ok(ciWorkflow.includes('Android Launcher APK (4 ABIs)'));
   assert.ok(ciWorkflow.includes("if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'"));
   assert.ok(ciWorkflow.includes('scripts/build_android_launcher.sh'));
+  assert.match(ciWorkflow, /VINEXT_ANDROID_SIGNING_POLICY: test/);
   assert.match(ciWorkflow, /build-tools;35\.0\.0/);
   assert.match(ciWorkflow, /ANDROID_BUILD_TOOLS_VERSION=35\.0\.0/);
   assert.match(ciWorkflow, /android-launcher-project/);
