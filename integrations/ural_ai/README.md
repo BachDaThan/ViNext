@@ -97,3 +97,15 @@ URLs, or arbitrary search queries. The summary resets on restart and does not
 imply novelty. Proposed stages still go through the existing fixed-input
 ViNext oracles and module verification. No general web-search credentials or
 Ural command sandbox are needed for this integration.
+
+### Structured research proposals (opt-in)
+
+Set `VINEXT_URAL_RESEARCH=1` alongside the existing Ural bridge settings. The
+bridge asks for a versioned, bounded JSON object with a hypothesis, evidence,
+a refutation criterion, and the existing validated stages. The descriptions
+are untrusted, never executed, and are not published in receipts or API status.
+`omni_cortex.structured_proposals` counts accepted envelopes before duplicate
+filtering; it is not a novelty counter. Only stages reach the existing oracles.
+Malformed answers fall back to C11; leave the flag off for the legacy format.
+This is an envelope for experimentation, not support for new task families,
+web search, custom oracles, or automatic patches.

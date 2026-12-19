@@ -56,3 +56,12 @@ console.log('graph:42;utf8:43');
   rmSync(dir, { recursive: true, force: true });
 }
 console.log('[omni cortex] isolated bridge prompt, credential filtering and output validation passed');
+
+const { parseResearchProposal } = await import('../hf_space/omni_cortex.mjs');
+const research = { version: 1, stages: 'utf8:44', hypothesis: 'Shaped inputs may expose a missing case.',
+  evidence: 'The catalog describes invalid encodings.', refutation: 'The oracle finds no extra case.' };
+assert.deepEqual(parseResearchProposal(JSON.stringify(research))?.stages, [{domain: 'utf8', seed: 44}]);
+for (const invalid of [null, {...research, version: 2}, {...research, stages: 'shell:1'},
+  {...research, command: 'run'}, {...research, evidence: 'https://example.com/a'}, {...research, refutation: ''}]) {
+  assert.equal(parseResearchProposal(JSON.stringify(invalid)), null);
+}

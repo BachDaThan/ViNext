@@ -429,6 +429,9 @@ async function runCycle(cycle, paths, seenFps, harness) {
       cortex = await proposeOmniTask({ executable: process.env.OMNI_BITNET_CLI,
         model: process.env.OMNI_BITNET_GGUF, grammar: path.resolve(HERE, '../grammar/omni_plan.gbnf'), seed, coverage, history: cortexHistory,
         bridge: process.env.OMNI_PROPOSAL_BRIDGE, outcomes: cortexOutcomes,
+        onResearch: process.env.VINEXT_URAL_RESEARCH === '1' ? () => {
+          cortexMetrics.structured_proposals = (cortexMetrics.structured_proposals ?? 0) + 1;
+        } : undefined,
         feedback: { cycle, verified_suites: cortexMetrics.verified_suites, repeated_plans: cortexMetrics.repeated_plans } });
     }
   } catch (err) {
