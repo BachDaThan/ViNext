@@ -36,6 +36,9 @@ jobs:
           make all 2>&1 | tee build/ci_report.txt
           make test 2>&1 | tee -a build/ci_report.txt
 
+      - name: Record self-host bootstrap hashes and size
+        run: node scripts/bootstrap_evidence.mjs > build/bootstrap_evidence.json
+
       - name: Cross-compile ARMv7, ARM64, Windows PE32+ + QEMU OS & Digital Twin boot
         run: |
           set -o pipefail
@@ -101,6 +104,15 @@ jobs:
             console.log(`soar_gems valid (blake3=${j.blake3}, verified=${ver}/${j.soar_gems.length}, novelty=${j.novelty_archive.length})`);
             console.log(`fuzz_report valid (${fz.passed_cases}/${fz.total_cases} cases, ${fz.elapsed_ms} ms, 0 diffs)`);
           '
+
+      - name: Enforce conformal risk gate on CI test reports
+        run: |
+          node scripts/conformal_gate.mjs \
+            --world build/world_report.json \
+            --fuzz build/fuzz_report.json \
+            --twin build/digital_twin_report.json \
+            --drivers build/driver_forge_report.json \
+            --out build/conformal_certificate.json
 
       - name: Publish Genesis Guardian summary
         if: always()
@@ -219,6 +231,10 @@ jobs:
           name: genesis-ci-artifacts
           path: |
             build/ci_report.txt
+            build/bootstrap_evidence.json
+            build/conformal_certificate.json
+            build/digital_twin_report.json
+            build/world_report.json
             build/summary.md
             build/fuzz_report.json
             build/soar_gems_test.json

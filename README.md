@@ -28,7 +28,7 @@ Chi tiết đối chiếu trung thực từng trụ cột, số liệu đo đạ
 **Multi-Space swarm:** Configure a unique `WORKER_ID` (0–255) per Space and `WORKER_ROLE=fast|balanced|deep`. Worker IDs partition the 32-bit seed space; `fast` reduces search and E-Graph budgets and omits archive-wide distillation, while `deep` raises those budgets. Legacy signed shard/receipt pairs are pushed atomically in one Git commit. Concurrent non-fast-forward pushes retry with bounded exponential backoff and `git pull --rebase` in an isolated checkout; no force push or overwrite is used. A local bare-remote integration test checks concurrent publication, retry, and idempotency. **GENESIS-CIVITAS:** Dynamic curricula now use a conserved 65,536-credit epoch. Miners identify candidate tasks, Proposers fund escrow bounties, Solvers pay for proposal work, Toolsmiths receive macro royalties and consolidation rewards, Judges re-run the exhaustive oracle before payout, and Governors fund work and reallocate credits by batch yield. A rejected audit forfeits a credit; an ordinary search miss refunds the bounty, not a penalty. The daemon publishes the latest single-writer, CRC-checked 2,048-bit HDC FlashDB event blackboard and the ledger summary. Credit balances reset each epoch; this is not a distributed shared balance between Spaces. The integration test independently replays transfers, escrow, and conservation.
 
 
-**Android post-quantum verifier:** The Launcher document-picker card verifies `VNM1` module signatures and `VNDT` v1 OTA envelopes offline via JNI and the same C11 SLH-DSA-SHAKE-128f module verifier used by `proofgrid_node`. Trust comes from the user-supplied 64-hex public key, not the embedded signer. OTA checking authenticates the header and compressed payload; it does not check the installed base or reconstructed target, apply updates, or execute modules. The host JNI integration test uses genuine signatures and rejects tampering, wrong keys, and truncation. Kotlin compilation, APK build, and device behavior still require Android CI or a configured SDK.
+**Android post-quantum verifier:** The Launcher document-picker card verifies `VNM1` module signatures and `VNDT` v1 OTA envelopes offline via JNI and the same C11 SLH-DSA-SHAKE-128f module verifier used by `proofgrid_node`. Trust comes from the user-supplied 64-hex public key, not the embedded signer. OTA checking authenticates the header and compressed payload; it does not check the installed base or reconstructed target, apply updates, or execute modules. The host JNI integration test uses genuine signatures and rejects tampering, wrong keys, and truncation. Android CI built the Launcher APK for four ABIs in [run 50457646195](https://github.com/BachDaThan/ViNext/actions/runs/50457646195); runtime behavior on a physical phone remains unverified.
 
 ## Bắt đầu nhanh bằng 1 lệnh duy nhất
 
@@ -36,6 +36,20 @@ Chi tiết đối chiếu trung thực từng trụ cột, số liệu đo đạ
 # Cài đặt, biên dịch toàn bộ ViNext v8.0 Genesis-Reality (Stage 0→1→2→3 khớp SHA-256 + ViNext-OS) và chạy đủ bộ test:
 ./vinext setup
 ```
+
+### Quickstart kiểm chứng trên Linux x86-64
+
+Từ một bản clone sạch, cài `gcc`, `make`, `binutils`, Bash và các công cụ GNU cơ bản. Không cần SDK Android, emulator, API key hay tài khoản Space để chạy thử compiler. GCC dùng cho **Stage 0 và test harness**, không phải thư viện phụ thuộc của compiler tự host.
+
+```bash
+make bootstrap
+./build/genesis_compiler examples/hello_vi.vn -o build/hello_vi --tiny
+./build/hello_vi
+```
+
+`make bootstrap` kiểm tra Stage 1/2/3 cùng SHA-256, giới hạn compiler 128 KiB, và chạy các chương trình mẫu. Với Node.js 22, chạy `node scripts/bootstrap_evidence.mjs` để lấy JSON chứa hash, kích thước và commit đang checkout. JSON ghi nhận thay đổi tracked nếu worktree không sạch; nó không phải chữ ký phát hành.
+
+Để chạy bộ kiểm chứng rộng hơn: `make test && make asan`, rồi `bash scripts/digital_twin.sh`. CI lưu JSON bootstrap, CRC, world/fuzz và Digital Twin trong `genesis-ci-artifacts`. Trạng thái `skipped_unavailable` có nghĩa là **chưa kiểm chứng**, không phải pass. Để kiểm chứng phần cứng và Space thật, xem [checklist Phase 3](PHASE3_ACCEPTANCE.md).
 
 ### Các lệnh sử dụng hằng ngày (`./vinext`)
 | Nhu cầu | 1 lệnh duy nhất |
