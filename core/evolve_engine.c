@@ -8,6 +8,9 @@
  * - Exports verified EVDB discovery batches for ProofGrid SLH-DSA receipts
  */
 #include "egraph.h"
+#include "evolve_engine.h"
+#include "world_sim.h"
+#include <inttypes.h>
 #include "smt.h"
 #include "cache_blake3.h"
 #include "diff_fuzz.h"
@@ -75,9 +78,42 @@ static uint8_t sample_op_biased(const float *probs, int bias_pct) {
     return (uint8_t)(rng_next() % SO_COUNT);
 }
 
-static sprog_t mutate_sprog_guided(const sprog_t *base, const float *op_probs, int bias_pct) {
+/* Predict the opcode after the immediate predecessor. The extra row is
+ * the beginning-of-program token. Operand selection remains exploratory. */
+#define EV_TRANS_CONTEXTS (1 + SO_COUNT * 16)
+_Static_assert(SO_COUNT == SEAL_OUT && SO_COUNT == 10 && SEAL_IN == 16,
+               "transition feature layout must match the opcode model");
+
+typedef struct { float rows[EV_TRANS_CONTEXTS][SEAL_OUT]; } transition_policy_t;
+
+static unsigned transition_context(const sprog_t *p, int index) {
+    if (index == 0) return 0;
+    sinstr_t prev = p->ins[index - 1];
+    return 1u + 16u * prev.op + 4u * prev.dst + prev.src;
+}
+
+static void transition_features(unsigned context, float x[SEAL_IN]) {
+    memset(x, 0, SEAL_IN * sizeof(*x));
+    if (context == 0) { x[15] = 1.0f; return; }
+    unsigned packed = context - 1u;
+    x[packed / 16u] = 1.0f;
+    for (unsigned bit = 0; bit < 4; ++bit)
+        x[10u + bit] = (packed & (1u << bit)) ? 1.0f : -1.0f;
+    x[14] = 1.0f;
+}
+
+static void transition_policy_init(transition_policy_t *policy, const seal_net_t *net) {
+    for (unsigned i = 0; i < EV_TRANS_CONTEXTS; ++i) {
+        float x[SEAL_IN];
+        transition_features(i, x);
+        (void)seal_forward(net, x, NULL, policy->rows[i]);
+    }
+}
+
+static sprog_t mutate_sprog_guided(const sprog_t *base, const transition_policy_t *policy, int bias_pct) {
     sprog_t cand = *base;
     int idx = (int)(rng_next() % EV_PROG_LEN);
+    const float *op_probs = policy ? policy->rows[transition_context(base, idx)] : NULL;
     int kind = (int)(rng_next() % 5);
     if (kind == 0) cand.ins[idx].op = sample_op_biased(op_probs, bias_pct);
     else if (kind == 1) cand.ins[idx].dst = (uint8_t)(rng_next() & 3);
@@ -93,11 +129,7 @@ static sprog_t mutate_sprog_guided(const sprog_t *base, const float *op_probs, i
     return cand;
 }
 
-static sprog_t mutate_sprog(const sprog_t *base) {
-    return mutate_sprog_guided(base, NULL, 0);
-}
-
-static int stoke_synthesize(ev_spec_fn fn, int iters, const float *op_probs, int bias_pct,
+static int stoke_synthesize(ev_spec_fn fn, int iters, const transition_policy_t *policy, int bias_pct,
                             sprog_t *best_out, int *archive_filled) {
     sprog_t cur;
     memset(&cur, 0, sizeof(cur));
@@ -109,7 +141,7 @@ static int stoke_synthesize(ev_spec_fn fn, int iters, const float *op_probs, int
     const double beta = 1.5;
 
     for (int it = 0; it < iters; it++) {
-        sprog_t cand = mutate_sprog_guided(&cur, op_probs, bias_pct);
+        sprog_t cand = mutate_sprog_guided(&cur, policy, bias_pct);
         double e = prog_error(&cand, fn);
         int c = prog_cost(&cand);
         if (c > 0 && c <= EV_PROG_LEN) {
@@ -176,7 +208,8 @@ static sprog_t strip_dead_ins(sprog_t p, uint64_t fp) {
 }
 
 static int run_novelty_search(int steps, const uint64_t *known_fps, int nknown,
-                              novel_entry_t *arch, int *total_unique_out) {
+                              novel_entry_t *arch, int *total_unique_out,
+                              const transition_policy_t *policy) {
     int n = 0, unique_seen = 0;
     for (int st = 0; st < steps; st++) {
         sprog_t cand;
@@ -188,7 +221,7 @@ static int run_novelty_search(int steps, const uint64_t *known_fps, int nknown,
             }
         } else {
             int pi = (int)(rng_next() % (uint64_t)n);
-            cand = mutate_sprog(&arch[pi].prog);
+            cand = mutate_sprog_guided(&arch[pi].prog, policy, 25);
         }
         int ops = prog_cost(&cand);
         if (ops < 2 || ops > EV_PROG_LEN) continue;
@@ -411,6 +444,215 @@ static int parse_asm_sprog(const char *asm_s, sprog_t *out) {
     return idx > 0;
 }
 
+static int dynamic_matches(unsigned family, uint64_t id, const uint8_t *candidate, unsigned n,
+                           const uint8_t *ref) {
+    /* Cheap rejection precedes the exhaustive acceptance oracle. */
+    for (unsigned i = 0; i < 12; ++i) {
+        uint64_t sample = ev_mix64(id + i);
+        uint8_t x = (uint8_t)sample, key = (uint8_t)(sample >> 8);
+        if (family == WS_DYN_HASH) key &= 15u;
+        if (ws_dynamic_eval(family, candidate, n, x, key) != ws_dynamic_eval(family, ref, n, x, key))
+            return 0;
+    }
+    return ws_dynamic_verify(family, id, candidate, n);
+}
+
+#define DYN_TOKENS 36u
+static const char dyn_symbols[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+typedef struct {
+    uint8_t ops[WS_CODEC_MAX];
+    uint8_t len, left, right;
+} dyn_token_t;
+
+static int dyn_join(dyn_token_t tokens[DYN_TOKENS], unsigned *count,
+                    unsigned left, unsigned right) {
+    if (*count >= DYN_TOKENS || left >= *count || right >= *count) return 0;
+    unsigned a = tokens[left].len, b = tokens[right].len;
+    if (a + b > WS_CODEC_MAX) return 0;
+    dyn_token_t next = {.len = (uint8_t)(a + b), .left = (uint8_t)left, .right = (uint8_t)right};
+    memcpy(next.ops, tokens[left].ops, a);
+    memcpy(next.ops + a, tokens[right].ops, b);
+    for (unsigned i = 0; i < *count; ++i)
+        if (tokens[i].len == next.len && memcmp(tokens[i].ops, next.ops, next.len) == 0) return 0;
+    tokens[(*count)++] = next;
+    return 1;
+}
+
+static void dyn_sleep(dyn_token_t tokens[DYN_TOKENS], unsigned *count,
+                      uint8_t corpus[16][WS_CODEC_MAX], const unsigned lengths[16], unsigned rows) {
+    while (*count < DYN_TOKENS) {
+        unsigned support[DYN_TOKENS][DYN_TOKENS] = {{0}};
+        for (unsigned row = 0; row < rows; ++row) {
+            uint64_t seen[DYN_TOKENS] = {0};
+            unsigned prev = DYN_TOKENS;
+            for (unsigned k = 0; k < lengths[row];) {
+                unsigned best = corpus[row][k];
+                for (unsigned i = WS_CODEC_OPS; i < *count; ++i) {
+                    unsigned len = tokens[i].len;
+                    if (len > tokens[best].len && k + len <= lengths[row] &&
+                        memcmp(tokens[i].ops, corpus[row] + k, len) == 0) best = i;
+                }
+                if (prev != DYN_TOKENS && !(seen[prev] & (UINT64_C(1) << best))) {
+                    ++support[prev][best];
+                    seen[prev] |= UINT64_C(1) << best;
+                }
+                k += tokens[best].len;
+                prev = best;
+            }
+        }
+        int added = 0;
+        for (unsigned score = rows; score >= 2 && !added; --score)
+            for (unsigned a = 0; a < *count && !added; ++a)
+                for (unsigned b = 0; b < *count && !added; ++b)
+                    if (support[a][b] == score) added = dyn_join(tokens, count, a, b);
+        if (!added) break;
+    }
+}
+
+/* Distinct output labels for the four codec primitives. */
+static const unsigned dyn_labels[WS_CODEC_OPS] = {SO_XOR, SO_ADD, SO_SUB, SO_SHL1};
+
+static unsigned dyn_context(const uint8_t *ops, unsigned n) {
+    return n == 0 ? 0 : 1u + 16u * dyn_labels[ops[n - 1]] + 1u;
+}
+
+static unsigned dyn_propose(const transition_policy_t *policy, const uint8_t *ops, unsigned n) {
+    if (rng_next() % 4u != 0) return (unsigned)(rng_next() % WS_CODEC_OPS);
+    const float *row = policy->rows[dyn_context(ops, n)];
+    double mass = 0;
+    for (unsigned i = 0; i < WS_CODEC_OPS; ++i) mass += row[dyn_labels[i]];
+    if (!(mass > 0.0)) return (unsigned)(rng_next() % WS_CODEC_OPS);
+    double pick = rng_u01() * mass;
+    for (unsigned i = 0; i + 1 < WS_CODEC_OPS; ++i) {
+        pick -= row[dyn_labels[i]];
+        if (pick < 0) return i;
+    }
+    return WS_CODEC_OPS - 1;
+}
+
+#define DYN_NICHES 16u
+
+typedef struct {
+    uint64_t id;
+    uint8_t ops[WS_CODEC_MAX];
+    unsigned len, solves;
+} dyn_elite_t;
+
+static unsigned dynamic_niche(unsigned family, const uint8_t *ref, unsigned len,
+                              const hdc_vec_t anchors[DYN_NICHES]) {
+    hdc_vec_t samples[9], behavior;
+    for (unsigned i = 0; i < 9; ++i) {
+        uint64_t point = ev_mix64(i);
+        uint8_t key = (uint8_t)(point >> 8);
+        if (family == WS_DYN_HASH) key &= 15u;
+        uint16_t out = ws_dynamic_eval(family, ref, len, (uint8_t)point, key);
+        hdc_random(&samples[i], ((uint64_t)family << 32) | ((uint64_t)i << 16) | out);
+    }
+    hdc_bundle(samples, 9, &behavior);
+    return (unsigned)hdc_query_nearest(&behavior, anchors, DYN_NICHES, NULL);
+}
+
+static int dynamic_curriculum(uint64_t seed, const char *library) {
+    dyn_token_t tokens[DYN_TOKENS] = {0};
+    unsigned count = WS_CODEC_OPS, retained = 0, rows = 0;
+    unsigned lengths[16] = {0};
+    dyn_elite_t elites[WS_DYN_FAMILIES][DYN_NICHES] = {{{0}}};
+    hdc_vec_t anchors[DYN_NICHES];
+    for (unsigned i = 0; i < DYN_NICHES; ++i) hdc_random(&anchors[i], ev_mix64(i + 8192u));
+    seal_net_t net;
+    transition_policy_t policy;
+    seal_init(&net, seed ^ UINT64_C(0x44594e43));
+    transition_policy_init(&policy, &net);
+    uint8_t corpus[16][WS_CODEC_MAX];
+    for (unsigned i = 0; i < WS_CODEC_OPS; ++i) {
+        tokens[i].ops[0] = (uint8_t)i;
+        tokens[i].len = 1;
+    }
+    size_t encoded = strlen(library);
+    if (encoded % 2 || encoded > 2 * (DYN_TOKENS - WS_CODEC_OPS)) return 2;
+    for (size_t i = 0; i < encoded; i += 2) {
+        const char *a = strchr(dyn_symbols, library[i]);
+        const char *b = strchr(dyn_symbols, library[i + 1]);
+        if (!a || !b || !dyn_join(tokens, &count, (unsigned)(a - dyn_symbols),
+                                 (unsigned)(b - dyn_symbols))) return 2;
+    }
+    printf("{\"format\":\"ViNext-Dynamic-Curriculum\",\"version\":%u,\"trials\":%u,"
+           "\"budget\":%u,\"discoveries\":[", EV_DYNAMIC_VERSION, EV_DYNAMIC_TRIALS,
+           EV_DYNAMIC_BUDGET);
+    for (unsigned t = 0; t < 64; ++t) {
+        unsigned family = t % WS_DYN_FAMILIES;
+        uint64_t id = ev_mix64(seed + t);
+        const dyn_elite_t *host = &elites[family][id % DYN_NICHES];
+        if (host->len) id = ev_mix64(id ^ host->id);
+        uint8_t ref[WS_CODEC_MAX], solution[WS_CODEC_MAX];
+        unsigned len = ws_codec_generate(id, ref), solved = 0;
+        unsigned niche = dynamic_niche(family, ref, len, anchors);
+        dyn_elite_t *elite = &elites[family][niche];
+        for (unsigned trial = 0; trial < EV_DYNAMIC_TRIALS; ++trial) {
+            int found = 0;
+            rng_state = ev_mix64(id ^ ((uint64_t)(trial + 1u) << 32)) | 1u;
+            for (unsigned step = 0; step < EV_DYNAMIC_BUDGET; ++step) {
+                uint8_t candidate[WS_CODEC_MAX];
+                for (unsigned j = 0; j < len;) {
+                    unsigned token = dyn_propose(&policy, candidate, j);
+                    if (count > WS_CODEC_OPS && rng_next() % 4u == 0) {
+                        unsigned macro = WS_CODEC_OPS + (unsigned)(rng_next() % (count - WS_CODEC_OPS));
+                        if (tokens[macro].len <= len - j) token = macro;
+                    }
+                    memcpy(candidate + j, tokens[token].ops, tokens[token].len);
+                    j += tokens[token].len;
+                }
+                if (elite->len == len && rng_next() % 8u == 0) {
+                    memcpy(candidate, elite->ops, len);
+                    unsigned pos = (unsigned)(rng_next() % len);
+                    candidate[pos] = (uint8_t)dyn_propose(&policy, candidate, pos);
+                }
+                if (dynamic_matches(family, id, candidate, len, ref)) {
+                    if (!found) memcpy(solution, candidate, len);
+                    found = 1;
+                }
+            }
+            solved += (unsigned)found;
+        }
+        if (ev_dynamic_zpd(solved)) {
+            printf("%s{\"id\":\"%016" PRIx64 "\",\"family\":%u,\"niche\":%u,\"solved\":%u,\"ops\":\"",
+                   retained++ ? "," : "", id, family, niche, solved);
+            for (unsigned k = 0; k < len; ++k) printf("%u", (unsigned)solution[k]);
+            fputs("\"}", stdout);
+            if (!elite->len || len < elite->len || (len == elite->len && solved < elite->solves)) {
+                elite->id = id;
+                elite->len = len;
+                elite->solves = solved;
+                memcpy(elite->ops, solution, len);
+            }
+            memcpy(corpus[rows], solution, len);
+            lengths[rows++] = len;
+        }
+        if ((t + 1u) % 16u == 0) {
+            dyn_sleep(tokens, &count, corpus, lengths, rows);
+            seal_sample_t lessons[16 * WS_CODEC_MAX];
+            size_t lesson_count = 0;
+            for (unsigned row = 0; row < rows; ++row) for (unsigned k = 0; k < lengths[row]; ++k) {
+                seal_sample_t *lesson = &lessons[lesson_count++];
+                transition_features(dyn_context(corpus[row], k), lesson->x);
+                lesson->target = (int)dyn_labels[corpus[row][k]];
+                lesson->weight = 1.0f;
+            }
+            if (lesson_count) {
+                seal_edit_report_t report;
+                if (seal_apply_self_edit(&net, lessons, lesson_count, 18, 4, 0.08f, 0.06f, &report) == 0)
+                    transition_policy_init(&policy, &net);
+            }
+            rows = 0;
+        }
+    }
+    printf("],\"macro_count\":%u,\"macro_encoding\":\"", count - WS_CODEC_OPS);
+    for (unsigned i = WS_CODEC_OPS; i < count; ++i)
+        printf("%c%c", dyn_symbols[tokens[i].left], dyn_symbols[tokens[i].right]);
+    puts("\"}");
+    return ferror(stdout) ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
     const char *out_path = NULL;
     const char *out_disc = NULL;
@@ -419,11 +661,15 @@ int main(int argc, char **argv) {
     const char *regress_dir = "tests/regressions";
     const char *fuzz_report = NULL;
     const char *hdc_db_path = NULL;
+    int dynamic = 0;
+    const char *dynamic_library = "";
     int json_mode = 0, fuzz_cases = 0, fuzz_standalone = 0, fuzz_only = 0;
     int iters = 60000, novelty_steps = 20000;
     uint64_t seed = 0;
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_path = argv[++i];
+        if (strcmp(argv[i], "--dynamic-curriculum") == 0) dynamic = 1;
+        else if (strcmp(argv[i], "--dynamic-library") == 0 && i + 1 < argc) dynamic_library = argv[++i];
+        else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) out_path = argv[++i];
         else if (strcmp(argv[i], "--out-discovery") == 0 && i + 1 < argc) out_disc = argv[++i];
         else if (strcmp(argv[i], "--hdc-db") == 0 && i + 1 < argc) hdc_db_path = argv[++i];
         else if (strcmp(argv[i], "--json") == 0) json_mode = 1;
@@ -439,6 +685,8 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--regress-dir") == 0 && i + 1 < argc) regress_dir = argv[++i];
         else if (strcmp(argv[i], "--fuzz-report") == 0 && i + 1 < argc) fuzz_report = argv[++i];
     }
+
+    if (dynamic) return dynamic_curriculum(seed, dynamic_library);
 
     int fuzz_rc = 0;
     if (fuzz_cases > 0 || fuzz_standalone > 0) {
@@ -529,7 +777,9 @@ int main(int argc, char **argv) {
     seal_init(&seal, seed ^ 0x5ea160ULL);
     int ns_distilled = 0, ns_accepted = 0;
     float ns_loss_last = seal.last_loss;
-    seal_sample_t ns_buf[EV_NTASKS * 4];
+    seal_sample_t ns_buf[EV_NTASKS * EV_PROG_LEN];
+    transition_policy_t transitions;
+    transition_policy_init(&transitions, &seal);
     size_t ns_n = 0;
 
     for (int t = 0; t < EV_NTASKS; t++) {
@@ -537,15 +787,9 @@ int main(int argc, char **argv) {
         char p_asm[128] = {0};
         int has_prev = load_prev_gem(prev_json, tasks[t].name, &p_ops, &p_cells, p_asm, sizeof(p_asm));
 
-        float t_feat[SEAL_IN], op_probs[SEAL_OUT];
-        seal_encode_text(tasks[t].name, t_feat);
-        (void)seal_forward(&seal, t_feat, NULL, op_probs);
-        /* Blend BitNet guidance conservatively (25%) with uniform exploration once trained */
-        int bias_pct = (seal.edits_applied > 0) ? 25 : 0;
-
         sprog_t best;
         int cells = 0;
-        int ok = stoke_synthesize(tasks[t].fn, iters, op_probs, bias_pct, &best, &cells);
+        int ok = stoke_synthesize(tasks[t].fn, iters, &transitions, 25, &best, &cells);
         int ops = ok ? prog_cost(&best) : 999;
 
         if (ok && (!has_prev || ops < p_ops)) {
@@ -565,19 +809,15 @@ int main(int argc, char **argv) {
         if (gem_ok[t]) {
             verified_cnt++;
             known_fps[t] = ev_analyze(&gem_prog[t]).s3_fp;
-            /* Distill dominant non-NOP opcode of proved theorem into SEAL-BitNet curriculum */
-            int dom_op = SO_ADD;
-            for (int k = 0; k < EV_PROG_LEN; k++) {
-                if (gem_prog[t].ins[k].op != SO_NOP && gem_prog[t].ins[k].op < SO_COUNT) {
-                    dom_op = (int)gem_prog[t].ins[k].op;
-                    break;
-                }
+            for (int k = 0; k < EV_PROG_LEN; ++k) {
+                unsigned opcode = gem_prog[t].ins[k].op;
+                if (opcode == SO_NOP) continue;
+                seal_sample_t *sample = &ns_buf[ns_n++];
+                transition_features(transition_context(&gem_prog[t], k), sample->x);
+                sample->target = (int)opcode;
+                sample->weight = 1.0f;
             }
-            if (ns_n + 2 <= sizeof(ns_buf) / sizeof(ns_buf[0])) {
-                size_t added = seal_make_curriculum(tasks[t].name, dom_op, ns_buf + ns_n, 2);
-                ns_n += added;
-                ns_distilled++;
-            }
+            ns_distilled++;
         }
     }
     if (ns_n > 0) {
@@ -587,12 +827,13 @@ int main(int argc, char **argv) {
             ns_loss_last = srep.loss_after;
         }
     }
+    transition_policy_init(&transitions, &seal);
     free(prev_json);
 
     /* 3. Open-Ended Novelty Search (Multi-Scale Path Divergence) */
     novel_entry_t archive[MAX_NOVEL_ARCHIVE];
     int unique_behaviors = 0;
-    int arch_n = run_novelty_search(novelty_steps, known_fps, EV_NTASKS, archive, &unique_behaviors);
+    int arch_n = run_novelty_search(novelty_steps, known_fps, EV_NTASKS, archive, &unique_behaviors, &transitions);
 
     /* 4. Legacy 120-token Anti-Bloat benchmark + Recursive Library Distillation */
     int corpus[120];

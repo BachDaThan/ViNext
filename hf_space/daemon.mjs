@@ -13,6 +13,7 @@
  * - Zero npm dependencies; never echoes secrets; never scans external networks.
  */
 import crypto from 'node:crypto';
+import { encodeDynamicReport } from './dynamic_receipt.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -34,7 +35,7 @@ const STANDALONE_CASES = Math.max(0, Number(process.env.STANDALONE_CASES || 60))
 const STOKE_ITERS = Math.max(1000, Number(process.env.STOKE_ITERS || 80000));
 const NOVELTY_STEPS = Math.max(500, Number(process.env.NOVELTY_STEPS || 35000));
 const WORLD_EPISODES = Math.max(0, Number(process.env.WORLD_EPISODES || 120));
-const CYCLE_REST_MS = Math.max(100, Number(process.env.CYCLE_REST_MS || 25000));
+const CYCLE_REST_MS = Math.max(100, Number(process.env.CYCLE_REST_MS || 300000));
 const MAX_CYCLES = Number(process.env.MAX_CYCLES || 0); /* 0 = run forever */
 
 const GH_TOKEN = (process.env.GH_TOKEN || '').trim();
@@ -315,6 +316,53 @@ async function runCycle(cycle, paths, seenFps, harness) {
   } catch (err) {
     evFailed = true;
     log(`cycle ${cycle} evolve_engine exited ${err.code ?? 'err'} (checking reports)`);
+  }
+
+  try {
+    const output = path.join(STATE_DIR, 'dynamic-curriculum.json');
+    let library = '';
+    if (fs.existsSync(output)) {
+      const previous = JSON.parse(fs.readFileSync(output, 'utf8'));
+      if (((previous.format === 'ViNext-Dynamic-Codec' && previous.version === 1) ||
+           (previous.format === 'ViNext-Dynamic-Curriculum' && previous.version === 2)) &&
+          typeof previous.macro_encoding === 'string' && /^(?:[0-9a-z]{2}){0,32}$/.test(previous.macro_encoding))
+        library = previous.macro_encoding;
+    }
+    const { stdout } = await execFileAsync(EVOLVE_BIN,
+      ['--dynamic-curriculum', '--seed', String(seed), '--dynamic-library', library],
+      { maxBuffer: 1024 * 1024 });
+    const curriculum = JSON.parse(stdout);
+    if (curriculum.format !== 'ViNext-Dynamic-Curriculum' || curriculum.version !== 2)
+      throw new Error('unsupported dynamic curriculum format');
+    if (curriculum.discoveries.length > 0) {
+      const payload = encodeDynamicReport(stdout);
+      const digest = payload.subarray(8, 40).toString('hex');
+      const temp = fs.mkdtempSync(path.join(paths.receiptsDir, '.dyn-'));
+      try {
+        const input = path.join(temp, 'report.bin');
+        const shard = path.join(temp, 'report.shard');
+        const receipt = path.join(temp, 'report.receipt');
+        fs.writeFileSync(input, payload);
+        const reportPath = path.join(temp, 'report.json');
+        fs.writeFileSync(reportPath, stdout);
+        await execFileAsync(PG_BIN, ['pack-dynamic', '--opt-in', '--key', paths.keyPath,
+          '--in', input, '--out-shard', shard, '--out-receipt', receipt,
+          '--job-id', String(cycle), '--shard-id', String(seed)]);
+        const checked = JSON.parse((await execFileAsync(PG_BIN, ['verify', '--allow-self-signed',
+          '--shard', shard, '--receipt', receipt, '--in', reportPath])).stdout);
+        if (!checked.verified || checked.pk !== status.slh_pk || checked.report_sha3_256 !== digest)
+          throw new Error('dynamic receipt verification mismatch');
+        fs.unlinkSync(input);
+        fs.renameSync(temp, path.join(paths.receiptsDir, `dyn_${Date.now()}_c${cycle}_${digest.slice(0, 12)}`));
+        status.receipts_emitted++;
+      } finally {
+        fs.rmSync(temp, { recursive: true, force: true });
+      }
+    }
+    fs.writeFileSync(`${output}.tmp`, stdout, 'utf8');
+    fs.renameSync(`${output}.tmp`, output);
+  } catch (err) {
+    log(`cycle ${cycle} dynamic curriculum failed: ${err.message}`);
   }
 
   if (fs.existsSync(paths.fuzzPath)) {

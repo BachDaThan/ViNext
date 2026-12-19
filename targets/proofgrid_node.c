@@ -70,6 +70,7 @@ static void usage(void) {
         "  emit-demo    --out-dir <dir>\n"
         "  solve-shard  --opt-in --key <file> --in <shard> --out <receipt>\n"
         "  pack-evolve  --opt-in --key <file> --in <disc.bin> --out-shard <s.shard> --out-receipt <r.receipt> [--job-id <id>] [--shard-id <id>]\n"
+        "  pack-dynamic --opt-in --key <file> --in <dyn.bin> --out-shard <s.shard> --out-receipt <r.receipt>\n"
         "  verify       --shard <shard> --receipt <receipt> [--trust <trustfile>] [--allow-self-signed]\n"
         "  coordinator  --opt-in [--bind 127.0.0.1] --port <p> --trust <trust> --shard <s.shard> --out <r.receipt>\n"
         "  worker       --opt-in --connect <ip> --port <p> --key <file>\n"
@@ -196,6 +197,23 @@ int main(int argc, char **argv) {
                ph, job_id, shard_id, count, sizeof(r));
         return 0;
     }
+    if (strcmp(cmd, "pack-dynamic") == 0 && key_p && in_p && shard_p && rec_p) {
+        if (!opt_in) return 2;
+        slh_sk_t sk;
+        if (load_sk(&sk, key_p) != 0) return 1;
+        FILE *f = fopen(in_p, "rb");
+        if (!f) return 1;
+        uint8_t payload[PG_MAX_PAYLOAD + 1];
+        size_t len = fread(payload, 1, sizeof(payload), f);
+        int ok = !ferror(f) && len <= PG_MAX_PAYLOAD;
+        fclose(f);
+        pg_shard_t shard;
+        pg_receipt_t receipt;
+        if (!ok || pg_make_dynamic_shard(&shard, job_id, shard_id, payload, (uint32_t)len) != 0 ||
+            pg_solve_shard(&shard, &sk, &receipt) != PG_OK ||
+            pg_save_shard(&shard, shard_p) != 0 || pg_save_receipt(&receipt, rec_p) != 0) return 1;
+        return 0;
+    }
     if (strcmp(cmd, "verify") == 0 && shard_p && rec_p) {
         pg_trustlist_t t; pg_trust_init(&t);
         int has_trust = 0;
@@ -207,12 +225,24 @@ int main(int argc, char **argv) {
         pg_shard_t s; pg_receipt_t r;
         if (pg_load_shard(&s, shard_p) != 0 || pg_load_receipt(&r, rec_p) != 0) return 1;
         /* Only allow self-signed mode for deterministically re-verified PG_EVOLVE_DISCOVERY */
-        if (!has_trust && s.kind != PG_EVOLVE_DISCOVERY) {
+        if ((!has_trust && !allow_self) || (trust_p && !has_trust) ||
+            (!has_trust && s.kind != PG_EVOLVE_DISCOVERY && s.kind != PG_DYNAMIC_DISCOVERY)) {
             printf("{\"verified\":false,\"status\":\"TRUST_REQUIRED\",\"kind\":\"%s\",\"shard_id\":%u}\n",
                    pg_kind_str(s.kind), s.shard_id);
             return 1;
         }
         pg_status_t st = pg_verify_receipt(&s, &r, has_trust ? &t : NULL);
+        if (st == PG_OK && s.kind == PG_DYNAMIC_DISCOVERY && in_p) {
+            uint8_t report[16384], digest[32];
+            FILE *f = fopen(in_p, "rb");
+            if (!f) return 1;
+            size_t len = fread(report, 1, sizeof(report), f);
+            int ok = !ferror(f) && len < sizeof(report);
+            fclose(f);
+            if (!ok) return 1;
+            sha3_256(report, len, digest);
+            if (memcmp(digest, r.output + 8, 32) != 0) st = PG_ERR_INPUT_MISMATCH;
+        }
         char ph[65]; keccak_hex(r.worker_pk.raw, SLH_PK_BYTES, ph);
         printf("{\"verified\":%s,\"status\":\"%s\",\"scheme\":\"SLH-DSA-SHAKE-128f\",\"kind\":\"%s\","
                "\"job_id\":%u,\"shard_id\":%u,\"pk\":\"%s\",\"trusted_peer\":%s",
@@ -222,6 +252,11 @@ int main(int argc, char **argv) {
         if (st == PG_OK && s.kind == PG_EVOLVE_DISCOVERY) {
             printf(",\"discoveries\":");
             print_discoveries_json(r.output, r.output_len);
+        }
+        if (st == PG_OK && s.kind == PG_DYNAMIC_DISCOVERY) {
+            char digest[65];
+            keccak_hex(r.output + 8, 32, digest);
+            printf(",\"payload_version\":2,\"report_sha3_256\":\"%s\"", digest);
         }
         printf("}\n");
         return st == PG_OK ? 0 : 1;
