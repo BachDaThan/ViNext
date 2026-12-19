@@ -1,2 +1,5 @@
 gcc
 make
+nodejs
+git
+ca-certificates

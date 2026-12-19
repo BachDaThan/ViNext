@@ -1,5 +1,5 @@
 ---
-title: ViNext Space 2 - AEON CPU Lab
+title: ViNext Space 2 - Autonomous CPU Worker
 emoji: 🧪
 colorFrom: blue
 colorTo: indigo
@@ -9,16 +9,27 @@ app_file: app.py
 pinned: false
 ---
 
-# ViNext Space 2 — Gradio
+# ViNext Space 2 — Gradio autonomous worker
 
-Runs the real C ViNext AEON curriculum on demand, using **CPU only**. This is a
-Gradio deployment. CPU Basic is supported; on ZeroGPU the app registers an
-unused `@spaces.GPU` startup marker. The Submit callback is not decorated, never
-calls the marker, and runs the native CPU workload with GPU visibility disabled.
-Unlike Space 1, it does not run a daemon, push receipts, or need secrets.
+The Gradio app launches the **same ViNext daemon as Space 1** in the background
+and displays read-only status. It is not necessary to press a button to start
+an evolution cycle. The worker runs on CPU; the optional ZeroGPU startup marker
+is not called. Space sleep still suspends work.
 
-Deploy with the **Gradio bundle** from this repo, not just `app.py`: the C source
-and Makefile must be at the Space root too. See the root ViNext README for the
-bundle command. In an existing Space, replace root README and remove obsolete
-Docker entry files. On the App tab, press **Submit** with seed `42`; success
-returns JSON with `worker_id: 1`, `compute: CPU`, and `report.archive`.
+Deploy the **entire Gradio bundle**, not just `app.py`: the Makefile, daemon,
+`packages.txt`, and source directories must reach the root of Space 2. The
+platform installs native tools and the daemon binaries build on first startup.
+
+| Space setting | Purpose |
+| --- | --- |
+| `WORKER_ID` variable | Default `1`; must differ from Space 1. |
+| `WORKER_ROLE` variable | Default `balanced`; also `fast` or `deep`. |
+| `GH_TOKEN` secret | Required **only** to push signed receipts; use a token with Contents write to the target repository. Without it receipts are retained locally. |
+| `GH_REPO`, `GH_BRANCH` variables | Default `BachDaThan/ViNext`, `main`. |
+| `PROOFGRID_SEED` secret | Optional stable worker signing identity; keep secret. |
+| `STATE_DIR` variable | Defaults to `/tmp/vinext-space2` (not assumed durable across restarts). |
+
+Check logs for compilation, then the dashboard for `worker.id`, `cycle`,
+`receipts_emitted` and `receipts_pushed`. A push only occurs for an eligible fresh
+discovery according to the shared daemon policy. Keep this Space out of the
+Docker sync list `HF_SPACE_REPO`.
