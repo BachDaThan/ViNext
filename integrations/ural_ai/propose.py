@@ -29,21 +29,26 @@ def main():
     if len(sys.argv) != 2 or len(sys.argv[1]) > 4096:
         return 2
     key = os.environ.pop('VINEXT_URAL_GEMINI_KEY', '').strip()
-    if not key:
+    shared = os.environ.pop('VINEXT_URAL_SHARED_AI', '') == '1' and not key
+    if not key and not shared:
         return 2
-    # Never reuse the chatbot's provider key pool in this separate process.
-    for name in list(os.environ):
-        if name.startswith('GEMINI_API_KEY'):
-            del os.environ[name]
-    os.environ['GEMINI_API_KEY'] = key
+    if key:
+        for name in list(os.environ):
+            if name.startswith('GEMINI_API_KEY'):
+                del os.environ[name]
+        os.environ['GEMINI_API_KEY'] = key
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     try:
         # Ural can log provider diagnostics; keep those and secrets out of ViNext logs.
         with open(os.devnull, 'w', encoding='utf-8') as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
-            from ural_gemini_brain import call_gemini
-            result = call_gemini([{'role': 'user', 'content': sys.argv[1]}],
-                                 system_prompt='Return only the bounded task plan. Do not return commands, code or URLs.',
-                                 use_thinking=False, max_tokens=96, temperature=0.5)
+            system = 'Return only the bounded task plan. Do not return commands, code or URLs.'
+            if shared:
+                from ural_gemini_brain import call_free_brain_cascade
+                result = call_free_brain_cascade(sys.argv[1], system, history=None, is_hard_task=False)
+            else:
+                from ural_gemini_brain import call_gemini
+                result = call_gemini([{'role': 'user', 'content': sys.argv[1]}], system_prompt=system,
+                                     use_thinking=False, max_tokens=96, temperature=0.5)
     except Exception:
         return 1
     plan = validate(result)

@@ -51,7 +51,9 @@ export async function proposeOmniTask({ executable, model, grammar, seed, covera
     if (!path.isAbsolute(bridge)) throw new Error('OMNI bridge requires an absolute local path');
     await access(bridge, constants.X_OK);
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-      ['PATH', 'HOME', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'VINEXT_URAL_GEMINI_KEY'].includes(name)));
+      ['PATH', 'HOME', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'VINEXT_URAL_GEMINI_KEY', 'VINEXT_URAL_SHARED_AI'].includes(name) ||
+      (process.env.VINEXT_URAL_SHARED_AI === '1' && !process.env.VINEXT_URAL_GEMINI_KEY?.trim() &&
+        /^(?:GEMINI_API_KEY|GROQ_KEY|MISTRAL_KEY|CEREBRAS_KEY)[0-9]*$/.test(name))));
     const guidance = '\nOracle tools: graph checks reachability and minimality; utf8 checks shaped byte prefixes; ' +
       'protocol checks finite record layouts. Prior worker counters (not claims of novelty): ' + JSON.stringify(feedback ?? {});
     const { stdout } = await exec(bridge, [prompt + guidance], { env, timeout: 30000, maxBuffer: 4096 });

@@ -64,6 +64,7 @@ const INDEX_HTML = fs.readFileSync(path.join(HERE, 'index.html'));
 const startedAt = Date.now();
 let stopping = false;
 const cortexHistory = [];
+let lastBridgeCall = -Infinity;
 
 const status = {
   version: '8.0.0-vinext',
@@ -419,16 +420,20 @@ async function runCycle(cycle, paths, seenFps, harness) {
     attempts: 0, proposals: 0, verified_modules: 0, fallback_cycles: 0, last_ms: 0, last_result: 'disabled', repeated_plans: 0, verified_suites: 0,
   };
   const cortexEnabled = Boolean(process.env.OMNI_PROPOSAL_BRIDGE || (process.env.OMNI_BITNET_CLI && process.env.OMNI_BITNET_GGUF));
-  if (cortexEnabled) cortexMetrics.attempts++;
+  const bridgeCoolingDown = Boolean(process.env.OMNI_PROPOSAL_BRIDGE) && cortexStart - lastBridgeCall < 300000;
+  if (cortexEnabled && !bridgeCoolingDown) cortexMetrics.attempts++;
   try {
-    cortex = await proposeOmniTask({ executable: process.env.OMNI_BITNET_CLI,
-      model: process.env.OMNI_BITNET_GGUF, grammar: path.resolve(HERE, '../grammar/omni_plan.gbnf'), seed, coverage, history: cortexHistory,
-      bridge: process.env.OMNI_PROPOSAL_BRIDGE,
-      feedback: { cycle, verified_suites: cortexMetrics.verified_suites, repeated_plans: cortexMetrics.repeated_plans } });
+    if (!bridgeCoolingDown) {
+      if (process.env.OMNI_PROPOSAL_BRIDGE) lastBridgeCall = cortexStart;
+      cortex = await proposeOmniTask({ executable: process.env.OMNI_BITNET_CLI,
+        model: process.env.OMNI_BITNET_GGUF, grammar: path.resolve(HERE, '../grammar/omni_plan.gbnf'), seed, coverage, history: cortexHistory,
+        bridge: process.env.OMNI_PROPOSAL_BRIDGE,
+        feedback: { cycle, verified_suites: cortexMetrics.verified_suites, repeated_plans: cortexMetrics.repeated_plans } });
+    }
   } catch (err) {
     log(`cycle ${cycle} OMNI cortex unavailable (${err.code ?? err.name}); using C11 seeds`);
   }
-  cortexMetrics.last_ms = cortexEnabled ? Math.round(performance.now() - cortexStart) : 0;
+  cortexMetrics.last_ms = cortexEnabled && !bridgeCoolingDown ? Math.round(performance.now() - cortexStart) : 0;
   if (cortex && planRepeats(cortex, cortexHistory)) {
     cortexMetrics.repeated_plans++;
     cortex = null;
@@ -440,7 +445,7 @@ async function runCycle(cycle, paths, seenFps, harness) {
     cortexMetrics.last_result = 'proposed';
   } else if (cortexEnabled) {
     cortexMetrics.fallback_cycles++;
-    cortexMetrics.last_result = 'fallback';
+    cortexMetrics.last_result = bridgeCoolingDown ? 'cooldown' : 'fallback';
   }
   let passedStages = 0;
   const formats = { graph: 'Graph', utf8: 'UTF8', protocol: 'Protocol' };

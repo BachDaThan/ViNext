@@ -68,3 +68,21 @@ adapter. Output is parsed independently on both sides; only allowlisted
 execution, source changes, or PR generation is exposed to the model. Current
 repo guidance is a curated oracle catalog and convergence counters, not a
 full search of the repository by Ural's tools.
+
+### Reuse Ural's configured provider pool (optional)
+
+Instead of creating a dedicated key, leave `VINEXT_URAL_GEMINI_KEY` unset and set
+`VINEXT_URAL_SHARED_AI=1`. The worker calls Ural's existing
+`call_free_brain_cascade` with no chat history. Only the existing generation
+key families `GEMINI_API_KEY`, `GROQ_KEY`, `MISTRAL_KEY`, and `CEREBRAS_KEY` (base
+or numeric suffixes) are forwarded to that isolated adapter. A dedicated
+`VINEXT_URAL_GEMINI_KEY`, if set, takes precedence. No additional key rotation
+policy is added by ViNext. The worker starts at most one Ural proposal call
+per five minutes per daemon process, with a 30-second deadline; Ural's own
+cascade can make more than one provider request within that deadline. Quotas
+are still shared with chat and the two processes do not share in-memory quota
+tracking. Unset the opt-in if chat is affected.
+
+Search credentials and general sandbox tools are not forwarded. Model output
+remains a finite `domain:seed` plan; shell commands, source code and URLs are
+rejected. This is not unrestricted access to all Ural tools.
