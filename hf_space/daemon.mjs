@@ -64,6 +64,7 @@ const INDEX_HTML = fs.readFileSync(path.join(HERE, 'index.html'));
 const startedAt = Date.now();
 let stopping = false;
 const cortexHistory = [];
+const cortexOutcomes = [];
 let lastBridgeCall = -Infinity;
 
 const status = {
@@ -427,7 +428,7 @@ async function runCycle(cycle, paths, seenFps, harness) {
       if (process.env.OMNI_PROPOSAL_BRIDGE) lastBridgeCall = cortexStart;
       cortex = await proposeOmniTask({ executable: process.env.OMNI_BITNET_CLI,
         model: process.env.OMNI_BITNET_GGUF, grammar: path.resolve(HERE, '../grammar/omni_plan.gbnf'), seed, coverage, history: cortexHistory,
-        bridge: process.env.OMNI_PROPOSAL_BRIDGE,
+        bridge: process.env.OMNI_PROPOSAL_BRIDGE, outcomes: cortexOutcomes,
         feedback: { cycle, verified_suites: cortexMetrics.verified_suites, repeated_plans: cortexMetrics.repeated_plans } });
     }
   } catch (err) {
@@ -452,8 +453,9 @@ async function runCycle(cycle, paths, seenFps, harness) {
   const order = [...(cortex ?? []).map(stage => stage.domain), ...Object.keys(formats).filter(domain => !cortex?.some(stage => stage.domain === domain))];
   for (const domain of order) {
     const format = formats[domain];
+    const stage = cortex?.find(task => task.domain === domain);
+    let verified = false;
     try {
-      const stage = cortex?.find(task => task.domain === domain);
       const taskSeed = stage?.seed ?? seed;
       const { stdout } = await execFileAsync(EVOLVE_BIN, [`--omni-${domain}`, '--seed', String(taskSeed)],
         { maxBuffer: 16384 });
@@ -467,9 +469,15 @@ async function runCycle(cycle, paths, seenFps, harness) {
       fs.mkdirSync(outDir, { recursive: true });
       await distillOmniModule({ domain, report, compiler: CC_S2, pg: PG_BIN, key: paths.keyPath,
         expectedKey: status.slh_pk, outDir, name: `${domain}_${Date.now()}_c${cycle}` });
+      verified = true;
       if (stage) { cortexMetrics.verified_modules++; passedStages++; }
     } catch (err) {
       log(`cycle ${cycle} ${domain} forge failed: ${err.message}`);
+    } finally {
+      if (stage) {
+        cortexOutcomes.push({ domain, verified });
+        if (cortexOutcomes.length > 24) cortexOutcomes.shift();
+      }
     }
   }
 

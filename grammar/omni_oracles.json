@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "oracles": [
+    { "domain": "graph", "checks": "Bounded graph reachability and minimality via independent BFS.", "scope": "Small graph synthesis, not external network access." },
+    { "domain": "utf8", "checks": "Decoder validation over shaped byte prefixes including invalid encodings.", "scope": "Local finite byte sequences, not external files." },
+    { "domain": "protocol", "checks": "Finite two-field record layouts checked across the selected format domain.", "scope": "Local telemetry records, not live protocol traffic." }
+  ]
+}

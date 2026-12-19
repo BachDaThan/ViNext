@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
+import { loadOracleCatalog, summarizeOracleOutcomes } from './omni_context.mjs';
 
 const exec = promisify(execFile);
 
@@ -40,7 +41,7 @@ export function planRepeats(plan, history) {
   return plan.some(stage => history.some(previous => previous.domain === stage.domain && previous.seed === stage.seed));
 }
 
-export async function proposeOmniTask({ executable, model, grammar, seed, coverage = [], history = [], bridge, feedback }) {
+export async function proposeOmniTask({ executable, model, grammar, seed, coverage = [], history = [], bridge, feedback, outcomes = [] }) {
   if (!bridge && (!executable || !model)) return null;
   const prompt = 'Propose a suite of one to three distinct oracle tasks. Output only domain:seed separated by semicolons, ' +
     'for example graph:42;utf8:43. Domains: graph, utf8, protocol. Seeds are unsigned 32-bit integers. ' +
@@ -54,8 +55,10 @@ export async function proposeOmniTask({ executable, model, grammar, seed, covera
       ['PATH', 'HOME', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'VINEXT_URAL_GEMINI_KEY', 'VINEXT_URAL_SHARED_AI'].includes(name) ||
       (process.env.VINEXT_URAL_SHARED_AI === '1' && !process.env.VINEXT_URAL_GEMINI_KEY?.trim() &&
         /^(?:GEMINI_API_KEY|GROQ_KEY|MISTRAL_KEY|CEREBRAS_KEY)[0-9]*$/.test(name))));
-    const guidance = '\nOracle tools: graph checks reachability and minimality; utf8 checks shaped byte prefixes; ' +
-      'protocol checks finite record layouts. Prior worker counters (not claims of novelty): ' + JSON.stringify(feedback ?? {});
+    const catalog = await loadOracleCatalog();
+    const guidance = '\nRead-only oracle catalog: ' + JSON.stringify(catalog) +
+      '\nRecent model-selected oracle outcomes: ' + JSON.stringify(summarizeOracleOutcomes(outcomes)) +
+      '\nWorker counters (not novelty claims): ' + JSON.stringify(feedback ?? {});
     const { stdout } = await exec(bridge, [prompt + guidance], { env, timeout: 30000, maxBuffer: 4096 });
     return parseOmniPlan(stdout);
   }

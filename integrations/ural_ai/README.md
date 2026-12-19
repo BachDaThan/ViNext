@@ -86,3 +86,14 @@ tracking. Unset the opt-in if chat is affected.
 Search credentials and general sandbox tools are not forwarded. Model output
 remains a finite `domain:seed` plan; shell commands, source code and URLs are
 rejected. This is not unrestricted access to all Ural tools.
+
+### Read-only repository context and verification feedback
+
+The Ural prompt includes the versioned `grammar/omni_oracles.json` catalog
+shipped with ViNext and per-domain verified/failed totals from the last 24
+model-selected tasks in this worker process. The sidecar opens only that fixed
+catalog, with a bounded schema and byte count; the model cannot choose paths,
+URLs, or arbitrary search queries. The summary resets on restart and does not
+imply novelty. Proposed stages still go through the existing fixed-input
+ViNext oracles and module verification. No general web-search credentials or
+Ural command sandbox are needed for this integration.
