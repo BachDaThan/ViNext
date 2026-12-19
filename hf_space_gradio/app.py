@@ -51,6 +51,16 @@ class Worker:
         try:
             subprocess.run(['make', '-j2', *(f'build/{target}' for target in TARGETS)],
                            cwd=self.root, env=build_env, check=True, timeout=300)
+            if env.get('VINEXT_MODEL_BUCKET_MOUNT', '').strip() and not (
+                env.get('OMNI_BITNET_CLI') and env.get('OMNI_BITNET_GGUF')
+            ):
+                try:
+                    from cortex_setup import prepare
+                    self.state = 'preparing_local_model'
+                    env['OMNI_BITNET_CLI'], env['OMNI_BITNET_GGUF'] = prepare(self.root, env, build_env)
+                except Exception as exc:
+                    # Hub/network exceptions can contain URLs; never expose their text.
+                    print(f'[space2] Cortex setup failed ({type(exc).__name__}); using C11 proposals', flush=True)
             with self.lock:
                 if self.stopping.is_set():
                     return

@@ -58,3 +58,24 @@ attempts, successful proposals, verified modules, fallback cycles and the last
 latency. A verified module is not necessarily a new discovery. Compare runs
 with equivalent workloads and measure output per hour and coverage before
 raising model size. No model is bundled and live GGUF inference is unverified.
+
+### Automatically download and persist the default GGUF
+
+Attach a Hugging Face Storage Bucket **read/write** in Space 2 Settings, for
+example mount it at `/data/vinext`, then set the Space variable
+`VINEXT_MODEL_BUCKET_MOUNT=/data/vinext`. Do not enter the bucket ID or a web URL
+as the variable value. The Space runtime must really mount the bucket; a
+regular ephemeral directory is rejected. `HF_TOKEN` is read from Space Secrets
+when downloading the model from its original HF model repository. The token is
+not a replacement for attaching the private bucket and is not copied into files.
+
+The Space downloads one official Qwen 0.5B Q4_K_M GGUF to the mounted bucket
+under `models/vinext-cortex/<model-revision>/`. Restart reuses the local GGUF
+when present. The CPU-only `llama-cli` is built from pinned llama.cpp `b6500`
+in the Space's local `build/` directory, not executed from the bucket. First
+compile can take minutes; a full container rebuild can recompile it. The model
+still uses RAM while being read/inferred; only persistent storage replaces the
+need to re-download on restart. If provisioning fails, the worker logs the
+error type and continues without AI proposals. Providing both manual OMNI
+paths takes precedence over automatic setup. Do not mount the same writable
+model path to multiple concurrent provisioning instances unless already seeded.

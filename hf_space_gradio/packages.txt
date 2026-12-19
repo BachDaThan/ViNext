@@ -3,3 +3,5 @@ make
 nodejs
 git
 ca-certificates
+cmake
+g++
