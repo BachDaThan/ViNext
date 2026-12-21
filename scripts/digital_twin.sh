@@ -84,7 +84,7 @@ fi
 
 # 4. ESP32 (Xtensa) — Renode / qemu-system-xtensa + strict ESP-IDF v5 syntax check
 if bash tests/test_esp32_syntax.sh >/dev/null 2>&1; then
-  add_entry "esp32-idf-syntax" "xtensa" "gcc-stubs" "pass" "25/25 ESP-IDF v5 + Phantom TUs compiled 0 warnings"
+  add_entry "esp32-idf-syntax" "xtensa" "gcc-stubs" "pass" "27/27 ESP-IDF v5 + Phantom TUs compiled 0 warnings"
 else
   add_entry "esp32-idf-syntax" "xtensa" "gcc-stubs" "fail" "ESP-IDF syntax check failed"
   FAIL=1

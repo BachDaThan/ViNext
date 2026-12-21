@@ -15,6 +15,8 @@ idf_component_register(
         "../../../../compression/bitnet.c"
         "../../../../compression/entropy.c"
         "../../../../core/mem_defrag.c"
+        "../../../../core/omni_num.c"
+        "../../../../core/soma_interoception.c"
         "../../../../grammar/layout_flex.c"
         "../../../../graphics_physics/ntc.c"
         "../../../../graphics_physics/pino.c"
