@@ -59,6 +59,8 @@ static const char *const PHANTOM_SHARED_FILES[] = {
     "targets/tts_formant.h", "targets/tts_formant.c", "targets/audio_codec.h", "targets/audio_codec.c",
     "targets/net_tls.h", "targets/net_url.c", "targets/net_tls.c", "targets/targets.h", "targets/emit_backends.c",
     "core/mem_defrag.h", "core/mem_defrag.c",
+    "core/omni_num.h", "core/omni_num.c",
+    "core/soma_interoception.h", "core/soma_interoception.c", "core/world_sim.h",
     "ai_train/ai_train.h", "ai_train/hdc.c", "ai_train/hdc_memory.h", "ai_train/hdc_memory.c",
     "ai_train/kolmogorov_pager.h", "ai_train/kolmogorov_pager.c",
     "ai_train/seal_bitnet.h", "ai_train/seal_bitnet.c",
@@ -239,7 +241,7 @@ int main(int argc, char **argv) {
     snprintf(mf_path, sizeof(mf_path), "%s/build-manifest.json", out_dir);
     FILE *mf = fopen(mf_path, "wb");
     if (!mf) { perror("manifest"); return 1; }
-    fprintf(mf, "{\n  \"version\": \"8.0.0-vinext\",\n"
+    fprintf(mf, "{\n  \"version\": \"9.0.0-vinext\",\n"
                 "  \"architecture\": \"dual-edition-os-and-living-app\",\n"
                 "  \"futamura_cogen\": {\"name\":\"%s\",\"nodes_before\":%d,\"nodes_after\":%d,\"folded_branches\":%d},\n",
                 cogen_rep.name, cogen_rep.nodes_before, cogen_rep.nodes_after, cogen_rep.folded_branches);
@@ -332,7 +334,8 @@ int main(int argc, char **argv) {
             "ios_phantom_device.c", "ios_phantom_language.c", "ios_mem_defrag.c",
             "ios_hdc.c", "ios_hdc_memory.c", "ios_kolmogorov_pager.c", "ios_seal_bitnet.c",
             "ios_bitnet.c", "ios_entropy.c", "ios_layout_flex.c", "ios_ntc.c", "ios_pino.c", "ios_sdf.c", "ios_sdf_wasm.c",
-            "ios_sha3.c", "ios_caps_mtd_mfotl_tt.c", "ios_mfotl_media.c", "ios_crash_telemetry.c"
+            "ios_sha3.c", "ios_caps_mtd_mfotl_tt.c", "ios_mfotl_media.c", "ios_crash_telemetry.c",
+            "ios_omni_num.c", "ios_soma_interoception.c"
         };
         for (size_t i = 0; i < sizeof(i_f) / sizeof(i_f[0]); i++) {
             char src[540];
@@ -416,7 +419,8 @@ int main(int argc, char **argv) {
             "ios_phantom_device.c", "ios_phantom_language.c", "ios_mem_defrag.c",
             "ios_hdc.c", "ios_hdc_memory.c", "ios_kolmogorov_pager.c", "ios_seal_bitnet.c",
             "ios_bitnet.c", "ios_entropy.c", "ios_layout_flex.c", "ios_ntc.c", "ios_pino.c", "ios_sdf.c", "ios_sdf_wasm.c",
-            "ios_sha3.c", "ios_caps_mtd_mfotl_tt.c", "ios_mfotl_media.c", "ios_crash_telemetry.c"
+            "ios_sha3.c", "ios_caps_mtd_mfotl_tt.c", "ios_mfotl_media.c", "ios_crash_telemetry.c",
+            "ios_omni_num.c", "ios_soma_interoception.c"
         };
         for (size_t i = 0; i < sizeof(lif) / sizeof(lif[0]); i++) {
             snprintf(src, sizeof(src), "targets/mobile/ios/%s", lif[i]);
@@ -431,7 +435,7 @@ int main(int argc, char **argv) {
             "  \"os_edition\": %u,\n"
             "  \"edition_abi\": \"0x%08x\",\n"
             "  \"feature_mask\": \"0x%x\",\n"
-            "  \"version\": \"8.0.0-vinext\",\n"
+            "  \"version\": \"9.0.0-vinext\",\n"
             "  \"invasive_memory_access\": false,\n"
             "  \"anti_cheat_safe\": true,\n"
             "  \"modules\": [\n"
@@ -486,7 +490,7 @@ int main(int argc, char **argv) {
             copy_file("core/std.vn", dst, 0);
         }
         snprintf(dst, sizeof(dst), "%s/shell-meta.json", ota_shell);
-        const char *sm = "{\"shell_version\":\"8.0.0\",\"core_hot_swappable\":true,"
+        const char *sm = "{\"shell_version\":\"9.0.0\",\"core_hot_swappable\":true,"
                          "\"signature\":\"SLH-DSA-SHAKE-128f\",\"rollback\":\"HERACLES-HFCL\"}\n";
         write_buf(dst, sm, strlen(sm));
         fprintf(mf, "%s    {\"platform\":\"living-app-ota\",\"dir\":\"ota\","
@@ -534,7 +538,7 @@ int main(int argc, char **argv) {
         if (have_iso || have_arm64) {
             char em[1024];
             snprintf(em, sizeof(em),
-                     "{\n  \"edition\": 1,\n  \"product\": \"ViNext-OS\",\n  \"version\": \"8.0.0-vinext-os\",\n"
+                     "{\n  \"edition\": 1,\n  \"product\": \"ViNext-OS\",\n  \"version\": \"9.0.0-vinext-os\",\n"
                      "  \"libc\": 0,\n  \"boot_shell\": \"phantom_launcher\",\n"
                      "  \"x64_iso_bytes\": %zu,\n  \"x64_iso_sha3\": \"%s\",\n"
                      "  \"arm64_img_bytes\": %zu,\n  \"arm64_img_sha3\": \"%s\"\n}\n",

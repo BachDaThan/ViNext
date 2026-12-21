@@ -23,6 +23,8 @@ add_library(vinext SHARED
     ${VINEXT_ROOT}/security/mfotl_media.c
     ${VINEXT_ROOT}/security/crash_telemetry.c
     ${VINEXT_ROOT}/core/mem_defrag.c
+    ${VINEXT_ROOT}/core/omni_num.c
+    ${VINEXT_ROOT}/core/soma_interoception.c
     ${VINEXT_ROOT}/compression/entropy.c
     ${VINEXT_ROOT}/targets/phantom_launcher.c
     ${VINEXT_ROOT}/targets/phantom_voice.c

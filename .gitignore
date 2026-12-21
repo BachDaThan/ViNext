@@ -17,3 +17,6 @@ __pycache__/
 node_modules/
 
 .vinext/
+
+# v9.0 skill bundle ships the tiny SDF engine explicitly
+!.agents/skills/vinext-omni/bundle/sdf_engine.wasm

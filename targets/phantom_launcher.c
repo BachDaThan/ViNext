@@ -1,5 +1,7 @@
 #include "phantom_launcher.h"
 #include "../compression/compression.h"
+#include "../core/omni_num.h"
+#include "../core/soma_interoception.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -788,4 +790,72 @@ size_t ph_voice_spatialize_world(audio_spatializer_t *spatializer,
     if (screen_x > 1.0f) screen_x = 1.0f;
     return audio_spatialize_binaural(spatializer, mono, frames, screen_x, depth,
                                      stereo_out, stereo_capacity);
+}
+
+/* ---------------------------------------------------------------------------
+ * v9.0 clipboard / notification NUM-3 + SOMA-PULSE decode (OMNI-BRIDGE)
+ * ------------------------------------------------------------------------ */
+
+ph_clip_kind_t ph_clipboard_classify(const char *text) {
+    if (!text) return PH_CLIP_EMPTY;
+    const char *p = text;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+    if (*p == '\0') return PH_CLIP_EMPTY;
+    if (strncmp(p, "http://", 7) == 0 || strncmp(p, "https://", 8) == 0)
+        return PH_CLIP_URL;
+    on_code_t oc;
+    if (on_decode(p, &oc) == 0) return PH_CLIP_NUM3;
+    soma_vec_t sv;
+    if (soma_pulse_decode(p, &sv) == 0) return PH_CLIP_SOMA;
+    return PH_CLIP_TEXT;
+}
+
+static int ph_clip_decode_common(const char *text, ph_clip_info_t *out) {
+    if (!out) return -1;
+    memset(out, 0, sizeof(*out));
+    if (!text) { out->kind = PH_CLIP_EMPTY; return -1; }
+    const char *p = text;
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+
+    on_code_t oc;
+    if (on_decode(p, &oc) == 0) {
+        out->kind = PH_CLIP_NUM3;
+        out->domain = oc.domain;
+        out->concept = oc.concept;
+        out->structure = oc.structure;
+        out->param = oc.param;
+        out->tokens_est = on_est_tokens(strlen(p));
+        /* full wire -> T1 handle; header-only -> also T1 (no payload) */
+        out->tier = 1;
+        return 0;
+    }
+    soma_vec_t sv;
+    if (soma_pulse_decode(p, &sv) == 0) {
+        out->kind = PH_CLIP_SOMA;
+        out->soph = sv.soph;
+        out->temp_centi = sv.temp_centi;
+        out->energy_permille = sv.energy_permille;
+        out->heart_bpm = sv.heart_bpm;
+        out->pressure_mmhg = sv.pressure_mmhg;
+        out->frag_permille = sv.frag_permille;
+        out->battery_permille = sv.battery_permille;
+        out->tokens_est = on_est_tokens(strlen(p));
+        out->tier = 1;
+        return 0;
+    }
+    if (strncmp(p, "http://", 7) == 0 || strncmp(p, "https://", 8) == 0) {
+        out->kind = PH_CLIP_URL;
+        return -1;
+    }
+    if (*p == '\0') { out->kind = PH_CLIP_EMPTY; return -1; }
+    out->kind = PH_CLIP_TEXT;
+    return -1;
+}
+
+int ph_clipboard_decode(const char *text, ph_clip_info_t *out) {
+    return ph_clip_decode_common(text, out);
+}
+
+int ph_notification_decode(const char *text, ph_clip_info_t *out) {
+    return ph_clip_decode_common(text, out);
 }

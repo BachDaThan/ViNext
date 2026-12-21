@@ -927,6 +927,14 @@ class PhantomLauncherActivity : Activity(), SensorEventListener {
     private fun analyzeLanguageRoute() {
         val text = languageText.text.toString()
         if (!runtimeReady || text.isBlank()) { toast("Enter text and make sure the C11 runtime is ready"); return }
+        // v9.0 OMNI-BRIDGE: a NUM-3 / SOMA-PULSE wire pasted from the clipboard
+        // decodes locally through the C11 codec (0 LLM tokens) instead of going
+        // through language routing; non-wire text falls through unchanged.
+        val wire = try { ViNextBridge.nativeDecodeClipboard(text) } catch (_: Throwable) { null }
+        if (wire != null) {
+            languageRouteStatus.text = "Wire decoded · $wire"
+            return
+        }
         backgroundExecutor.execute {
             val route = try { ViNextBridge.nativeLanguageRoute(text) } catch (_: Throwable) { null }
             runOnUiThread {

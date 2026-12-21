@@ -82,7 +82,7 @@ int audio_write_wav(const char *path, const int16_t *pcm, size_t frames,
 }
 
 static void usage(void) {
-    fprintf(stderr, "ViNext Phantom Launcher 8.0.0\n"
+    fprintf(stderr, "ViNext Phantom Launcher 9.0.0\n"
                     "Usage: vinext.exe status\n"
                     "       vinext.exe tts --text <UTF-8> --out <UTF-8-path.wav> [--f0 138] [--speed 1.0]\n");
 }
@@ -104,7 +104,7 @@ static int run_cli(int argc, char **argv) {
         return 2;
     }
     if (strcmp(argv[1], "status") == 0 && argc == 2) {
-        puts("{\"product\":\"ViNext Phantom Launcher\",\"version\":\"8.0.0\",\"edition\":\"2-launcher\",\"os\":\"windows\",\"tts\":\"offline-formant\"}");
+        puts("{\"product\":\"ViNext Phantom Launcher\",\"version\":\"9.0.0\",\"edition\":\"2-launcher\",\"os\":\"windows\",\"tts\":\"offline-formant\"}");
         return 0;
     }
     if (strcmp(argv[1], "tts") == 0) {

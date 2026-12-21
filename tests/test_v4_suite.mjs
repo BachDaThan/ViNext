@@ -168,7 +168,7 @@ hàm main() {
   const rpc = (method, params = {}) => new Promise((res) => { const id = mid++; pending.set(id, res); proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); });
   try {
     const init = await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'v4', version: '4' } });
-    assert.equal(init.result.serverInfo.version, '8.0.0');
+    assert.equal(init.result.serverInfo.version, '9.0.0');
     const tl = await rpc('tools/list');
     assert.ok(tl.result.tools.length >= 12);
 
@@ -204,7 +204,7 @@ hàm main() {
   assert.equal(vres.ok, true);
   // Check tamper fails
   const badCard = path.join(tmp, 'bad_agent.json');
-  fs.writeFileSync(badCard, fs.readFileSync(path.join(ROOT, 'mcp/agent.json'), 'utf8').replace('8.0.0', '9.9.9'));
+  fs.writeFileSync(badCard, fs.readFileSync(path.join(ROOT, 'mcp/agent.json'), 'utf8').replace('9.0.0', '9.9.9'));
   let tamperRejected = false;
   try { execFileSync(V4, ['verify-file', pkHex, badCard, path.join(ROOT, 'mcp/agent.json.slhsig')], { stdio: 'pipe' }); }
   catch { tamperRejected = true; }

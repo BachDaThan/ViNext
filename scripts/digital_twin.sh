@@ -27,8 +27,8 @@ FAIL=0
 # 1. Native x86_64 self-hosted compiler + example
 if [ -x build/genesis_compiler ] && [ -x build/vinext_assistant ]; then
   if build/genesis_compiler examples/v2_showcase_vi.vn -o build/dt_vi_x64 && build/dt_vi_x64 >/dev/null && \
-     build/vinext_assistant status | grep -q '"8.0.0"'; then
-    add_entry "x86_64-native" "x86_64" "native" "pass" "genesis_compiler + v2_showcase_vi + assistant 8.0.0"
+     build/vinext_assistant status | grep -q '"9.0.0"'; then
+    add_entry "x86_64-native" "x86_64" "native" "pass" "genesis_compiler + v2_showcase_vi + assistant 9.0.0"
   else
     add_entry "x86_64-native" "x86_64" "native" "fail" "native execution failed"
     FAIL=1
@@ -138,5 +138,5 @@ else
   add_entry "vinext-os-arm64-qemu" "arm64" "qemu-sys-a64" "skipped_unavailable" "qemu-system-aarch64 or build/os/ViNext-OS-arm64.img absent"
 fi
 
-printf '{"version":"8.0.0-vinext","targets":[%s]}\n' "$ENTRIES" > "$OUT"
+printf '{"version":"9.0.0-vinext","targets":[%s]}\n' "$ENTRIES" > "$OUT"
 exit "$FAIL"

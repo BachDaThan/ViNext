@@ -1,0 +1,24 @@
+# ViNext v9.0 OMNI-SYNTHESIS — NUM-3 wire grammar (llama.cpp GBNF)
+# ---------------------------------------------------------------------------
+# Constrained decoding for clustered decimal coordinate strings:
+#   [Domain].[Concept].[Structure].[Param].[Checksum][~LLL.NNN.d1.d2....dN]
+# Every cluster is 1-3 decimal digits = exactly 1 token on GPT o200k,
+# Claude, Gemini, DeepSeek and Qwen tokenizers, so local models emit
+# arithmetic with 0% format errors when sampling under this grammar.
+#
+# Ranges enforced here:  domain 0..15, concept/structure/param 000..999,
+# payload length LLL 001..999, cluster count NNN 001..999, cluster 000..999.
+# The two-digit checksum KK is a chained Verhoeff double check over every
+# decimal digit of the wire; GBNF cannot recompute it, so consumers must
+# additionally call on_verify() (core/omni_num.c) which fails closed.
+
+root    ::= header payload?
+
+header  ::= domain "." cluster "." cluster "." cluster "." checksum
+domain  ::= [0-9] | "1" [0-5]
+checksum::= [0-9] [0-9]
+
+payload ::= "~" len3 "." cnt3 "." cluster ( "." cluster )*
+len3    ::= [0-9] [0-9] [0-9]   # payload byte length 001..999 (000 = header-only)
+cnt3    ::= [0-9] [0-9] [0-9]   # number of base-1000 clusters
+cluster ::= [0-9] [0-9] [0-9]   # one base-1000 digit 000..999

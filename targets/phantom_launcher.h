@@ -293,4 +293,39 @@ size_t ph_voice_spatialize_world(audio_spatializer_t *spatializer,
                                  int viewport_height, int16_t *stereo_out,
                                  size_t stereo_capacity);
 
+/* ---------------------------------------------------------------------------
+ * v9.0 OMNI-BRIDGE — clipboard / notification triage for the Phantom Launcher.
+ * Classifies clipboard or system-notification text and decodes NUM-3 wires
+ * (core/omni_num.c) and SOMA-PULSE wires (core/soma_interoception.c) locally,
+ * with zero network and zero LLM tokens.
+ * ------------------------------------------------------------------------ */
+typedef enum {
+    PH_CLIP_EMPTY   = 0,   /* blank / whitespace only */
+    PH_CLIP_NUM3    = 1,   /* valid NUM-3 wire (Verhoeff verified) */
+    PH_CLIP_SOMA    = 2,   /* valid SOMA-PULSE wire (mod-10 verified) */
+    PH_CLIP_URL     = 3,   /* http(s)://... */
+    PH_CLIP_TEXT    = 4    /* anything else: pass through untouched */
+} ph_clip_kind_t;
+
+typedef struct {
+    ph_clip_kind_t kind;
+    /* NUM-3 fields (kind == PH_CLIP_NUM3) */
+    int domain, concept, structure, param;
+    uint64_t tokens_est;   /* wire token estimate for the decoded payload */
+    int tier;              /* hyper_router tier that would serve this wire */
+    /* SOMA-PULSE fields (kind == PH_CLIP_SOMA) */
+    int soph, temp_centi, energy_permille, heart_bpm,
+        pressure_mmhg, frag_permille, battery_permille;
+} ph_clip_info_t;
+
+/* Cheap first-pass classification (no decode). Never fails: unknown -> TEXT. */
+ph_clip_kind_t ph_clipboard_classify(const char *text);
+
+/* Full decode of clipboard or notification text. Returns 0 when a NUM-3 or
+ * SOMA-PULSE wire was decoded into *out, -1 otherwise (out->kind still set).
+ * Both channels share one codec; ph_notification_decode exists so the
+ * notification path stays explicitly auditable. */
+int ph_clipboard_decode(const char *text, ph_clip_info_t *out);
+int ph_notification_decode(const char *text, ph_clip_info_t *out);
+
 #endif

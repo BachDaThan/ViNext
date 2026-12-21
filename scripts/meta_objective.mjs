@@ -70,7 +70,7 @@ const EVENT_TO_AXIS = {
 
 export function loadTelemetry(filePath = DEFAULT_TELEMETRY_PATH) {
   const base = {
-    version: '8.0.0-vinext',
+    version: '9.0.0-vinext',
     local_only: true,
     pii_collected: false,
     updated_at: new Date().toISOString(),
@@ -123,7 +123,7 @@ export function computeFitnessWeights(telemetry, { floor = 0.05, prior = 2.0 } =
   weights[topAxis] = Number((weights[topAxis] + (1.0 - wSum)).toFixed(4));
   const entropy = -Object.values(weights).reduce((acc, p) => acc + (p > 0 ? p * Math.log2(p) : 0), 0);
   return {
-    version: '8.0.0-vinext',
+    version: '9.0.0-vinext',
     local_only: true,
     total_events: telemetry?.total_events || 0,
     floor,

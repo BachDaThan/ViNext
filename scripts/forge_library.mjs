@@ -412,7 +412,7 @@ export function forgeAll({ sign = true, injectBugDemo = false, outPath = path.jo
   }
 
   const report = {
-    version: '8.0.0-vinext',
+    version: '9.0.0-vinext',
     timestamp: new Date().toISOString(),
     forged_count: results.length,
     total_cases: totalCases,
@@ -748,7 +748,7 @@ export function forgeDrivers({ sign = true, injectBugDemo = false, outPath = pat
   }
   const cp99 = Number((1 - Math.pow(0.01, 1 / Math.max(1, totalCases))).toFixed(6));
   const report = {
-    version: '8.0.0-vinext',
+    version: '9.0.0-vinext',
     timestamp: new Date().toISOString(),
     spdx_firewall: 'strict_permissive_only',
     gpl_probe_rejected: !checkSpdxFirewall('GPL-3.0-only').allowed,

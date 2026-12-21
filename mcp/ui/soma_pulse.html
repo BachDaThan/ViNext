@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>SOMA-PULSE Monitor (MCP App)</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font: 14px/1.5 ui-monospace, monospace; background: #14100f; color: #ffe6d5; margin: 0; padding: 16px; }
+  h1 { font-size: 15px; color: #ffb072; margin: 0 0 12px; }
+  .pulse { font-size: 26px; letter-spacing: 1px; color: #ffd9b8; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  .cell { background: #1f1715; border: 1px solid #3a2b26; border-radius: 6px; padding: 8px; }
+  .cell b { display: block; color: #ffb072; font-size: 11px; text-transform: uppercase; }
+</style>
+<h1>SOMA-PULSE — 10 kHz interoception</h1>
+<div class="pulse" id="wire">S.TTT.EEE.HHH.PPP.FFF.BBB.D</div>
+<div class="grid" id="grid"></div>
+<script>
+// MCP App surface for vinext_soma_pulse results (_meta["vinext/ui"] = ui://vinext/soma-pulse).
+window.addEventListener('message', (e) => {
+  const d = e && e.data && typeof e.data === 'object' ? e.data : null;
+  if (!d || !d.vinext) return;
+  const v = d.vinext;
+  if (v.wire) document.getElementById('wire').textContent = v.wire;
+  const cells = [
+    ['SOPH', v.soph], ['temp', (v.temp_centi / 100).toFixed(2) + ' C'],
+    ['energy', v.energy_permille + ' ‰'], ['heart', v.heart_bpm + ' bpm'],
+    ['pressure', v.pressure_mmhg + ' mmHg'], ['fragmentation', v.frag_permille + ' ‰'],
+    ['battery', v.battery_permille + ' ‰'], ['free energy', v.free_energy ?? '—'],
+  ];
+  const g = document.getElementById('grid');
+  g.textContent = '';
+  for (const [k, val] of cells) {
+    const div = document.createElement('div');
+    div.className = 'cell';
+    const b = document.createElement('b'); b.textContent = k;
+    const s = document.createElement('span'); s.textContent = String(val);
+    div.append(b, s); g.append(div);
+  }
+});
+</script>
+</html>
