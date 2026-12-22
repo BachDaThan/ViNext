@@ -16,6 +16,15 @@
  * detached) holds the144 LEGENDARY seeds —6 for each of the24 grand
  * domains (23 named fields + the dynamic11..255 field as domain #24).
  *
+ * DGM >=3 approaches compared for lazy expansion:
+ *   1. pure splitmix64 fold of the seed (CHOSEN): zero stored bytes,
+ *      bit-identical in C and mjs (uint64 wrap),13 ns measured;
+ *   2. seed -> PRNG stream -> per-field draws: rejected — stream
+ *      position becomes part of the contract, so inserting one field
+ *      shifts every downstream value and breaks the pinned crystal;
+ *   3. seed -> lookup table of144 rows: rejected — that IS the crystal;
+ *      the lazy path must work with0 bytes present.
+ *
  * Derivation contract (identical on both sides — sea_legendary_seed for the
  * crystal, sea_splitmix64 as the shared finalizer):
  *   domain      = seed % 24

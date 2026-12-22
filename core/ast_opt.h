@@ -26,6 +26,18 @@
  *      alone is not enough to ship a rule.
  * A rule that fails either check never fires (returns 0) — no exceptions.
  *
+ * DGM >=3 approaches compared for the rewrite engine:
+ *   1. postfix window peephole + dual proof (CHOSEN): O(n) scans, every
+ *      candidate proven by numerical AND egraph agreement before firing —
+ *      zero unproven rewrites, cheap on <=64-token expressions;
+ *   2. tree-pattern rewriter over a parsed AST: rejected — a second tree
+ *      representation plus a re-printer must stay in lockstep with the
+ *      proof_dag RPN dialect, and all nine rules are local windows anyway
+ *      (no extra rule coverage on the measured corpus);
+ *   3. egraph-saturation-only with cheapest extraction: rejected —
+ *      extraction ties do not deterministically minimize TOKEN count, so
+ *      the BPE gate would measure noise instead of real savings.
+ *
  * The nine shipped rules (all three methods agree on each):
  *   R1 add_id_right : X 0 +  -> X
  *   R2 add_id_left  : 0 X +  -> X

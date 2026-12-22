@@ -26,6 +26,16 @@
  *                          (ev_civitas reallocations counter)
  *   - Reputation ledger  : per-agent contributions, monotone, leaderboard
  *
+ * DGM >=3 approaches compared for the mitosis genome:
+ *   1. fold parent genome + discipline features through
+ *      dgm_behavior_signature, keep first16 B (CHOSEN): real HDC
+ *      geometry (similar disciplines -> near genomes, hamming usable);
+ *   2. pure hash (splitmix over names): rejected — no HDC geometry, the
+ *      holographic-similarity claim would be decorative;
+ *   3. full2048-bit genome per agent: rejected —160 B x64 agents blows
+ *      the population budget for a key only ever compared at16-byte
+ *      granularity.
+ *
  * Constitutional MFOTL: laws are DATA-DRIVEN (thresholds fitted from the
  * observed round), enacted into soc_law_t records, then re-verified every
  * round —8 laws minimum,0 violations tolerated.

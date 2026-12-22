@@ -66,6 +66,16 @@
  * caught pre-trial and repelled. Worlds below the threshold ship such
  * attacks; the conformal layer then records hard_failures > 0 and the
  * branch is ELIMINATED in the winner election (dead branches never gate).
+ *
+ * DGM >=3 approaches compared for worldline isolation:
+ *   1. constants+counters per world with ONE shared arena/QD/lexicon
+ *      (CHOSEN): fits the <=64 KB scratch discipline — worlds alternate
+ *      through the same arena using scoped scratch staging per trial;
+ *   2. a full gc_arena_t per world: rejected — the QD archive alone is
+ *      ~130 KB, x4 worlds busts static RAM by an order of magnitude;
+ *   3. process-level worlds (fork/exec): rejected — no fork exists in
+ *      the freestanding core and the wormhole would need a wire protocol
+ *      instead of direct struct merges.
  */
 #define GC_WORLDS           4u
 
