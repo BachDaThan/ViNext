@@ -114,12 +114,12 @@ try {
 try {
   for (const f of ['AGENTS.md', 'STATUS.md', 'README.md']) {
     const t = read(f);
-    assert.ok(/v10\.0/.test(t), `${f} lacks v10.0`);
+    assert.ok(/v10\.1/.test(t), `${f} lacks v10.1`);
   }
   const ag = read('AGENTS.md');
   assert.ok(ag.includes('GWP-1.0') && ag.includes('GENESIS-HERMES'));
   const llms = read('llms.txt');
-  assert.ok(/^# ViNext v10\.0 OMNI-SYNTHESIS/m.test(llms), 'llms H1 v10.0');
+  assert.ok(/^# ViNext v10\.1 OMNI-SYNTHESIS/m.test(llms), 'llms H1 v10.1');
   assert.ok(llms.includes('GWP-1.0'), 'llms GWP-1.0');
   ok('[*] docs carry v10.0 + GWP-1.0 + GENESIS-HERMES (AGENTS/STATUS/README/llms)');
 } catch (e) { bad(`[*] docs: ${e.message}`); }
@@ -127,8 +127,8 @@ try {
 /* ---------------- agent.json re-signed for v10.0 --------------------- */
 try {
   const card = JSON.parse(read('mcp/agent.json'));
-  assert.equal(card.version, '10.0.0', 'card version');
-  assert.ok(/v10\.0/.test(card.tagline), 'card tagline');
+  assert.equal(card.version, '10.1.0', 'card version');
+  assert.ok(/v10\.1/.test(card.tagline), 'card tagline');
   const pk = read('mcp/agent.json.pk').trim();
   const v = JSON.parse(execFileSync(V4,
     ['verify-file', pk, path.join(ROOT, 'mcp/agent.json'),
@@ -144,7 +144,7 @@ try {
       { stdio: 'pipe' });
   } catch { rejected = true; }
   assert.ok(rejected, 'tampered card must be rejected');
-  ok('[*] agent.json v10.0.0 SLH-verified + tamper rejected');
+  ok('[*] agent.json v10.1.0 SLH-verified + tamper rejected');
 } catch (e) { bad(`[*] agent.json: ${e.message}`); }
 
 /* ---------------- capsule budgets (P1) -------------------------------- */

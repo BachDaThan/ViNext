@@ -1,4 +1,4 @@
-# AGENTS.md — Hiến Pháp Chỉ Huy Dự Án INFINITE-GENESIS (ViNext v10.0 OMNI-SYNTHESIS)
+# AGENTS.md — Hiến Pháp Chỉ Huy Dự Án INFINITE-GENESIS (ViNext v10.1 OMNI-SYNTHESIS)
 
 ## 1. Quy tắc bất di dịch
 - Bắt buộc đọc toàn bộ `ARCHITECTURE_MASTER.md` trước khi viết mã. Tuyệt đối không lược bỏ bất kỳ trụ cột nào trong 23 trụ cột công nghệ.
@@ -28,6 +28,36 @@
 ## 3. Tiêu chuẩn kiểm chứng bắt buộc
 1. Mọi thay đổi mã nguồn phải vượt qua kiểm chứng toán học và kiểm tra kích thước nhị phân (đảm bảo thiết bị RAM < 1MB chạy được).
 2. Mọi gói dữ liệu nhận từ mạng lưới tính toán bên ngoài bắt buộc phải kèm bằng chứng xác thực ZK-Proof / SMT hợp lệ trước khi hợp nhất.
+
+## Mở rộng trong ViNext v10.1 — GENESIS-COSMOS (4 hạng mục, anti-laziness)
+
+1. **Kỷ luật bộ nhớ + sandbox tự cấp**: một scratch arena tĩnh **64 KB**
+   (`core/scratch_arena.{h,c}`, canary + scope) dùng chung cho E-Graph,
+   Bi-Temporal KG, Category Functor, GWP-1.0, GENESIS-COSMOS; dữ liệu lớn
+   (truyện 1.000 chương, trang 4 KB) đẩy ra FlashDB v2 (`hdcmem_*`) +
+   Kolmogorov Pager cửa sổ payload **≤8 KB** (`tests/test_v10_ooc.c`).
+   `/tmp/tools` tự cấp qua `scripts/provision_tools.sh`: **zig 0.17.1**
+   (PyPI) → PE32+ thật `native_pe:1`; **wasmtime-py 51** chạy WASM thật;
+   qemu-user bị chặn redirect GitHub → `skipped_unavailable` (không tính pass).
+2. **Bốn hợp chất late-2026**: Meta-Harness **EVOLVE-BLOCK** (2 marker
+   `<!-- EVOLVE-BLOCK -->` trong SKILL.md + bandit `hyper_router_block_*`
+   + `scripts/evolve_block.mjs`); **AND-OR Proof-DAG**
+   (`core/proof_dag.{h,c}` → mint `pd_*` band 940..949); **Session TokCom
+   + C-GRiD** (`core/tokcom.{h,c}`); **EvoPathBench** (`core/evopath.{h,c}`
+   audit từng bước EG+SMT+MFOTL, digest `chain_sha8`).
+3. **GENESIS-COSMOS** (`core/genesis_cosmos.{h,c}`,
+   `scripts/genesis_cosmos.mjs`): 5 vai (Proposer/Solver/Toolsmith/
+   Adversary/Judge) trên CIVITAS 65.536 credit; 14 lĩnh vực (13 đặt tên +
+   carrier zero-shot 40 tình huống → miền 11..255), ≥10 ngôn ngữ + slang;
+   **240 public + 80 hidden holdout** (holdout chỉ sinh ra SAU khi 4 gate
+   xanh, ≤3 vòng, `process.exit(1)` nếu hụt): (a) conformal hard=0
+   & R̂_CRC≤0.01 & CP₉₉≤0.01, (b) MemSiz<1.048.576 B & genesis_compiler
+   ≤131.072 B, (c) BPE thật o200k/cl100k ≥80%, (d) ≥12 skill + ≥10 miền
+   + QD-Score +20% so với vòng khởi tạo.
+4. **Báo cáo**: bảng 3 cột Before(v10.0)-vs-After(v10.1) trong
+   `build/v10_cosmos_benchmark.json`; tests: `tests/test_v101_core.c`
+   (41 checks, gồm regression “poison tự biện” 14/14),
+   `tests/test_v10_ooc.c` (19), `tests/test_v101_suite.mjs` (12).
 
 ## Mở rộng trong ViNext v10.0 — OMNI-SYNTHESIS GWP-1.0 (6 trụ cột, số đo sandbox)
 

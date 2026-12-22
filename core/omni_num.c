@@ -545,3 +545,92 @@ on_tier_t hyper_router_route(hyper_router_t *r, const on_request_t *req, on_rout
     r->t3_hits++;
     return ON_T3_CREATIVE;
 }
+
+/* ---------------------------------------------------- EVOLVE-BLOCK ----- */
+static on_block_t *block_find(hyper_router_t *r, const char *id) {
+    if (!r || !id) return NULL;
+    for (uint8_t i = 0; i < r->n_blocks; i++)
+        if (strncmp(r->blocks[i].id, id, ON_BLOCK_ID_MAX) == 0)
+            return &r->blocks[i];
+    return NULL;
+}
+
+static const on_block_t *block_find_c(const hyper_router_t *r,
+                                      const char *id) {
+    if (!r || !id) return NULL;
+    for (uint8_t i = 0; i < r->n_blocks; i++)
+        if (strncmp(r->blocks[i].id, id, ON_BLOCK_ID_MAX) == 0)
+            return &r->blocks[i];
+    return NULL;
+}
+
+int hyper_router_block_add(hyper_router_t *r, const char *id,
+                           uint8_t n_strat, uint8_t epsilon_pct) {
+    if (!r || !id || !id[0] || strlen(id) >= ON_BLOCK_ID_MAX) return -1;
+    if (n_strat < 2u || n_strat > ON_STRAT_MAX) return -2;
+    if (epsilon_pct > 100u) return -3;
+    if (block_find(r, id)) return 0;                /* idempotent */
+    if (r->n_blocks >= ON_BLOCK_MAX) return -4;
+    on_block_t *b = &r->blocks[r->n_blocks++];
+    memset(b, 0, sizeof(*b));
+    snprintf(b->id, sizeof(b->id), "%s", id);
+    b->n_strat = n_strat;
+    b->epsilon_pct = epsilon_pct;
+    b->active = 0;
+    return 0;
+}
+
+static uint8_t block_best_strat(const on_block_t *b) {
+    /* Laplace-smoothed rate; ties keep the incumbent (fail-closed). */
+    uint8_t best = b->active;
+    double best_rate = -1.0;
+    for (uint8_t s = 0; s < b->n_strat; s++) {
+        uint32_t n = (uint32_t)b->ok[s] + b->fail[s] + 1u;
+        double rate = ((double)b->ok[s] + 1.0) / (double)n;
+        if (rate > best_rate + 1e-9) { best_rate = rate; best = s; }
+    }
+    return best;
+}
+
+int hyper_router_block_best(const hyper_router_t *r, const char *id,
+                            uint8_t *strat_out) {
+    if (!strat_out) return -1;
+    const on_block_t *b = block_find_c(r, id);
+    if (!b) return -2;
+    *strat_out = block_best_strat(b);
+    return 0;
+}
+
+int hyper_router_block_active(const hyper_router_t *r, const char *id,
+                              uint8_t *strat_out) {
+    if (!strat_out) return -1;
+    const on_block_t *b = block_find_c(r, id);
+    if (!b) return -2;
+    *strat_out = b->active;
+    return 0;
+}
+
+int hyper_router_block_observe(hyper_router_t *r, const char *id,
+                               uint8_t strat, int ok, uint64_t rng) {
+    on_block_t *b = block_find(r, id);
+    if (!b) return -2;
+    if (strat >= b->n_strat) return -3;
+    if (ok) { if (b->ok[strat] < UINT16_MAX) b->ok[strat]++; }
+    else    { if (b->fail[strat] < UINT16_MAX) b->fail[strat]++; }
+    /* epsilon-greedy re-selection */
+    if (b->epsilon_pct > 0u && (rng % 100u) < b->epsilon_pct) {
+        /* explore: round-robin over strategies (deterministic cursor) */
+        for (uint8_t k = 0; k < b->n_strat; k++) {
+            uint8_t cand = (uint8_t)((b->round_robin + k) % b->n_strat);
+            uint32_t n = (uint32_t)b->ok[cand] + b->fail[cand];
+            if (n == 0u || cand != b->active) {
+                b->active = cand;
+                b->round_robin = (uint8_t)((cand + 1u) % b->n_strat);
+                return 0;
+            }
+        }
+        return 0;
+    }
+    b->active = block_best_strat(b);                /* exploit */
+    return 0;
+}

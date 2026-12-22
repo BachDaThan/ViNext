@@ -16,6 +16,33 @@ Ngôn ngữ lập trình **tự biên dịch chính mình (self-hosted, 0 LLVM/G
 - **Android Phantom Launcher (Edition 2):** `targets/mobile/android/{PhantomLauncherActivity.kt,ViNextBridge.kt,vinext_jni.c,AndroidManifest.xml}` cung cấp UI native cho app discovery/launch qua launcher intents được giới hạn trong `<queries>` (không `QUERY_ALL_PACKAGES`, root hay process/memory inspection), routing ngôn ngữ đã hiệu chuẩn, enumeration phrasebook 18 mục, app locks/dubbing, Klatt TTS và mix đồng thời 4 role (3 text channels + original PCM đã match), HDC/session memory, microphone chỉ sau thao tác/permission rõ ràng, VAD trạng thái, governor recommendations và viewport SDF. Unknown speaker/phrase vẫn fail-closed; raw microphone PCM chỉ ở bộ đệm tạm trong RAM, FlashDB giữ fingerprint chứ không giữ mẫu âm thanh.
 - **Phát hành Launcher đa nền tảng:** CI biên dịch launcher Windows x64 native (status + offline TTS), kiểm tra PE machine type và chỉ đóng gói khi PE thật được nhúng vào APE; APK là bước bắt buộc, `versionCode` release tăng theo GitHub Actions run, Android Build Tools `35.0.0` được pin để kiểm tra zipalign 16 KB, NDK `26.3.11579264` được pin đồng nhất với Gradle, gói ABI `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, kiểm tra chữ ký APK cùng tương thích trang nhớ Android 16 KB. Release bắt buộc bốn GitHub Secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` và biến `ANDROID_RELEASE_CERT_SHA256` để giữ signer lâu dài. Chỉ bản kiểm thử mới được dùng khóa tạm; file Windows PE hiện chưa ký Authenticode. Release run `50295104320` (commit `7379fc1`) đã tạo APK `1,725,961 B`, `versionCode 600049`, ký và xác minh thành công bằng khóa fallback một-run; vì run này không có bốn signing secret persistent, APK đó không thể cập nhật đè qua signer khác.
 
+## Mới trong ViNext v10.1 — GENESIS-COSMOS (Tự tiến hóa qua nền kinh tế)
+
+- **5 vai đồng tiến hóa** (Proposer/Solver/Toolsmith/Adversary/Judge) trên
+  GENESIS-CIVITAS **65.536 credit** (bất biến bảo toàn qua `ev_civitas_move`);
+  **14 lĩnh vực** (Toán-Logic … Nông nghiệp-IoT + carrier zero-shot với
+  **40 tình huống mới** sinh miền động **11..255**), **≥10 ngôn ngữ + slang**,
+  **240 bài public + 80 bài hidden** — hidden chỉ được sinh ra **SAU** khi 4
+  cổng xanh, tối đa **3 vòng tinh luyện**, thiếu là `exit 1` (bắt buộc chạy tiếp).
+- **4 cổng (đo thật, không tính skip là pass):** (a) conformal `hard=0`,
+  `R̂_CRC ≤ 0.01`, `CP₉₉ ≤ 0.01`; (b) `MemSiz < 1.048.576 B` +
+  `genesis_compiler ≤ 131.072 B`; (c) **BPE thật** o200k/cl100k **≥80%**
+  (đo `gpt-tokenizer` trên corpus verbose → wire); (d) **Infinite-Creativity:
+  ≥12 skill NUM-3 mới + ≥10 miền động + QD-Score +20%** so với vòng khởi tạo.
+- **Kỷ luật bộ nhớ:** một scratch arena tĩnh **64 KB** (canary + scope) dùng
+  chung; truyện **1.000 chương** + trang **4 KB** đẩy ra FlashDB v2 +
+  Kolmogorov Pager cửa sổ payload **≤8 KB**.
+- **Bốn hợp chất late-2026:** EVOLVE-BLOCK meta-harness (marker trong
+  SKILL.md + bandit đọc trace lỗi), AND-OR Proof-DAG (mint `pd_*`),
+  Session-TokCom + C-GRiD (thông báo ~10 token), EvoPathBench (audit từng
+  bước EG+SMT+MFOTL chống score-gaming).
+- **Sandbox tự cấp `/tmp/tools`:** zig **0.17.1** (PyPI) → **PE32+ thật**
+  (`native_pe:1`), wasmtime-py **51** chạy WASM thật; qemu-user bị chặn
+  redirect → **`skipped_unavailable`** trung thực.
+- Chạy: `node scripts/genesis_cosmos.mjs` (gate) ·
+  `node tests/test_v101_suite.mjs` · `./build/test_v101_core` ·
+  `./build/test_v10_ooc` · bảng Before/After: `build/v10_cosmos_benchmark.json`.
+
 ## Nâng cấp v9.1 — VINEXT-OMNI-CAPSULE (Đóng gói Offline & Sandbox,4 hạng mục)
 
 - **`vinext_omni.component.wasm` — **48,673 B (<150 KB,0 import)**: NUM-3 + SOMA-PULSE +32 OMNI-LEXICON seeds + SLH-DSA-SHAKE-128f verify chạy trong sandbox ChatGPT/Claude/E2B/Node/Wasmtime (WebAssembly.validate ✓, selfcheck index1,794 B). Dùng `scripts/build_omni_wasm.sh` (zig qua PyPI) để tái tạo; CI dùng artefact committed.
