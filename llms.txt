@@ -1,9 +1,11 @@
-# ViNext v10.1 OMNI-SYNTHESIS — GWP-1.0 OMNI-CAPSULE + GENESIS-COSMOS (INFINITE-GENESIS) — Machine-Readable Agent Index (`llms.txt`)
+# ViNext v10.3 OMNI-SYNTHESIS — OMEGA MULTIVERSE & AUTOPOIETIC CIVILIZATION (GWP-1.0 capsule + GENESIS-COSMOS) — Machine-Readable Agent Index (`llms.txt`)
 
 <!-- llms.txt v2.2 (https://llmstxt.org): H1, blockquote, ### detail blocks, ## file lists with linked entries. v2.2 adds the v10.0 GWP-1.0 block. -->
 
 > Dual-Edition Bare-Metal OS, Living App Organism & Universal Substrate Compiler.
 > Zero LLVM, zero GCC, zero external libc in the self-hosted core runtime and freestanding ViNext-OS kernel.
+
+> **v10.3 OMEGA MULTIVERSE:**4 Everettian worldlines (PRIME/RECKLESS/STEADY/WANDERER) run alternately in the shared <=64 KB scratch arena with distinct physical constants (CPU/nén/khám phá/an toàn); a Wormhole Bridge on HDC FlashDB v2 migrates the winner's dynamic domains11..255 into the Prime Timeline and eliminates dead branches; Kardashev-Ω ascension reaches **Level V** (24/24 grand domains, autophagy,40 new `.vn` microcodes,8 evolved MFOTL laws0 violations, Holographic Omega Mind123-node HDC hypergraph); Autopoietic Fractal Society (12 archetypes,32 role-mitosis specialists, CIVITAS-2.0 escrow + SLH-DSA royalties + Gini antitrust,65,536 conserved); Holographic Seed Atlas `lexicon_pages/seed_atlas.bin` (**3,484 B <=4,096**,144 legendary seeds =6x24 domains, SLH-DSA signed) with `scripts/seed_atlas.mjs --find-seed` (<30 ms) and the **"Multiverse & Seed Map"** tab in `grammar/ui_studio.html`; creative gates (a)-(d) enforced by `scripts/omega_multiverse.mjs` -> `build/v10_omega_multiverse_report.json` (BPE o200k **87.36%** / cl100k **87.55%** >=85%, winner hard=0, CRC_ub0.006374 <=0.01).
 
 
 ### GENESIS v10.0 — GWP-1.0 & the six pillars

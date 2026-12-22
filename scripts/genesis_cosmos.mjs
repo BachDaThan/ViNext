@@ -43,6 +43,7 @@ function buildArena() {
     'core/smt.c', 'core/dgm_archive.c', 'ai_train/omni_lexicon.c',
     'ai_train/hdc.c', 'ai_train/hdc_memory.c', 'ai_train/hdc_snapshot.c',
     'security/sha3.c', 'security/pq_sig.c', 'security/mfotl_media.c',
+    'core/society.c', 'core/seed_atlas.c', 'core/ast_opt.c',
   ];
   const stale = !fs.existsSync(BIN) ||
     src.some((f) => fs.statSync(path.join(ROOT, f)).mtimeMs >

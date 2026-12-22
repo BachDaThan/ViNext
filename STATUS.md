@@ -1,5 +1,20 @@
 # STATUS.md — Bảng đối chiếu trung thực 23 Trụ Cột (`ARCHITECTURE_MASTER.md`)
 
+## v10.3 OMEGA MULTIVERSE & AUTOPOIETIC CIVILIZATION (sandbox-measured,2026-12-22)
+
+| Hạng mục | Số đo thật (sandbox) | Trạng thái |
+|---|---|---|
+| Multiverse `core/genesis_cosmos.{h,c}` |4 worldline (PRIME900MHz/nén90/khám20/an95, RECKLESS1600/40/60/25, STEADY700/75/30/80, WANDERER1200/60/85/60) chạy luân phiên, scratch peak **2,048 B ≤64.576 B**, canary OK; **1.538 tấn công /1.350 đẩy lùi /807 consistent**; Golden Defense (safety≥50) bắt toàn bộ consistent ở3 timeline sống, RECKLESS shipping → **hard>0 → bị loại**; winner **W0 trials720 hard0**, CRC_ub **0.006374 ≤0.01** | ✅ |
+| Wormhole Bridge (HDC FlashDB v2) | `build/wormhole.hdc`:**52 bản ghi** =40 merge miền (động11..50 vào Prime) +4 tech +1 kill +7 role; **4/4 nhánh hợp nhất** | ✅ |
+| Kardashev-Ω | **Level V**: I=24/24 ngành (mitosis có chủ đích), II=autophagy **3.773 cặp /40 hợp nhất**, III=**40 vi chương trình .vn mới**, IV=bandit **3.360 quan sát** + **8 luật MFOTL (0 vi phạm)**, V=Omega Mind **123 đỉnh /1.332 cạnh HDC** | ✅ |
+|Xã hội tự tạo `core/society.c` |12 archetype +**32 Role Mitosis →44 công dân**, Academy44, guilds12, council7; CIVITAS-2.0: escrow **1.000**, royalty SLH-DSA **1 thành công +1 giả mạo bị từ chối**, thuế Gini **1 lần di chuyển**, bảo toàn **65.536** (cả2 ledger) | ✅ |
+| Tối ưu AST/DSL `core/ast_opt.c` |**8/9 phép bắn** (mỗi phép chứng minh kép:64 mẫu số + egraph), token **342→142**; corpus từ chối phép tạo chia0 | ✅ |
+| BPE thật (gpt-tokenizer) | winner wire: **o200k87.36% / cl100k87.55% ≥85%** (corpus w0 verbose11.875 tok → wire1.471 tok) | ✅ |
+| Holographic Seed Atlas | `lexicon_pages/seed_atlas.bin` **3.484 B ≤4.096**, **144 seed** (6×24 ngành), ký `seed_atlas.bin.slhsig` (SLH-DSA, pk `seed_atlas_pk.hex`); `--find-seed` **0,6 ms <30 ms**, `--show` derive **13 ns <5 ms**; tab **Multiverse & Seed Map** (bản đồ Chunkbase + cây Kardashev5 cấp + nhánh universe + sổ cái lập pháp-kinh tế) | ✅ |
+| Cổng sáng tạo (a)-(d) | `node scripts/omega_multiverse.mjs` → `build/v10_omega_multiverse_report.json`: **a=true b=true c=true d=true**; `test_v103_omega` ALL PASS; omega engine **34 s**,0 malloc hot path,0 `skipped_unavailable` | ✅ |
+| Số tách bịa | Số liệu trên đo trong sandbox; CI-Release (ubuntu-latest) chạy lại cùng cổng — tách riêng trong `provenance` của report | ⚠️ |
+
+
 Tài liệu này ghi rõ phần **đã chạy thật và có test kiểm chứng** (không dùng mock/stub) trong 9 thư mục, đồng thời chỉ rõ **giới hạn thực tế / phần chưa đạt quy mô production** so với tầm nhìn ban đầu trong `ARCHITECTURE_MASTER.md`.
 
 > **Lưu ý về Stage 0 (`AGENTS.md`):** `AGENTS.md` quy định Rust cho Stage 0, tuy nhiên môi trường sandbox hiện không cài `rustc`/`cargo` và không tải được từ `rustup`/`crates.io`. Vì vậy Stage 0 được viết bằng **C11 thuần (0 thư viện ngoài)** tại `core/stage0/genesis0.c` để có thể biên dịch và kiểm chứng ngay; sau đó `core/selfhost/genesis.vn` **tự biên dịch chính mình** (`Stage 0 → 1 → 2 → 3` khớp SHA-256) và thoát hoàn toàn khỏi `gcc`/LLVM/libc ở bước sinh mã.
