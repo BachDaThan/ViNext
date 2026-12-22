@@ -8,8 +8,10 @@
 #include "targets.h"
 #ifndef ESP_PLATFORM
 #include "net_tls.h"
+#ifndef _WIN32
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 #endif
 #include <ctype.h>
 #include <math.h>

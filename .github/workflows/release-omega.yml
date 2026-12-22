@@ -34,40 +34,62 @@ jobs:
       - name: Install cross-compilers (ARMv7 + ARM64 + MinGW PE32+) & QEMU
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc-arm-linux-gnueabihf libc6-armhf-cross gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64 qemu-system-x86 qemu-system-arm zip
+          sudo apt-get install -y -qq gcc-arm-linux-gnueabihf libc6-armhf-cross gcc-aarch64-linux-gnu gcc-mingw-w64-x86-64 qemu-system-x86 qemu-system-arm zip wine64
 
-      - name: Build & verify ViNext v8.0 Genesis-Reality core & OS images
+      - name: "B1 build tools + self-host bootstrap verify"
         run: |
           chmod +x vinext
           make -j2 build/genesis_stage0 build/genesis_compiler build/vinext_assistant build/vinext_pack build/vinext_v4_tool build/vinext_omega build/vinext_v8 build/sdf_engine.wasm
           bash tests/verify_bootstrap.sh
           ./build/vinext_omega selftest
           ./build/vinext_v8 selftest
+
+      - name: "B2 firmware + ViNext-OS images"
+        run: |
           make -C targets/firmware/phicomm_r1 ARCH=armhf OUT="$(pwd)/build/vinext-r1-armhf"
           make -C core/os_kernel clean all
-          x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -municode -static-libgcc -Itargets \
+
+      - name: "B3 MinGW Windows launcher PE32+"
+        run: |
+          x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -D__USE_MINGW_ANSI_STDIO=1 -municode -static-libgcc -Itargets \
             targets/vinext_windows_launcher.c targets/tts_formant.c -lm -o build/vinext_win_x64.exe
           x86_64-w64-mingw32-objdump -f build/vinext_win_x64.exe | grep -q 'pei-x86-64'
           if x86_64-w64-mingw32-objdump -p build/vinext_win_x64.exe | grep -Eiq 'DLL Name: (libgcc|libwinpthread|libstdc\+\+)'; then
             echo 'Windows launcher imports a MinGW runtime DLL instead of linking it statically.' >&2
             exit 1
           fi
+
+      - name: "B4 OMNI capsule linux payload + MinGW PE32+"
+        run: |
           # v9.1 VINEXT-OMNI-CAPSULE: linux payload + REAL MinGW PE32+ (no stub)
           make -j2 build/offline_delta build/vinext_omni_capsule build/dist/vinext-omni-capsule.com
-          x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror \
+          # capture compiler diagnostics into annotations (job logs are not readable from all clients)
+          if ! MWOUT=$(x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror -D__USE_MINGW_ANSI_STDIO=1 \
             -ffunction-sections -fdata-sections -I. \
             targets/omni_capsule_tool.c build/capsule_data.c core/omni_num.c \
             core/soma_interoception.c ai_train/omni_lexicon.c security/mfotl_media.c \
             ai_train/hdc_memory.c core/egraph.c core/smt.c ai_train/hdc.c \
             security/sha3.c security/pq_sig.c graphics_physics/sdf.c \
             targets/tts_formant.c targets/audio_codec.c \
-            -Wl,--gc-sections -lm -s -o build/vinext_omni_capsule.exe
-          x86_64-w64-mingw32-objdump -f build/vinext_omni_capsule.exe | grep -q 'pei-x86-64'
-          if x86_64-w64-mingw32-objdump -p build/vinext_omni_capsule.exe | grep -Eiq 'DLL Name: (libgcc|libwinpthread|libstdc\+\+)'; then
-            echo 'capsule PE imports a MinGW runtime DLL instead of linking it statically.' >&2
+            targets/emit_backends.c targets/net_url.c \
+            -Wl,--gc-sections -lm -s -o build/vinext_omni_capsule.exe 2>&1); then
+            echo "$MWOUT" | head -50 | sed 's/^/::error:: /'
             exit 1
           fi
-          build/vinext_omni_capsule.exe selftest
+          if ! x86_64-w64-mingw32-objdump -f build/vinext_omni_capsule.exe | grep -q 'pei-x86-64'; then
+            echo "::error::capsule .exe is not pei-x86-64"
+            exit 1
+          fi
+          if x86_64-w64-mingw32-objdump -p build/vinext_omni_capsule.exe | grep -Eiq 'DLL Name: (libgcc|libwinpthread|libstdc\+\+)'; then
+            echo '::error::capsule PE imports a MinGW runtime DLL instead of linking it statically.'
+            exit 1
+          fi
+
+      - name: "B5 capsule .exe selftest (wine64)"
+        run: WINEDEBUG=-all wine64 build/vinext_omni_capsule.exe selftest
+
+      - name: "B6 digital twin release gates (qemu x64+arm64 must PASS)"
+        run: |
           bash scripts/digital_twin.sh --out build/digital_twin_release.json
           node -e '
             const d = JSON.parse(require("fs").readFileSync("build/digital_twin_release.json","utf8"));
@@ -171,7 +193,12 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: bash scripts/build_android_launcher.sh build/dist_rel/launcher/android build/release_assets/vinext-phantom-launcher.apk
+        run: |
+          node -e 'const e=process.env; console.log(`::notice::android signing inputs present: cert_pin=${!!e.ANDROID_RELEASE_CERT_SHA256} keystore=${!!e.ANDROID_KEYSTORE_BASE64} keystore_pass=${!!e.ANDROID_KEYSTORE_PASSWORD} alias=${!!e.ANDROID_KEY_ALIAS} key_pass=${!!e.ANDROID_KEY_PASSWORD}`)'
+          if ! OUT=$(bash scripts/build_android_launcher.sh build/dist_rel/launcher/android build/release_assets/vinext-phantom-launcher.apk 2>&1); then
+            echo "$OUT" | tail -60 | sed -E 's/[A-Za-z0-9+/]{160,}=[A-Za-z0-9+/]*/[REDACTED]/g' | sed 's/^/::error:: /'
+            exit 1
+          fi
 
       - name: Generate SHA-256 checksums + FIPS 205 SLH-DSA signature
         run: |
@@ -188,6 +215,7 @@ jobs:
             --box build/release_assets/SHA256SUMS.txt.slhsig
 
       - name: Publish or overwrite fixed GitHub Release tag 'latest'
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           ANDROID_SIGNING_MODE: ${{ steps.android_apk.outputs.signing_mode }}

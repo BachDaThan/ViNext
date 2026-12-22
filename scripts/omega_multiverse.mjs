@@ -230,9 +230,13 @@ function main() {
     } else {
       html = html.replace(FACTIONS_END_PLACEHOLDER, hlmBlock);
     }
-    fs.writeFileSync(uiPath, html);
+    /* v10.5 rule: tests never mutate committed artifacts — the injected
+     * copy (fresh FACTIONS/HLM timings) goes to build/, the committed
+     * grammar/ui_studio.html stays the frozen release snapshot. */
+    const buildUi = path.join(ROOT, 'build', 'ui_studio.html');
+    fs.writeFileSync(buildUi, html);
   }
-  const uiHtml = fs.readFileSync(path.join(ROOT, 'grammar', 'ui_studio.html'),
+  const uiHtml = fs.readFileSync(path.join(ROOT, 'build', 'ui_studio.html'),
     'utf8');
   const uiChecks = {
     tab_button: uiHtml.includes('btnMultiverse') &&

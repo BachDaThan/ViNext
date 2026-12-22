@@ -54,8 +54,8 @@ static int cmd_verify(void) {
     long t0 = now_us();
     int ok = ol_verify_index(&g_lx, capsule_pk, capsule_sig);
     long us = now_us() - t0;
-    printf("{\"ok\":%d,\"verify_us\":%ld,\"entries\":%zu,\"scheme\":\"SLH-DSA-SHAKE-128f\"}\n",
-           ok ? 1 : 0, us, g_lx.count);
+    printf("{\"ok\":%d,\"verify_us\":%ld,\"entries\":%u,\"scheme\":\"SLH-DSA-SHAKE-128f\"}\n",
+           ok ? 1 : 0, us, (unsigned)g_lx.count);
     return ok ? 0 : 1;
 }
 
@@ -98,9 +98,9 @@ static int cmd_selftest(void) {
         if (g_lx.entries[i].alive && strcmp(g_lx.entries[i].term, "code_ast") == 0) { lex = (int)i; break; }
 
     int ok = vok && num3 && tamper_rejected && soma && lex >= 0;
-    printf("{\"ok\":%d,\"verify_us\":%ld,\"entries\":%zu,\"num3\":%d,"
+    printf("{\"ok\":%d,\"verify_us\":%ld,\"entries\":%u,\"num3\":%d,"
            "\"tamper_rejected\":%d,\"soma\":%d,\"lexicon_lookup\":%d}\n",
-           ok, verify_us, g_lx.count, num3, tamper_rejected, soma, lex);
+           ok, verify_us, (unsigned)g_lx.count, num3, tamper_rejected, soma, lex);
     return ok ? 0 : 1;
 }
 
@@ -110,9 +110,9 @@ static int cmd_decode(const char *kind, const char *wire) {
         memset(&c, 0, sizeof(c));
         if (on_decode(wire, &c) != 0) { printf("{\"ok\":0,\"codec\":\"num3\"}\n"); return 1; }
         printf("{\"ok\":1,\"codec\":\"num3\",\"domain\":%u,\"concept\":%u,"
-               "\"structure\":%u,\"param\":%u,\"payload_len\":%zu}\n",
+               "\"structure\":%u,\"param\":%u,\"payload_len\":%u}\n",
                (unsigned)c.domain, (unsigned)c.concept, (unsigned)c.structure,
-               (unsigned)c.param, c.payload_len);
+               (unsigned)c.param, (unsigned)c.payload_len);
         return 0;
     }
     if (strcmp(kind, "soma") == 0) {

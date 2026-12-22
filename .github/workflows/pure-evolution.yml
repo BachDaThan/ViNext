@@ -49,6 +49,9 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Install test-time npm deps (real BPE for GENESIS-COSMOS gate c)
+        run: npm install --no-save --no-audit --no-fund gpt-tokenizer@4.1.2
+
       - name: Build Stage 0, Self-Host Bootstrap, evolve_engine & proofgrid_node
         run: |
           make all
