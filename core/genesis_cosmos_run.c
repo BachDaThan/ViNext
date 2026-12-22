@@ -75,7 +75,7 @@ int main(int argc, char **argv) {
         return 7;
     }
 
-    char report[2048];
+    char report[16384];   /* base report + full inventory roster */
     int w = gc_report_json(&arena, report, sizeof(report));
     if (w < 0) return 8;
     if (out) {

@@ -6,6 +6,7 @@
 #include "omni_num.h"
 #include "../security/security.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -536,6 +537,16 @@ void gc_invent(gc_arena_t *a, uint32_t *skills_out, uint32_t *domains_out) {
 }
 
 /* -------------------------------------------------------------- report - */
+static int jcat(char *out, size_t cap, int off, const char *fmt, ...) {
+    if (off < 0 || (size_t)off >= cap) return -1;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(out + off, cap - (size_t)off, fmt, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)off + (size_t)n >= cap) return -1;
+    return off + n;
+}
+
 int gc_report_json(const gc_arena_t *a, char *out, size_t cap) {
     if (!a || !out || cap < 64u) return -1;
     /* CRC fields first: conformal_gate.mjs --world schema */
@@ -546,7 +557,8 @@ int gc_report_json(const gc_arena_t *a, char *out, size_t cap) {
         "\"skills_minted\":%u,\"domains_added\":%u,"
         "\"tools_forged\":%u,\"public_ran\":%u,\"holdout_ran\":%u,"
         "\"qd_baseline\":%.6f,\"qd_now\":%.6f,"
-        "\"credits\":%u,\"transfers\":%u}}",
+        "\"credits\":%u,\"transfers\":%u}",   /* close cosmos; root stays
+                                               open for the inventory */
         a->trials, a->hard_failures, a->loss_sum,
         a->attacks, a->attacks_repelled,
         a->skills_minted, a->domains_added,
@@ -557,5 +569,60 @@ int gc_report_json(const gc_arena_t *a, char *out, size_t cap) {
         a->civ.balance[EV_JUDGES] + a->civ.balance[EV_MINERS] +
         a->civ.balance[EV_ESCROW],
         a->civ.transfers);
-    return (w > 0 && (size_t)w < cap) ? w : -1;
+    if (w < 0) return -1;
+
+    /* ---- inventory: exact roster behind the (d) gate counts ----------
+     * skills = terms minted by gc_invent this run (gc_*, concepts
+     * 900..913); domains = df_ingest roots (dom_zs*, ids 11..255,
+     * allocated ascending from DF_DOMAIN_MIN). Both are deterministic
+     * given the run seed, and asserted against the gate counters. */
+    int o = w;
+    o = jcat(out, cap, o, ",\"inventory\":{\"skills\":[");
+    if (o < 0) return -1;
+    int ns = 0;
+    if (a->lx) {
+        for (size_t i = 0; i < a->lx->count && ns < 64; i++) {
+            const ol_entry_t *e = &a->lx->entries[i];
+            if (strncmp(e->term, "gc_", 3) != 0) continue;
+            o = jcat(out, cap, o,
+                     "%s{\"term\":\"%s\",\"domain\":%u,\"concept\":%u,"
+                     "\"layer\":%u,\"gloss\":\"%s\","
+                     "\"formula_rpn\":\"%s\"}",
+                     ns ? "," : "", e->term, (unsigned)e->domain,
+                     (unsigned)e->concept, (unsigned)e->layer, e->gloss,
+                     e->rpn);
+            if (o < 0) return -1;
+            ns++;
+        }
+    }
+    o = jcat(out, cap, o, "],\"domains\":[");
+    if (o < 0) return -1;
+    int nd = 0;
+    if (a->lx) {
+        for (size_t i = 0; i < a->lx->count && nd < 128; i++) {
+            const ol_entry_t *e = &a->lx->entries[i];
+            if (e->domain < DF_DOMAIN_MIN) continue;   /* uint8_t <= 255 */
+            if (strncmp(e->term, "dom_", 4) != 0) continue;
+            unsigned situ = 0;
+            if (sscanf(e->term, "dom_zs%u", &situ) != 1) situ = 0;
+            const df_spec_t *sp = (situ < GC_ZERO_SHOT)
+                ? &a->specs[situ] : NULL;
+            o = jcat(out, cap, o,
+                     "%s{\"domain\":%u,\"term\":\"%s\","
+                     "\"situation\":%u,\"states\":%u,"
+                     "\"transitions\":%u,\"terminal_mask\":%u,"
+                     "\"gloss\":\"%s\"}",
+                     nd ? "," : "", (unsigned)e->domain, e->term,
+                     situ, sp ? (unsigned)sp->n_states : 0u,
+                     sp ? (unsigned)sp->n_trans : 0u,
+                     sp ? (unsigned)sp->terminal : 0u, e->gloss);
+            if (o < 0) return -1;
+            nd++;
+        }
+    }
+    o = jcat(out, cap, o,
+             "],\"skills_count\":%d,\"domains_count\":%d}", ns, nd);
+    o = jcat(out, cap, o, "}");                    /* close root */
+    if (o < 0) return -1;
+    return o;
 }
