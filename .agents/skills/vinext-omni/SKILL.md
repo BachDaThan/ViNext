@@ -1,7 +1,7 @@
 ---
 name: vinext-omni
 description: ViNext v9.0 OMNI-SYNTHESIS zero-server toolkit — lossless NUM-3 token codec, OMNI-LEXICON mint/autophagy, SOMA-PULSE interoception wires, DEI/QD admission gates. Use when routing text without LLM tokens, decoding `D.CCC.SSS.PPP.KK` or `S.TTT...` wires, or inspecting a ViNext repo.
-version: 9.1.0
+version: 10.1.0
 license: Apache-2.0
 ---
 
@@ -21,6 +21,7 @@ Everything below runs from a plain checkout with Node ≥18 or the bundled APE.
 - `vinext_omni_seed.v9l` + `root_pk.hex` + `root_sig.slhsig` — Kolmogorov-HDC
   lexicon tail for offline fail-closed verification.
 
+<!-- EVOLVE-BLOCK id=capsule_dispatch params={"epsilon":20,"preferred":"native","fallback":"wasm"} -->
 ## v9.1 capsule dispatch (env-adaptive, zero-config)
 
 ```sh
@@ -37,6 +38,7 @@ Everything below runs from a plain checkout with Node ≥18 or the bundled APE.
    (Node ≥18; Wasmtime-compatible module, Core Wasm 1.0 / WASI 0.3 hosts).
    Fail-closed: any tamper of lexicon/signature returns non-zero.
 
+<!-- /EVOLVE-BLOCK -->
 ## Wire formats (the two contracts you must not guess)
 
 - **NUM-3**: `D.CCC.SSS.PPP.KK` — domain `0..15`, concept/structure/param `000..999`,
@@ -55,7 +57,12 @@ make test                      # full C11 suite (NUM-3, lexicon, DEI, SOMA)
 
 ## Deep references (load on demand)
 
+<!-- EVOLVE-BLOCK id=route_strategy params={"epsilon":15,"preferred":"T0-local","on_error":"escalate-tier"} -->
 - Codec + 4-tier hyper_router: `core/omni_num.{h,c}`, `grammar/num_wire.gbnf`
+- EVOLVE-BLOCK meta-harness: execution error traces re-optimize the
+  tool-calling strategy of each marked block (see `scripts/evolve_block.mjs`,
+  C bandit in `hyper_router_block_*`).
+<!-- /EVOLVE-BLOCK -->
 - Lexicon (5 layers, E-Graph mint, HDC autophagy, SLH-DSA): `ai_train/omni_lexicon.{h,c}`
 - Interoception + synesthesia SNN: `core/soma_interoception.{h,c}`, `ai_train/synesthesia_hdc.{h,c}`
 - Bridge (MCP 2026-07-28 Stateless + A2A v1.0): `mcp/server.mjs`, `hf_space/daemon.mjs`

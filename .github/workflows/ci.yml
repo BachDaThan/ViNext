@@ -28,6 +28,9 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Install test-time npm deps (real BPE for GENESIS-COSMOS gate c)
+        run: npm install --no-save --no-audit --no-fund gpt-tokenizer@4.1.2
+
       - name: Build & run full 9-directory + v8.0 Genesis-Reality verification suite
         run: |
           set -o pipefail

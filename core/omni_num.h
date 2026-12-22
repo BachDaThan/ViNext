@@ -119,6 +119,21 @@ typedef struct {
     uint8_t  data[ON_HANDLE_BYTES];
 } on_handle_slot_t;
 
+/* ---- EVOLVE-BLOCK: meta-harness bandit over tool-calling strategies --- */
+#define ON_BLOCK_MAX    8u
+#define ON_STRAT_MAX    4u
+#define ON_BLOCK_ID_MAX 16u
+
+typedef struct {
+    char     id[ON_BLOCK_ID_MAX];
+    uint16_t ok[ON_STRAT_MAX];    /* successes per strategy             */
+    uint16_t fail[ON_STRAT_MAX];  /* failures per strategy              */
+    uint8_t  n_strat;             /* 2..ON_STRAT_MAX                    */
+    uint8_t  active;              /* currently selected strategy        */
+    uint8_t  epsilon_pct;         /* exploration rate 0..100            */
+    uint8_t  round_robin;         /* exploration cursor                 */
+} on_block_t;
+
 typedef struct {
     on_dict_entry_t   dict[ON_DICT_MAX];
     size_t            dict_len;
@@ -129,6 +144,8 @@ typedef struct {
     char              context[24];/* current context tag (cross-context guard) */
     uint64_t          t0_hits, t1_hits, t2_hits, t3_hits, t2_denied;
     uint64_t          tokens_saved;
+    on_block_t        blocks[ON_BLOCK_MAX];  /* EVOLVE-BLOCK registry    */
+    uint8_t           n_blocks;
 } hyper_router_t;
 
 typedef struct {
@@ -155,5 +172,28 @@ void      hyper_router_set_context(hyper_router_t *r, const char *ctx, uint64_t 
 on_tier_t hyper_router_route(hyper_router_t *r, const on_request_t *req, on_route_t *out);
 /* Fetch a parked T1 payload back by handle ("H:042" or "042"). NULL if absent. */
 const on_handle_slot_t *hyper_router_handle(const hyper_router_t *r, const char *handle);
+
+/* ---- EVOLVE-BLOCK meta-harness (v10.1) --------------------------------
+ * DGM >=3 approaches compared for the outer-loop strategy selector:
+ *   1. epsilon-greedy over per-strategy success counts (CHOSEN): O(1)
+ *      update, deterministic with an injected rng, fail-closed on ties
+ *      (exploit the incumbent, never flip on zero evidence),
+ *   2. UCB1 optimism: rejected — unbounded bonus on tiny counts lets an
+ *      adversarial early failure lock exploration for thousands of pulls,
+ *   3. Thompson sampling (Beta): rejected — needs a PRNG stream inside
+ *      the hot router and is untestable bit-deterministically under ASan.
+ */
+int  hyper_router_block_add(hyper_router_t *r, const char *id,
+                            uint8_t n_strat, uint8_t epsilon_pct);
+/* Observe the outcome of one execution of a strategy inside a block;
+ * re-selects `active` epsilon-greedily. 0 = ok. */
+int  hyper_router_block_observe(hyper_router_t *r, const char *id,
+                                uint8_t strat, int ok, uint64_t rng);
+/* Laplace-smoothed empirical best (pure query, no mutation). */
+int  hyper_router_block_best(const hyper_router_t *r, const char *id,
+                             uint8_t *strat_out);
+/* Current active strategy (what the harness should call next). */
+int  hyper_router_block_active(const hyper_router_t *r, const char *id,
+                               uint8_t *strat_out);
 
 #endif

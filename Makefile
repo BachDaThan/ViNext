@@ -4,6 +4,12 @@ ASAN    := -std=c11 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined 
 BUILD   := build
 
 CORE_LIB := core/cache_blake3.c core/egraph.c core/smt.c core/diff_dataflow.c core/type_effects.c
+# v10.1 GENESIS-COSMOS test link set
+V101_SRC := core/genesis_cosmos.c core/scratch_arena.c core/proof_dag.c core/tokcom.c \
+            core/evopath.c core/omni_narrative.c core/domain_functor.c core/omni_num.c \
+            core/egraph.c core/smt.c core/dgm_archive.c ai_train/omni_lexicon.c \
+            ai_train/hdc.c ai_train/hdc_memory.c ai_train/hdc_snapshot.c \
+            security/sha3.c security/pq_sig.c security/mfotl_media.c
 COMP_LIB := compression/bitnet.c compression/entropy.c compression/tensor_net.c
 GRAM_LIB := grammar/parser.c
 GP_LIB   := graphics_physics/sdf.c graphics_physics/ntc.c graphics_physics/pino.c ai_train/hdc.c
@@ -335,6 +341,11 @@ test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemet
 	node scripts/forge_library.mjs --drivers --inject-bug-demo --out $(BUILD)/driver_forge_report.json >/dev/null
 	node tests/test_v8_reality_suite.mjs
 	node tests/test_v10_suite.mjs
+	$(CC) $(CFLAGS) tests/test_v101_core.c $(V101_SRC) -lm -o $(BUILD)/test_v101_core
+	./$(BUILD)/test_v101_core
+	$(CC) $(CFLAGS) tests/test_v10_ooc.c ai_train/kolmogorov_pager.c ai_train/hdc.c ai_train/hdc_memory.c compression/entropy.c -lm -o $(BUILD)/test_v10_ooc
+	./$(BUILD)/test_v10_ooc
+	node tests/test_v101_suite.mjs
 	@echo "========================================"
 	@echo "ALL 9 DIRECTORIES + v4.0 + v5.0 + v6.0 + v8.0 GENESIS-REALITY: PASS"
 	@echo "========================================"
@@ -380,6 +391,8 @@ asan: | $(BUILD)
 	$(CC) $(ASAN) -pthread $(PG_SRC) -lm -o $(BUILD)/pg_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/pg_asan selftest --opt-in
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 node tests/test_dynamic_receipt.mjs $(BUILD)/ev_asan $(BUILD)/pg_asan
 	UBSAN_OPTIONS=halt_on_error=1 node tests/test_aeon_mspd.mjs $(BUILD)/ev_asan
+	$(CC) $(ASAN) tests/test_v101_core.c $(V101_SRC) -lm -o $(BUILD)/test_v101_core_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v101_core_asan
+	$(CC) $(ASAN) tests/test_v10_ooc.c ai_train/kolmogorov_pager.c ai_train/hdc.c ai_train/hdc_memory.c compression/entropy.c -lm -o $(BUILD)/test_v10_ooc_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v10_ooc_asan
 	$(CC) $(ASAN) -pthread $(WS_SRC) -lm -ldl -o $(BUILD)/ws_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ws_asan --fast --seed 42 --out $(BUILD)/ws_asan.json
 	$(CC) $(ASAN) tests/test_arm_twin.c $(CT_LIB) targets/tts_formant.c targets/audio_codec.c targets/emit_backends.c targets/net_url.c targets/net_tls.c ai_train/hdc.c ai_train/hdc_memory.c -lm -ldl -o $(BUILD)/at_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/at_asan
 	$(CC) $(ASAN) targets/vinext_pack.c targets/ape_packer.c targets/emit_backends.c core/type_effects.c graphics_physics/sdf.c graphics_physics/sdf_wasm.c security/sha3.c -lm -o $(BUILD)/vp_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/vp_asan --all --out $(BUILD)/dist_asan >/dev/null
