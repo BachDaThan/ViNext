@@ -116,7 +116,7 @@ async function testPackaging() {
     assert.ok(ingestYml.includes('repository_dispatch') && ingestYml.includes('quarantine_lexicon.mjs'));
     assert.ok(ingestYml.includes('conformal_gate.mjs') && ingestYml.includes('gh pr merge'));
     const llms = fs.readFileSync(path.join(ROOT, 'llms.txt'), 'utf8');
-    assert.match(llms, /^# ViNext v9\.0 OMNI-SYNTHESIS/m);
+    assert.match(llms, /^# ViNext v9\.\d+ OMNI-SYNTHESIS/m);
     assert.ok(llms.includes('## v9.0 OMNI-SYNTHESIS Modules'));
     const bench = fs.readFileSync(path.join(ROOT, 'scripts', 'bench_omni_tokens.mjs'), 'utf8');
     assert.ok(bench.includes('o200k') && bench.includes('qwen-deepseek'));

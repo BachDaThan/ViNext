@@ -1,4 +1,4 @@
-# ViNext v9.0 OMNI-SYNTHESIS (INFINITE-GENESIS) — Machine-Readable Agent Index (`llms.txt`)
+# ViNext v9.1 OMNI-SYNTHESIS — VINEXT-OMNI-CAPSULE (INFINITE-GENESIS) — Machine-Readable Agent Index (`llms.txt`)
 
 <!-- llms.txt v2.1 (https://llmstxt.org): H1, blockquote, ### detail blocks, ## file lists with linked entries. -->
 
@@ -113,6 +113,17 @@
 - [scripts/bench_omni_tokens.mjs](https://github.com/BachDaThan/ViNext/blob/main/scripts/bench_omni_tokens.mjs): Token-cost benchmark, default vs v9.0 across o200k / Claude / Gemini / Qwen-DeepSeek tokenizers.
 - [.github/workflows/ingest-omni-lexicon.yml](https://github.com/BachDaThan/ViNext/blob/main/.github/workflows/ingest-omni-lexicon.yml): 60-minute `repository_dispatch` batch (<65 KB) with 2-tier quarantine (secret/PII + SPDX firewall + Verhoeff/SLH-DSA, then isolated `make test && make asan` + adversarial world_sim + `R_hat_CRC <= 0.01`) before auto-minting into OMNI-LEXICON and repackaging `vinext.com`.
 - [tests/test_omni_num.c](https://github.com/BachDaThan/ViNext/blob/main/tests/test_omni_num.c), [tests/test_omni_lexicon.c](https://github.com/BachDaThan/ViNext/blob/main/tests/test_omni_lexicon.c), [tests/test_dgm_dei.c](https://github.com/BachDaThan/ViNext/blob/main/tests/test_dgm_dei.c), [tests/test_soma_synesthesia.c](https://github.com/BachDaThan/ViNext/blob/main/tests/test_soma_synesthesia.c): formal suites (21 / 15 / 11 / 11 assertions) wired into `make test` and `make asan`.
+
+## v9.1 VINEXT-OMNI-CAPSULE — Đóng gói Offline & Sandbox (4 hạng mục)
+
+- [targets/omni_wasm_capsule.c](https://github.com/BachDaThan/ViNext/blob/main/targets/omni_wasm_capsule.c): Wasm capsule `vinext_omni.component.wasm` — 48,673 B, 0 import, NUM-3/SOMA/32 OMNI-LEXICON seeds/SLH-DSA-SHAKE-128f; chạy trong mọi sandbox Wasm host.
+- [targets/omni_capsule_tool.c](https://github.com/BachDaThan/ViNext/blob/main/targets/omni_capsule_tool.c): payload ELF cho `./vinext pack --capsule` → `vinext-omni-capsule.com` (174,468 B): `selftest/verify/decode/lex/sdf/tts`, ZIP tail lexicon 2,902 B + root_pk + wasm×2, preview SDF `.ppm` & TTS `.wav` offline.
+- [targets/offline_delta.c](https://github.com/BachDaThan/ViNext/blob/main/targets/offline_delta.c): `offline_delta_box.vndelta` (202–256 B, Verhoeff + SHA-256 fail-closed) + `./vinext sync-offline` (verify → sign → T1 quarantine local → `repository_dispatch` vào `ingest-omni-lexicon.yml`) + `sign-file/verify-file` ký SLH.
+- [targets/gen_capsule_data.c](https://github.com/BachDaThan/ViNext/blob/main/targets/gen_capsule_data.c): soạn seed lexicon → batch + `.v9l` Kolmogorov-HDC (2,902 B, 6.48×; `--raw` giữ full).
+- [.agents/skills/vinext-omni/SKILL.md](https://github.com/BachDaThan/ViNext/blob/main/.agents/skills/vinext-omni/SKILL.md): v9.1.0 — dispatcher `run.sh` native trước, fallback wasm im lặng (đã chứng minh trong thư mục sạch: `runner:"wasm", imports:0`).
+- [scripts/build_omni_wasm.sh](https://github.com/BachDaThan/ViNext/blob/main/scripts/build_omni_wasm.sh): tái tạo wasm bằng zig (0.17.1) + shim freestanding; gate `<150 KiB` fail-closed.
+- [tests/test_omni_capsule.mjs](https://github.com/BachDaThan/ViNext/blob/main/tests/test_omni_capsule.mjs): 62 assert — wasm validate/0-import/NUM-3/SOMA/lexicon/SLH/tail; ELF selftest/verify/decode/sdf/tts/ape-sh/ZIP; box pack/verify/tamper/emit-batch T1 PASS; DGM bench ≥3 phương án.
+- [.github/workflows/release-omega.yml](https://github.com/BachDaThan/ViNext/blob/main/.github/workflows/release-omega.yml): PE32+ MinGW thật (`vinext_omni_capsule.exe`), `vinext-skill-pack.zip`, `SHA256SUMS.txt` ký SLH-DSA — **số PE/APK là CI-only, sandbox không xác nhận được**.
 
 ## Honest Sandbox / Mathematical Limits
 - Current worktree verification: `make test && make asan` PASS, `node tests/test_v31_suite.mjs` PASS, `build/test_windows_launcher_wav` PASS, and `bash scripts/digital_twin.sh` exited 0. Digital twin passed native x86-64 + ESP32 C11 syntax (27/27 TUs); QEMU x86-64, ARMv7 cross/QEMU, Renode, and ViNext-OS QEMU boots are explicitly `skipped_unavailable` here. Bootstrap Stage 1/2/3 SHA-256 remains `19b339cb...7def` at 100,264 B (<150 KB); CRC gates passed the full test suite.

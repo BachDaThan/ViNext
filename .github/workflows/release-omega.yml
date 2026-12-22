@@ -52,6 +52,22 @@ jobs:
             echo 'Windows launcher imports a MinGW runtime DLL instead of linking it statically.' >&2
             exit 1
           fi
+          # v9.1 VINEXT-OMNI-CAPSULE: linux payload + REAL MinGW PE32+ (no stub)
+          make -j2 build/offline_delta build/vinext_omni_capsule build/dist/vinext-omni-capsule.com
+          x86_64-w64-mingw32-gcc -std=c11 -O2 -Wall -Wextra -Werror \
+            -ffunction-sections -fdata-sections -I. \
+            targets/omni_capsule_tool.c build/capsule_data.c core/omni_num.c \
+            core/soma_interoception.c ai_train/omni_lexicon.c security/mfotl_media.c \
+            ai_train/hdc_memory.c core/egraph.c core/smt.c ai_train/hdc.c \
+            security/sha3.c security/pq_sig.c graphics_physics/sdf.c \
+            targets/tts_formant.c targets/audio_codec.c \
+            -Wl,--gc-sections -lm -s -o build/vinext_omni_capsule.exe
+          x86_64-w64-mingw32-objdump -f build/vinext_omni_capsule.exe | grep -q 'pei-x86-64'
+          if x86_64-w64-mingw32-objdump -p build/vinext_omni_capsule.exe | grep -Eiq 'DLL Name: (libgcc|libwinpthread|libstdc\+\+)'; then
+            echo 'capsule PE imports a MinGW runtime DLL instead of linking it statically.' >&2
+            exit 1
+          fi
+          build/vinext_omni_capsule.exe selftest
           bash scripts/digital_twin.sh --out build/digital_twin_release.json
           node -e '
             const d = JSON.parse(require("fs").readFileSync("build/digital_twin_release.json","utf8"));
@@ -84,6 +100,22 @@ jobs:
           cp build/genesis_compiler build/release_assets/genesis_compiler-linux-x64
           cp build/vinext-r1-armhf build/release_assets/vinext-r1-armhf
           cp build/dist_rel/build-manifest.json build/release_assets/build-manifest.json
+          # v9.1: VINEXT-OMNI-CAPSULE with REAL MinGW PE32+ (Item 4)
+          ./build/vinext_pack --capsule --windows build/vinext_omni_capsule.exe --out build/dist_rel
+          node -e '
+            const fs = require("fs");
+            const b = fs.readFileSync("build/dist_rel/vinext-omni-capsule.com");
+            if (b.subarray(0, 2).toString() !== "MZ") { console.error("capsule missing MZ"); process.exit(1); }
+            if (b.indexOf(Buffer.from("This program cannot")) < 0 && b.length < 4096) { process.exit(1); }
+            console.log("capsule PE32+ bytes:", b.length);
+          '
+          cp build/dist_rel/vinext-omni-capsule.com build/release_assets/vinext-omni-capsule.com
+          cp build/vinext_omni_capsule.exe build/release_assets/vinext-omni-capsule-windows-x64.exe
+          # v9.1: skill pack (all skill roots + llms.txt + GBNF + capsule)
+          (cd build/dist_rel && zip -q ../release_assets/vinext-skill-pack.zip vinext-omni-capsule.com)
+          zip -qr build/release_assets/vinext-skill-pack.zip \
+            .agents/skills .claude/skills .gemini/skills .github/skills \
+            llms.txt grammar/num_wire.gbnf
           (cd build/dist_rel && zip -qr ../release_assets/vinext-web-tv-pwa.zip web_tv)
           (cd build/dist_rel && zip -qr ../release_assets/vinext-phantom-launcher-android-src.zip launcher/android)
           (cd build/dist_rel && zip -qr ../release_assets/vinext-phantom-launcher-ios-swiftpm.zip launcher/ios)
@@ -141,9 +173,19 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: bash scripts/build_android_launcher.sh build/dist_rel/launcher/android build/release_assets/vinext-phantom-launcher.apk
 
-      - name: Generate SHA-256 checksums
+      - name: Generate SHA-256 checksums + FIPS 205 SLH-DSA signature
         run: |
-          (cd build/release_assets && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # SHA256SUMS.txt covers every asset except itself and the signature pair
+          (cd build/release_assets && find . -maxdepth 1 -type f ! -name 'SHA256SUMS*' -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # v9.1: sign the checksum manifest with SLH-DSA-SHAKE-128f (offline_delta)
+          ./build/offline_delta sign-file --file build/release_assets/SHA256SUMS.txt \
+            --seed "vinext-release-${GITHUB_RUN_ID}" \
+            --out build/release_assets/SHA256SUMS.txt.slhsig \
+            | tee build/release_sign.json
+          python3 -c "import json; open('build/release_assets/SHA256SUMS.txt.pk','w').write(json.load(open('build/release_sign.json'))['pk']+'\n')"
+          ./build/offline_delta verify-file --file build/release_assets/SHA256SUMS.txt \
+            --pk "$(cat build/release_assets/SHA256SUMS.txt.pk)" \
+            --box build/release_assets/SHA256SUMS.txt.slhsig
 
       - name: Publish or overwrite fixed GitHub Release tag 'latest'
         env:
@@ -170,7 +212,13 @@ jobs:
           - \`vinext-phantom-launcher.apk\` (signed and apksigner-verified; four ABIs; Android versionCode ${ANDROID_VERSION_CODE}; signer: ${APK_SIGNING_NOTE}, certificate SHA-256: ${ANDROID_CERT_SHA256})
           - \`genesis_compiler-linux-x64\` (Stage 1==2==3 SHA-256 verified self-hosted compiler)
           - \`vinext-web-tv-pwa.zip\`, \`vinext-phantom-launcher-android-src.zip\`, \`vinext-phantom-launcher-ios-swiftpm.zip\`, \`vinext-r1-armhf\`
-          - \`vinext-living-app-ota.zip\` + FIPS 205 SLH-DSA-SHAKE-128f signed \`genesis_compiler.vndelta\`"
+          - \`vinext-living-app-ota.zip\` + FIPS 205 SLH-DSA-SHAKE-128f signed \`genesis_compiler.vndelta\\`
+
+          **v9.1 VINEXT-OMNI-CAPSULE (offline packaging & sandbox):**
+          - \`vinext-omni-capsule.com\` (APE polyglot, real MinGW PE32+ relocated + POSIX ELF + ZIP tail: Kolmogorov-HDC lexicon + root_pk + SLH root sig + \`vinext_omni.component.wasm\` + \`sdf_engine.wasm\`)
+          - \`vinext-omni-capsule-windows-x64.exe\` (native MinGW PE32+ payload, static runtime)
+          - \`vinext-skill-pack.zip\` (.agents/.claude/.gemini/.github skills + llms.txt + num_wire.gbnf + capsule)
+          - \`SHA256SUMS.txt\` + \`SHA256SUMS.txt.slhsig\` (SLH-DSA-SHAKE-128f) + \`SHA256SUMS.txt.pk\`"
           if gh release view latest >/dev/null 2>&1; then
             gh release edit latest --title "ViNext v8.0 Genesis-Reality (latest)" --notes "$NOTES" --latest
             gh release upload latest build/release_assets/* --clobber
