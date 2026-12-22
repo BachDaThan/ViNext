@@ -43,6 +43,11 @@ int mfotl_check_agent_policy(const mfotl_mon_t *m, uint64_t now_ms, const char *
     if (strcmp(action, "net_send") == 0) {
         return !mfotl_once(m, now_ms, 0, 60000, "read_secret", target);
     }
+    /* Rule 3 (v10 GENESIS-AMBIENT): money_ and msg_ actions are locked
+     * behind a fresh ONCE[0, 5000] approved(target) confirmation. */
+    if (strncmp(action, "money_", 6) == 0 || strncmp(action, "msg_", 4) == 0) {
+        return mfotl_once(m, now_ms, 0, 5000, "approved", target);
+    }
     return 1;
 }
 

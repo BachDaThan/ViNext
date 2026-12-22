@@ -1,0 +1,4 @@
+# ViNext v10.0 — GWP-SEED 2-tier Actions trust list
+# GitHub logins allowed for elitist AUTO-MERGE of verified-community-seed PRs.
+# Everyone else stays in the stranger tier (label: verified-community-seed).
+BachDaThan

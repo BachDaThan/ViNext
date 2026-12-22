@@ -1,0 +1,45 @@
+{
+  "gwp": "GWP-1.0",
+  "kind": "MANI",
+  "seq": 1,
+  "frame": "GWP1|MANI|1|npages=5&total=18805&src=a6ac4c309b4160e76da370199b3b3241|214222128009077236237110001074147228252159081201041004113248236034189248.89",
+  "page_size": 4096,
+  "n_pages": 5,
+  "total_bytes": 18805,
+  "source": "ai_train/omni_lexicon_seed_v9.txt",
+  "source_sha256": "a6ac4c309b4160e76da370199b3b3241cffe5d18a4b481c73ba8c4869c744281",
+  "pages": [
+    {
+      "id": 0,
+      "file": "lexicon_pages/page_000.bin",
+      "bytes": 4096,
+      "sha256": "04f9d6bf04d372ab62f4d578c3cf6446c8e4f75ed97f2b0b53064625277b2800"
+    },
+    {
+      "id": 1,
+      "file": "lexicon_pages/page_001.bin",
+      "bytes": 4096,
+      "sha256": "70e0bfc9dd74039b23e029f01e99075dc314a55707a11a746ef9e906e5c91173"
+    },
+    {
+      "id": 2,
+      "file": "lexicon_pages/page_002.bin",
+      "bytes": 4096,
+      "sha256": "9f53fdc69221a7f59f948584943afedb48ceaa073d9ac3acbcd9a93e23fe591a"
+    },
+    {
+      "id": 3,
+      "file": "lexicon_pages/page_003.bin",
+      "bytes": 4096,
+      "sha256": "2a0c2b400595782d19b852ce6f5b923e155a2c2d6c2d2a9b9ae0b0543e75801e"
+    },
+    {
+      "id": 4,
+      "file": "lexicon_pages/page_004.bin",
+      "bytes": 2421,
+      "sha256": "5ecc63230096675db646fe9f65d47c14bf394d7678f0e25c52cbe7210caa5202"
+    }
+  ],
+  "signed_by": "SLH-DSA-SHAKE-128f (FIPS 205) via offline_delta sign-file",
+  "signature_seed": "gwp-static-lexicon-v10"
+}

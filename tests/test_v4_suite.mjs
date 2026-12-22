@@ -204,7 +204,7 @@ hàm main() {
   assert.equal(vres.ok, true);
   // Check tamper fails
   const badCard = path.join(tmp, 'bad_agent.json');
-  fs.writeFileSync(badCard, fs.readFileSync(path.join(ROOT, 'mcp/agent.json'), 'utf8').replace('9.0.0', '9.9.9'));
+  fs.writeFileSync(badCard, fs.readFileSync(path.join(ROOT, 'mcp/agent.json'), 'utf8').replace('INFINITE-GENESIS', 'TAMPERED-CARD'));
   let tamperRejected = false;
   try { execFileSync(V4, ['verify-file', pkHex, badCard, path.join(ROOT, 'mcp/agent.json.slhsig')], { stdio: 'pipe' }); }
   catch { tamperRejected = true; }

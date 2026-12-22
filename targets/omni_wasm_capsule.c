@@ -140,7 +140,7 @@ int omni_num3_decode(int len) {
 __attribute__((export_name("omni_num3_encode")))
 int omni_num3_encode(int domain, int concept, int structure, int param) {
     if (!g_ready && omni_init() != 0) return -50;
-    if (domain < 0 || domain > 15 || concept < 0 || concept > 999 ||
+    if (domain < 0 || domain > 255 || concept < 0 || concept > 999 ||
         structure < 0 || structure > 999 || param < 0 || param > 999) return -2;
     on_code_t c;
     memset(&c, 0, sizeof(c));

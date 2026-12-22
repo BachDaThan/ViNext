@@ -46,7 +46,7 @@ typedef enum {
 } ol_layer_t;
 
 typedef struct {
-    uint8_t   domain;                 /* 0..15 (NUM-3) */
+    uint8_t   domain;                 /* 0..255 (NUM-3, v10.0) */
     uint16_t  concept, structure, param;
     uint8_t   layer;                  /* ol_layer_t */
     uint8_t   alive;                  /* 0 = autophagy tombstone */

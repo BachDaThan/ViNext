@@ -140,7 +140,7 @@ static int parse_digits(const char *s, size_t n, unsigned *v) {
 
 int on_encode(const on_code_t *c, char *out, size_t cap) {
     if (!c || !out) return -1;
-    if (c->domain >= ON_DOMAIN_COUNT) return -1;
+    /* c->domain is uint8_t: always < ON_DOMAIN_COUNT(256) — no check needed. */
     if (c->concept > 999u || c->structure > 999u || c->param > 999u) return -1;
     if (c->payload_len > ON_PAYLOAD_MAX) return -1;
 
@@ -223,7 +223,7 @@ int on_decode(const char *wire, on_code_t *out) {
         if (i < head_len) i++; /* skip '.' */
     }
     if (fi != 5u || i != head_len) return -1;
-    if ((fl[0] != 1u && fl[0] != 2u) || fl[1] != 3u || fl[2] != 3u || fl[3] != 3u || fl[4] != 2u) return -1;
+    if ((fl[0] < 1u || fl[0] > 3u) || fl[1] != 3u || fl[2] != 3u || fl[3] != 3u || fl[4] != 2u) return -1;
 
     unsigned dom, con, stru, par, kk;
     if (parse_digits(f[0], fl[0], &dom) || parse_digits(f[1], fl[1], &con) ||

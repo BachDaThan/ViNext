@@ -213,7 +213,7 @@ export function verhoeffCompute(digits) {
 
 export function num3Encode({ domain, concept, structure, param }) {
   const d = Number(domain), c = Number(concept), s = Number(structure), p = Number(param);
-  if (!Number.isInteger(d) || d < 0 || d > 15) throw new Error('domain 0..15');
+  if (!Number.isInteger(d) || d < 0 || d > 255) throw new Error('domain 0..255');
   for (const [v, hi, name] of [[c, 999, 'concept'], [s, 999, 'structure'], [p, 999, 'param']]) {
     if (!Number.isInteger(v) || v < 0 || v > hi) throw new Error(`${name} 0..${hi}`);
   }
@@ -229,7 +229,7 @@ export function num3Encode({ domain, concept, structure, param }) {
 }
 
 export function num3Decode(wire) {
-  const m = String(wire || '').trim().match(/^(\d{1,2})\.(\d{3})\.(\d{3})\.(\d{3})\.(\d{2})$/);
+  const m = String(wire || '').trim().match(/^(\d{1,3})\.(\d{3})\.(\d{3})\.(\d{3})\.(\d{2})$/);
   if (!m) return { ok: false, error: 'malformed' };
   const digits = [m[1], m[2], m[3], m[4]].join('').split('').map(Number);
   const kk = m[5].split('').map(Number);
@@ -237,7 +237,7 @@ export function num3Decode(wire) {
   const c2 = verhoeffCompute([...digits, c1]);
   if (kk[0] !== c1 || kk[1] !== c2) return { ok: false, error: 'verhoeff-mismatch' };
   const domain = Number(m[1]);
-  if (domain > 15) return { ok: false, error: 'domain-range' };
+  if (domain > 255) return { ok: false, error: 'domain-range' };
   return {
     ok: true, domain,
     concept: Number(m[2]), structure: Number(m[3]), param: Number(m[4]),
@@ -570,7 +570,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         mode: { type: 'string', enum: ['encode', 'decode', 'route'], description: 'encode: fields->wire; decode: wire->fields; route: text->tier+token cost' },
-        domain: { type: 'integer', minimum: 0, maximum: 15 },
+        domain: { type: 'integer', minimum: 0, maximum: 255 },
         concept: { type: 'integer', minimum: 0, maximum: 999 },
         structure: { type: 'integer', minimum: 0, maximum: 999 },
         param: { type: 'integer', minimum: 0, maximum: 999 },

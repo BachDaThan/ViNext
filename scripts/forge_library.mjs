@@ -666,21 +666,31 @@ static int hk(int64_t *s,const uint8_t *r,int l){ if(l!=8)return -1; int c=0,fk=
 static int64_t hm(int64_t *s,const uint8_t *r,int l){ if(l<3||l>8)return -1; int dx=(int8_t)r[1],dy=(int8_t)r[2];
   int64_t nx=s[3]+dx,ny=s[4]+dy; if(nx<0)nx=0; if(nx>=s[6])nx=s[6]-1; if(ny<0)ny=0; if(ny>=s[7])ny=s[7]-1;
   s[3]=nx;s[4]=ny;s[5]=r[0]&7; return (nx<<16)|ny; }
+static int hb(int64_t m,int64_t k0,int64_t k1,uint8_t*o){ o[0]=(uint8_t)(m&255);o[1]=0;o[2]=(uint8_t)(k0&255);o[3]=(uint8_t)(k1&255);o[4]=o[5]=o[6]=o[7]=0; return 8; }
+static int hm2(int64_t b,int64_t dx,int64_t dy,uint8_t*o){ if(dx<-127)dx=-127; if(dx>127)dx=127; if(dy<-127)dy=-127; if(dy>127)dy=127;
+  o[0]=(uint8_t)(b&7); o[1]=(uint8_t)(dx&255); o[2]=(uint8_t)(dy&255); return 3; }
 int main(void){
-  int64_t s[16]={0}; uint8_t rep[8]; uint64_t r=555555ULL;
+  int64_t s[16]={0}; uint8_t rep[8], b2[8]; uint64_t r=555555ULL;
   printf("%d\\n", hi(s,0,100)); printf("%d\\n", hi(s,800,600));
   for(int t=0;t<120;t++){
     r=r*6364136223846793005ULL+1;
     for(int i=0;i<8;i++) rep[i]=(uint8_t)((r>>(i*7))&255);
     if(t%13==0) rep[3]=1;
-    printf("%d %lld\\n", hk(s,rep,(t%17==0)?7:8), (long long)hm(s,rep,(t%19==0)?2:3));
+    printf("%d %lld", hk(s,rep,(t%17==0)?7:8), (long long)hm(s,rep,(t%19==0)?2:3));
+    { int64_t mods=r&15,k0=(r>>4)&255,k1=(r>>12)&255,btn=(r>>20)&7;
+      int64_t dx=(int8_t)((r>>24)&255), dy=(int8_t)((r>>32)&255);
+      printf(" %d", hb(mods,k0,k1,b2));
+      for(int i=0;i<8;i++) printf(" %d", b2[i]);
+      printf(" %d", hm2(btn,dx,dy,b2));
+      for(int i=0;i<3;i++) printf(" %d", b2[i]); }
+    printf("\\n");
   }
   return 0;
 }`,
     vnDriver: `
 fn main() {
   let s = syscall6(9, 0, 4096, 3, 34, -1, 0);
-  let rep = s + 256;
+  let rep = s + 256; let b2 = s + 512;
   print_int(hid_init(s, 0, 100)); print_int(hid_init(s, 800, 600));
   let r = 555555; let t = 0;
   while (t < 120) {
@@ -690,6 +700,14 @@ fn main() {
     let kl = 8; if ((t % 17) == 0) { kl = 7; }
     let ml = 3; if ((t % 19) == 0) { ml = 2; }
     print_int(hid_parse_kbd(s, rep, kl)); print_int(hid_parse_mouse(s, rep, ml));
+    let mods = r & 15; let k0 = (r >> 4) & 255; let k1 = (r >> 12) & 255;
+    let btn = (r >> 20) & 7;
+    let dx = (r >> 24) & 255; if (dx >= 128) { dx = dx - 256; }
+    let dy = (r >> 32) & 255; if (dy >= 128) { dy = dy - 256; }
+    print_int(hid_build_kbd(mods, k0, k1, b2));
+    i = 0; while (i < 8) { print_int(load8(b2 + i)); i += 1; }
+    print_int(hid_build_mouse(btn, dx, dy, b2));
+    i = 0; while (i < 3) { print_int(load8(b2 + i)); i += 1; }
     t += 1;
   }
   return 0;

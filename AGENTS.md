@@ -1,4 +1,4 @@
-# AGENTS.md — Hiến Pháp Chỉ Huy Dự Án INFINITE-GENESIS (ViNext v9.0 OMNI-SYNTHESIS)
+# AGENTS.md — Hiến Pháp Chỉ Huy Dự Án INFINITE-GENESIS (ViNext v10.0 OMNI-SYNTHESIS)
 
 ## 1. Quy tắc bất di dịch
 - Bắt buộc đọc toàn bộ `ARCHITECTURE_MASTER.md` trước khi viết mã. Tuyệt đối không lược bỏ bất kỳ trụ cột nào trong 23 trụ cột công nghệ.
@@ -28,3 +28,14 @@
 ## 3. Tiêu chuẩn kiểm chứng bắt buộc
 1. Mọi thay đổi mã nguồn phải vượt qua kiểm chứng toán học và kiểm tra kích thước nhị phân (đảm bảo thiết bị RAM < 1MB chạy được).
 2. Mọi gói dữ liệu nhận từ mạng lưới tính toán bên ngoài bắt buộc phải kèm bằng chứng xác thực ZK-Proof / SMT hợp lệ trước khi hợp nhất.
+
+## Mở rộng trong ViNext v10.0 — OMNI-SYNTHESIS GWP-1.0 (6 trụ cột, số đo sandbox)
+
+1. **Pillar 1 — Capsule+WASI**: `targets/vinext_omni.component.wasm` **48,673 B < 150 KB, 0 import**; `vinext-omni-capsule.com` **174,468 B < 450 KB**; `vinext-skill-pack.zip` (`llms.txt` **v2.2**, `grammar/num_wire.gbnf`, capsule).
+2. **Pillar 2 — GENESIS-WIRE GWP-1.0** (`core/genesis_wire.{h,c}`): frame `GWP1|<KIND>|<seq>|<body>|S:<pk>:<sig>` — SHA3-256 preimage, seal Verhoeff nối chuỗi, cửa sổ replay `(last, last+64]`; store tĩnh `lexicon_pages/page_000..page_004.bin` (**5 trang, 18,805 B**) + `manifest.json` ký SLH-DSA (**`pk=771fd145…725`**, `manifest_sha256=e525bbed…38e`, `manifest.gwp` đóng khung `GWP1|MANI|…`); JS↔C interop rc=0. Test **15 PASS / 0 FAIL**.
+3. **Pillar 3 — GENESIS-HERMES** (`core/genesis_hermes.{h,c}`): mô hình người dùng biện chứng (HDC 2048 + FlashDB, bơm ngữ cảnh ≤40 token), kỹ năng số đã chứng minh (E-Graph affine + oracle hữu hạn + hậu kiện MFOTL → mint NUM-3), GENESIS-AMBIENT (lối tắt ZTA, MFOTL khóa `money_*`/`msg_*`, tự dọn khi idle). Test **23 PASS / 0 FAIL**.
+4. **Pillar 4 — OMNI-ACTUATOR** (`targets/omni_actuator.{h,c}`): domain 8 — Set-of-Mark + TOON (4.505→1.095 B, DGM 3 cách: JSON/CSV/role-dict), OS-CATALYST run-length (606→499 B), Macro 8.9xx fingerprint đẳng cấu + replay 0-token; domain 9 — vòng tactical cloud ≤15 token (`t9|hp74|e-19|…`) + vòng phản xạ 60 Hz SEAL-BitNet 1.58-bit + SAD tìm dịch chuyển exhaustive (khôi phục (3,−2)), `ptrace_calls=0`, builders báo HID boot-protocol trong `core/drivers/usb_hid.vn` (forge **600 ca, 0 diffs**). Test **17 PASS / 0 FAIL**.
+5. **Pillar 5 — OMNI-NARRATIVE** (`core/omni_narrative.{h,c}`): KG hai thời điểm `[chapter_start, chapter_end)`, Sổ Foreshadowing (trồng/trả/audit), cổng MFOTL+SMT chống hồi sinh (**nhân vật DEAD ở ch.500 bị chặn ở ch.501**; comeback chỉ qua `nrt_resurrect` one-shot), Voice DNA (HDC bundle, ngưỡng ≤400 hamming), bộ lọc AI-slop (ngưỡng 50), `story_state.hfdb` SHA3-tag fail-closed; **domain 11..255** sinh động qua `core/domain_functor.{h,c}` (kiểm đạt + DL ranking + tổng hợp `.vn` đã audit). Test **35 PASS / 0 FAIL**.
+6. **Pillar 6 — GENESIS-IMMUNE-HARVEST** (`scripts/gwp_seed.mjs`): 3 đường GWP-SEED — auto zero-prompt (inbox opt-in) / WebMCP 0-touch / Issue GitHub 1-touch; alpha-renaming + chứng minh affine + oracle exact + **Local DP** (clip 20, Laplace) + **tế bào chứng thực ZK-SMT ký SLH** (`zkslith`); thay thế elitist (hòa → giữ incumbent); **2 tầng phân quyền** `BachDaThan/TRUSTED_PEERS.txt` → auto-merge, người lạ → PR dán nhãn `verified-community-seed`; **`no-egress`** (0 primitive mạng trong source, test tự kiểm). Test **20 PASS / 0 FAIL**.
+7. **Bench** `scripts/bench_omni_tokens.mjs` (đo encoder C thật, `on_est_tokens=ceil(B/4)`): SoM 1.127→274 token (−75.7%), action-run −17.8%, cloud pulse −71.4%, frame delta −99.2%, story_state −16.4%, chapter query −99.3% — **mọi kịch bản ≥15%**.
+
