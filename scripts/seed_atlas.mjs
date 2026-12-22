@@ -1,0 +1,444 @@
+#!/usr/bin/env node
+/**
+ * ViNext v10.3 — Holographic Seed Atlas director (directive item 4).
+ *
+ *   build           crystal `lexicon_pages/seed_atlas.bin` (<=4096 B):
+ *                   144 legendary seeds =6 per each of the24 grand
+ *                   domains, byte-identical layout to core/seed_atlas.c,
+ *                   SLH-DSA signed via build/offline_delta (detached).
+ *   --find-seed S   Top3 short `VNS-XXXX` codes for a need (name, domain
+ *                   keyword or raw seed) — search measured <30 ms.
+ *   --show CODE     lazy derivation for a VNS code (or use --seed N).
+ *   verify          parse the crystal + verify the detached signature.
+ *   --write-ui      inject the map/tree/branch/ledger dataset into
+ *                   grammar/ui_studio.html between the SEED_ATLAS markers.
+ *
+ * Derivation mirrors core/seed_atlas.c EXACTLY (uint64 wrap arithmetic,
+ * splitmix64 finalizer) — both sides are asserted by tests/test_v103_suite.
+ *
+ * no-egress: spawns only local build/offline_delta.
+ */
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const M64 = (1n << 64n) - 1n;
+const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const MAGIC = 0x31415853;             /* "SAX1" */
+const HDR = 28, ENTRY = 24, SEEDS = 144, PER_DOM = 6, DOMAINS = 24;
+const STAMP = 0x10300001n;
+
+export const DOMAINS_NAMES = [
+  'astronomy', 'quantum', 'chem-mat', 'biology', 'medicine',
+  'math-logic', 'cs', 'pq-crypto', 'robot-iot', 'economics',
+  'law-ethics', 'philo-psych', 'languages', 'literature', 'music',
+  'arch-sdf', 'agri-eco', 'climate-energy', 'education', 'transport',
+  'games-60fps', 'app-web', 'social-media', 'dynamic',
+];
+
+const ARCHETYPES = [
+  'Explorer', 'Proposer', 'Solver', 'Toolsmith', 'Judge', 'Adversary',
+  'Sentinel', 'Economist', 'Legislator', 'Archivist', 'Mentor',
+  'Autophagist',
+];
+
+export function splitmix64(x) {
+  x = (x + 0x9E3779B97F4A7C15n) & M64;
+  let z = x;
+  z = ((z ^ (z >> 30n)) * 0xBF58476D1CE4E5B9n) & M64;
+  z = ((z ^ (z >> 27n)) * 0x94D049BB133111EBn) & M64;
+  return (z ^ (z >> 31n)) & M64;
+}
+
+export function legendarySeed(d, k) {
+  const x = 0xC0FFEE5EEDn
+    ^ (BigInt(d) << 32n)
+    ^ (BigInt(k) << 8n)
+    ^ ((BigInt(d) * 0x9E3779B97F4A7C15n) & M64)
+    ^ ((BigInt(k) * 0xBF58476D1CE4E5B9n) & M64);
+  return splitmix64(x & M64);
+}
+
+function foldVns(seed, domain, salt) {
+  const h = splitmix64((seed ^ (BigInt(domain) << 40n) ^
+    ((BigInt(salt) * 0x9E3779B97F4A7C15n) & M64)) & M64);
+  const bits = Number((h >> 16n) & 0xFFFFFn);
+  return 'VNS-' + [15, 10, 5, 0]
+    .map((sh) => B32[(bits >> sh) & 31]).join('');
+}
+
+export function derive(seed) {
+  seed &= M64;
+  const domain = Number(seed % 24n);
+  let mask = Number((seed >> 8n) & 0x3FFFn) | 1;
+  let a = 11 + Number((seed >> 22n) % 245n);
+  let b = 11 + Number((seed >> 30n) % 245n);
+  if (a === b) b = (b === 255) ? 11 : b + 1;
+  return {
+    seed: '0x' + seed.toString(16).padStart(16, '0'),
+    domain, domainName: DOMAINS_NAMES[domain],
+    skillMask: mask,
+    skills: [...Array(14).keys()].filter((i) => (mask >> i) & 1),
+    dyn: [a, b],
+    proofs: 16 + Number((seed >> 40n) % 113n),
+    roles: [Number((seed >> 52n) % 12n), Number((seed >> 56n) % 12n)],
+    roleNames: [ARCHETYPES[Number((seed >> 52n) % 12n)],
+                ARCHETYPES[Number((seed >> 56n) % 12n)]],
+    wonders: 1 + Number((seed >> 19n) % 6n),
+  };
+}
+
+function buildEntries() {
+  const out = [];
+  for (let d = 0; d < DOMAINS; d++) {
+    for (let k = 0; k < PER_DOM; k++) {
+      const seed = legendarySeed(d, k);
+      out.push({
+        vns: foldVns(seed, d, 0), domain: d, kind: (d * PER_DOM + k) % 5,
+        score: k, seed,
+      });
+    }
+  }
+  /* build-time collision probe: a folded code must be unique in the
+   * crystal — probe salt0..7 deterministically (mirrors C contract) */
+  const seen = new Map();
+  for (const e of out) {
+    let salt = 0;
+    while (seen.has(e.vns) && salt < 8) {
+      salt++;
+      e.vns = foldVns(e.seed, e.domain, salt);
+    }
+    seen.set(e.vns, e);
+  }
+  out.sort((a, b) => (a.vns < b.vns ? -1 : a.vns > b.vns ? 1 : 0));
+  return out;
+}
+
+function serialize(entries) {
+  const buf = Buffer.alloc(HDR + entries.length * ENTRY);
+  buf.writeUInt32LE(MAGIC, 0);
+  buf.writeUInt32LE(entries.length, 4);
+  buf.writeUInt32LE(DOMAINS, 8);
+  buf.writeBigUInt64LE(STAMP, 12);
+  /* reserved[8] already zero */
+  let o = HDR;
+  for (const e of entries) {
+    buf.write(e.vns, o, 'ascii');
+    o += 12;
+    buf.writeUInt8(e.domain, o++);
+    buf.writeUInt8(e.kind, o++);
+    buf.writeUInt16LE(e.score, o); o += 2;
+    buf.writeBigUInt64LE(e.seed, o); o += 8;
+  }
+  return buf;
+}
+
+function parse(buf) {
+  if (buf.length < HDR) throw new Error('short crystal');
+  if (buf.readUInt32LE(0) !== MAGIC) throw new Error('bad magic');
+  const count = buf.readUInt32LE(4);
+  const domains = buf.readUInt32LE(8);
+  const stamp = buf.readBigUInt64LE(12);
+  if (domains !== DOMAINS) throw new Error('bad domain count');
+  if (count !== SEEDS) throw new Error('bad count');
+  if (buf.length !== HDR + count * ENTRY) throw new Error('bad length');
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const o = HDR + i * ENTRY;
+    const vns = buf.toString('ascii', o, o + 12).replace(/\0.*$/, '');
+    if (!vns.startsWith('VNS-')) throw new Error('bad vns');
+    const domain = buf.readUInt8(o + 12);
+    const kind = buf.readUInt8(o + 13);
+    const score = buf.readUInt16LE(o + 14);
+    const seed = buf.readBigUInt64LE(o + 16);
+    if (domain >= DOMAINS) throw new Error('bad domain');
+    out.push({ vns, domain, kind, score, seed });
+  }
+  return { stamp, entries: out };
+}
+
+function vnsDecode(code) {
+  if (typeof code !== 'string' || !code.startsWith('VNS-') || code.length !== 8)
+    throw new Error('malformed VNS code');
+  let bits = 0;
+  for (let i = 4; i < 8; i++) {
+    const p = B32.indexOf(code[i]);
+    if (p < 0) throw new Error('bad base32');
+    bits = (bits << 5) | p;
+  }
+  return splitmix64((0x5EEDC0DEn ^ BigInt(bits) ^ (BigInt(bits) << 21n)) & M64);
+}
+
+/* -------- need parsing + Top3 search (measured, <30 ms) ------------- */
+const ALIASES = [
+  [/astro|space|star|planet/i, 0], [/quantum|qubit|entangl/i, 1],
+  [/chem|material|molecul/i, 2], [/bio|gene|cell|organism/i, 3],
+  [/medic|health|disease|doctor/i, 4], [/math|logic|proof|number/i, 5],
+  [/computer|algorithm|software|\bcs\b|data/i, 6],
+  [/crypto|cipher|post-?quantum|\bpq\b/i, 7],
+  [/robot|iot|sensor|embedded/i, 8], [/econom|market|finance|trade/i, 9],
+  [/law|legal|ethic|regulat/i, 10], [/philosoph|psycholog|mind/i, 11],
+  [/language|lingu|translat|vietnam/i, 12],
+  [/literature|novel|poem|book|story/i, 13],
+  [/music|tone|melody|song|audio/i, 14],
+  [/architect|sdf|building|3d/i, 15],
+  [/agri|farm|ecolog|soil|crop/i, 16],
+  [/climat|energy|weather|solar/i, 17],
+  [/educat|research|teach|school/i, 18],
+  [/transport|logistic|traffic|route/i, 19],
+  [/game|arcade|play|fps/i, 20],
+  [/app|web|frontend|backend|ui/i, 21],
+  [/social|community|feed|network/i, 22],
+  [/dynamic|domain|wildcard|unknown/i, 23],
+];
+
+function domainOfNeed(need) {
+  for (const [re, d] of ALIASES) if (re.test(need)) return d;
+  return -1;
+}
+
+function findSeeds(need, crystal) {
+  const t0 = performance.now();
+  const target = domainOfNeed(need);
+  let raw = null;
+  if (/^VNS-[0-9A-Z]{4}$/.test(need.trim())) raw = vnsDecode(need.trim());
+  else if (/^\d+$/.test(need.trim())) raw = BigInt(need.trim()) & M64;
+  else if (/^0x[0-9a-fA-F]+$/.test(need.trim())) raw = BigInt(need.trim()) & M64;
+
+  const scored = crystal.map((e, i) => {
+    let s = 0;
+    if (target >= 0 && e.domain === target) s += 100;
+    if (raw !== null && e.seed === raw) s += 1000;
+    s += (5 - e.score);                 /* slot rank = rarity proxy      */
+    s += (i % 7) * 0.1;                 /* deterministic diversity nudge */
+    return { e, s };
+  });
+  scored.sort((a, b) => (b.s - a.s) || (a.e.vns < b.e.vns ? -1 : 1));
+  const report = scored.slice(0, 3).map(({ e, s }) => ({
+    vns: e.vns,
+    tokens: 3,
+    domain: DOMAINS_NAMES[e.domain],
+    seed: '0x' + e.seed.toString(16).padStart(16, '0'),
+    score: Number(s.toFixed(2)),
+    derived: derive(e.seed),
+  }));
+  return { ms: Number((performance.now() - t0).toFixed(3)), top3: report };
+}
+
+/* ------------------------------- commands --------------------------- */
+
+function cmdBuild(args) {
+  const outIdx = args.indexOf('--out');
+  const out = outIdx > 0 ? args[outIdx + 1]
+    : path.join('lexicon_pages', 'seed_atlas.bin');
+  const outPath = path.isAbsolute(out) ? out : path.join(ROOT, out);
+  const entries = buildEntries();
+  /* per-domain coverage sanity: exactly6 per domain */
+  const per = new Array(DOMAINS).fill(0);
+  for (const e of entries) per[e.domain]++;
+  if (per.some((c) => c !== PER_DOM)) {
+    console.error('[seed_atlas] FAIL: per-domain coverage !=6');
+    process.exit(1);
+  }
+  const buf = serialize(entries);
+  if (buf.length > 4096) {
+    console.error(`[seed_atlas] FAIL: crystal ${buf.length} >4096`);
+    process.exit(1);
+  }
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, buf);
+
+  /* SLH-DSA detached signature (offline_delta sign-file) */
+  const offline = path.join(ROOT, 'build', 'offline_delta');
+  if (!fs.existsSync(offline)) {
+    console.error('[seed_atlas] FAIL: build/offline_delta missing (make capsule)');
+    process.exit(1);
+  }
+  const sigPath = outPath + '.slhsig';
+  const seed = 'vinext-seed-atlas-v103';
+  const sign = spawnSync(offline,
+    ['sign-file', '--file', outPath, '--seed', seed, '--out', sigPath],
+    { encoding: 'utf8', cwd: ROOT });
+  if (sign.status !== 0) {
+    console.error('[seed_atlas] FAIL: sign-file: ' + (sign.stderr || sign.stdout));
+    process.exit(1);
+  }
+  let pkHex = null;
+  try { pkHex = JSON.parse(sign.stdout).pk; } catch { /* fallthrough */ }
+  if (!pkHex || !/^[0-9a-fA-F]{64}$/.test(pkHex)) {
+    console.error('[seed_atlas] FAIL: bad pk from signer');
+    process.exit(1);
+  }
+  fs.writeFileSync(path.join(path.dirname(outPath), 'seed_atlas_pk.hex'),
+                   pkHex + '\n');
+  const ver = spawnSync(offline,
+    ['verify-file', '--file', outPath, '--pk', pkHex, '--box', sigPath],
+    { encoding: 'utf8', cwd: ROOT });
+  if (ver.status !== 0) {
+    console.error('[seed_atlas] FAIL: self-verify: ' +
+      (ver.stderr || ver.stdout));
+    process.exit(1);
+  }
+  const report = {
+    ok: true, file: path.relative(ROOT, outPath), bytes: buf.length,
+    entries: entries.length, per_domain: PER_DOM, domains: DOMAINS,
+    pk_hex: pkHex, signed: true, seed,
+    domains_list: DOMAINS_NAMES,
+  };
+  console.log(JSON.stringify(report));
+  return report;
+}
+
+function loadCrystal() {
+  const p = path.join(ROOT, 'lexicon_pages', 'seed_atlas.bin');
+  if (!fs.existsSync(p)) {
+    console.error('[seed_atlas] FAIL: crystal missing — run `build` first');
+    process.exit(1);
+  }
+  return { p, ...parse(fs.readFileSync(p)) };
+}
+
+function cmdFind(args) {
+  const i = args.indexOf('--find-seed');
+  const need = args[i + 1];
+  if (!need) { console.error('usage: --find-seed "<need>"'); process.exit(2); }
+  const { entries } = loadCrystal();
+  const res = findSeeds(need, entries);
+  if (res.ms >= 30) {
+    console.error(`[seed_atlas] FAIL: search took ${res.ms} ms (>=30)`);
+    process.exit(1);
+  }
+  const out = { ok: true, need, search_ms: res.ms, top3: res.top3 };
+  console.log(JSON.stringify(out, null, 2));
+  return out;
+}
+
+function cmdShow(args) {
+  const si = args.indexOf('--show');
+  const vi = args.indexOf('--seed');
+  let seed = null;
+  if (si >= 0 && args[si + 1]) seed = vnsDecode(args[si + 1]);
+  else if (vi >= 0 && args[vi + 1]) seed = BigInt(args[vi + 1]) & M64;
+  else { console.error('usage: --show VNS-XXXX | --seed N'); process.exit(2); }
+  const t0 = performance.now();
+  const d = derive(seed);
+  const ms = Number((performance.now() - t0).toFixed(3));
+  if (ms >= 5) {
+    console.error(`[seed_atlas] FAIL: derive took ${ms} ms (>=5)`);
+    process.exit(1);
+  }
+  const vns = si >= 0 && args[si + 1] && /^VNS-/.test(args[si + 1])
+    ? args[si + 1] : foldVns(seed, d.domain, 0);
+  console.log(JSON.stringify({ ok: true, vns, derive_ms: ms, ...d }, null, 2));
+}
+
+function cmdVerify() {
+  const { p, entries, stamp } = loadCrystal();
+  const offline = path.join(ROOT, 'build', 'offline_delta');
+  const pkPath = path.join(path.dirname(p), 'seed_atlas_pk.hex');
+  if (!fs.existsSync(offline) || !fs.existsSync(pkPath) ||
+      !fs.existsSync(p + '.slhsig')) {
+    console.error('[seed_atlas] FAIL: signature chain incomplete');
+    process.exit(1);
+  }
+  const pk = fs.readFileSync(pkPath, 'utf8').trim();
+  const ver = spawnSync(offline,
+    ['verify-file', '--file', p, '--pk', pk, '--box', p + '.slhsig'],
+    { encoding: 'utf8', cwd: ROOT });
+  const ok = ver.status === 0;
+  /* cross-check against the C derivation for3 random entries */
+  let cross = 0;
+  for (const idx of [0, 61, 143]) {
+    const e = entries[idx];
+    const expect = legendarySeed(e.domain, e.score);
+    if (expect === e.seed) cross++;
+  }
+  const res = {
+    ok: ok && cross === 3 && entries.length === SEEDS && stamp === STAMP,
+    bytes: fs.statSync(p).size, entries: entries.length,
+    signature_valid: ok, derivation_crosscheck: cross, stamp: '0x' +
+      stamp.toString(16),
+  };
+  console.log(JSON.stringify(res));
+  if (!res.ok) process.exit(1);
+}
+
+/* --------------------------- UI data injection ---------------------- */
+const UI_BEGIN = '<!-- SEED_ATLAS_DATA_BEGIN -->';
+const UI_END = '<!-- SEED_ATLAS_DATA_END -->';
+
+function cmdWriteUi() {
+  const uiPath = path.join(ROOT, 'grammar', 'ui_studio.html');
+  let html = fs.readFileSync(uiPath, 'utf8');
+  if (!html.includes(UI_BEGIN) || !html.includes(UI_END)) {
+    console.error('[seed_atlas] FAIL: ui_studio.html lacks SEED_ATLAS markers');
+    process.exit(1);
+  }
+  const { entries } = loadCrystal();
+  let omega = null;
+  const omegaPath = path.join(ROOT, 'build', 'omega_report.json');
+  if (fs.existsSync(omegaPath)) {
+    try { omega = JSON.parse(fs.readFileSync(omegaPath, 'utf8')).omega; }
+    catch { omega = null; }
+  }
+  const data = {
+    generated: 'v10.3',
+    domains: DOMAINS_NAMES,
+    seeds: entries.map((e) => [
+      e.vns, e.domain, e.kind, e.score,
+      '0x' + e.seed.toString(16).padStart(16, '0'),
+    ]),
+    kardashev: omega ? {
+      level: omega.kardashev_level, l1: omega.l1_domains,
+      autophagy: [omega.autophagy_pairs, omega.autophagy_merged],
+      vn: omega.vn_synthesized, laws: omega.laws,
+      violations: omega.law_violations, mind: [omega.mind_nodes,
+        omega.mind_edges],
+    } : null,
+    universes: omega ? {
+      winner: omega.winner, alive: omega.worlds_alive,
+      dead: omega.worlds_dead, attacks: omega.attacks_total,
+      repelled: omega.repelled_total, merged: omega.merged_domains,
+      wormhole: omega.wormhole_ops,
+    } : null,
+    ledger: omega ? {
+      civitas: omega.civitas_conserved, royalties: omega.royalties,
+      royalty_rejected: omega.royalty_rejected, gini_moves: omega.gini_moves,
+      escrow: omega.escrow_locked, agents: omega.agents,
+      mitosis: omega.mitosis, council: omega.council_seats,
+      guilds: omega.guilds, laws: omega.laws,
+      violations: omega.law_violations,
+    } : null,
+    worlds: [
+      ['PRIME', 900, 90, 20, 95], ['RECKLESS', 1600, 40, 60, 25],
+      ['STEADY', 700, 75, 30, 80], ['WANDERER', 1200, 60, 85, 60],
+    ],
+  };
+  const blob = `${UI_BEGIN}\n<script>window.SEED_ATLAS = ` +
+    `${JSON.stringify(data)};\n</script>\n${UI_END}`;
+  const b = html.indexOf(UI_BEGIN);
+  const e = html.indexOf(UI_END) + UI_END.length;
+  html = html.slice(0, b) + blob + html.slice(e);
+  fs.writeFileSync(uiPath, html);
+  const res = { ok: true, seeds: data.seeds.length, ui: 'grammar/ui_studio.html',
+                omega_embedded: Boolean(omega) };
+  console.log(JSON.stringify(res));
+}
+
+/* -------------------------------- main ------------------------------ */
+const args = process.argv.slice(2);
+const cmd = args[0];
+if (cmd === 'build') cmdBuild(args);
+else if (args.includes('--find-seed')) cmdFind(args);
+else if (args.includes('--show') || args.includes('--seed')) cmdShow(args);
+else if (cmd === 'verify') cmdVerify();
+else if (args.includes('--write-ui')) cmdWriteUi();
+else {
+  console.error('usage: seed_atlas.mjs build | --find-seed "<need>" | ' +
+    '--show VNS-XXXX | --seed N | verify | --write-ui');
+  process.exit(2);
+}

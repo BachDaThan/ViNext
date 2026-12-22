@@ -24,9 +24,10 @@ int main(int argc, char **argv) {
 
     int holdout_phase = (strcmp(mode, "holdout") == 0);
     int round_phase = (strcmp(mode, "round") == 0);
-    if (!holdout_phase && !round_phase) {
+    int omega_phase = (strcmp(mode, "omega") == 0);
+    if (!holdout_phase && !round_phase && !omega_phase) {
         fprintf(stderr,
-                "usage: genesis_cosmos round|holdout [--out F] "
+                "usage: genesis_cosmos round|holdout|omega [--out F] "
                 "[--corpus-prefix P]\n");
         return 2;
     }
@@ -36,6 +37,74 @@ int main(int argc, char **argv) {
     ol_seed_all(&lx);
     static scratch_arena_t sa;
     sa_init(&sa);
+
+    /* ---- v10.3 OMEGA: multiverse + Kardashev + society + atlas ---- */
+    if (omega_phase) {
+        static gc_omega_stats_t st;
+        int rc = gc_omega_run(&lx, &sa, &st);
+        if (rc != 0) {
+            fprintf(stderr, "[omega] run failed rc=%d\n", rc);
+            return 100 + rc;
+        }
+        char j[4096];
+        int n = snprintf(j, sizeof j,
+            "{\"omega\":{\"winner\":%u,\"worlds_alive\":%u,"
+            "\"worlds_dead\":%u,\"winner_trials\":%u,"
+            "\"winner_hard\":%u,\"winner_loss\":%u,"
+            "\"attacks_total\":%u,\"repelled_total\":%u,"
+            "\"consistent_attacks\":%u,\"merged_domains\":%u,"
+            "\"wormhole_ops\":%u,\"branches_merged\":%u,"
+            "\"skills_new\":%u,\"kardashev_level\":%u,"
+            "\"l1_domains\":%u,\"autophagy_pairs\":%u,"
+            "\"autophagy_merged\":%u,\"cycles_r1\":%u,"
+            "\"cycles_r2\":%u,\"vn_synthesized\":%u,"
+            "\"bandit_updates\":%u,\"laws\":%u,"
+            "\"law_violations\":%u,\"mind_nodes\":%u,"
+            "\"mind_edges\":%u,\"agents\":%u,\"mitosis\":%u,"
+            "\"specialists\":%u,\"academy_grads\":%u,"
+            "\"royalties\":%u,\"royalty_rejected\":%u,"
+            "\"gini_moves\":%u,\"escrow_locked\":%u,"
+            "\"guilds\":%u,\"council_seats\":%u,"
+            "\"ao_rules_fired\":%u,\"ao_exprs\":%u,"
+            "\"ao_exprs_shrunk\":%u,\"ao_toks_in\":%u,"
+            "\"ao_toks_out\":%u,\"sa_bytes\":%u,"
+            "\"sa_entries\":%u,\"sa_find_ok\":%u,"
+            "\"sa_derive_ns\":%u,\"civitas_conserved\":%u,"
+            "\"arena_peak\":%u,\"scratch_ok\":%u}}",
+            st.winner, st.worlds_alive, st.worlds_dead,
+            st.winner_trials, st.winner_hard, st.winner_loss,
+            st.attacks_total, st.repelled_total, st.consistent_attacks,
+            st.merged_domains, st.wormhole_ops, st.branches_merged,
+            st.skills_new, st.kardashev_level,
+            st.l1_domains, st.autophagy_pairs, st.autophagy_merged,
+            st.cycles_r1, st.cycles_r2, st.vn_synthesized,
+            st.bandit_updates, st.laws, st.law_violations,
+            st.mind_nodes, st.mind_edges, st.agents, st.mitosis,
+            st.specialists, st.academy_grads, st.royalties,
+            st.royalty_rejected, st.gini_moves, st.escrow_locked,
+            st.guilds, st.council_seats, st.ao_rules_fired,
+            st.ao_exprs, st.ao_exprs_shrunk, st.ao_toks_in,
+            st.ao_toks_out, st.sa_bytes, st.sa_entries, st.sa_find_ok,
+            st.sa_derive_ns, st.civitas_conserved, st.arena_peak,
+            st.scratch_ok);
+        if (n < 0 || (size_t)n >= sizeof j) return 199;
+        if (out) {
+            FILE *f = fopen(out, "w");
+            if (!f) return 198;
+            fprintf(f, "%s\n", j);
+            fclose(f);
+        }
+        printf("%s\n", j);
+        fprintf(stderr,
+            "[omega] winner=W%u alive=%u dead=%u kardashev=%u "
+            "domains=%u laws=%u viol=%u ao_rules=%u sa=%uB "
+            "derive=%uns arena_peak=%uB\n",
+            st.winner, st.worlds_alive, st.worlds_dead,
+            st.kardashev_level, st.merged_domains, st.laws,
+            st.law_violations, st.ao_rules_fired, st.sa_bytes,
+            st.sa_derive_ns, st.arena_peak);
+        return 0;
+    }
     static gc_arena_t arena;
     gc_arena_init(&arena, &lx, &sa, 20261222u);
 
@@ -75,7 +144,7 @@ int main(int argc, char **argv) {
         return 7;
     }
 
-    char report[2048];
+    char report[16384];   /* base report + full inventory roster */
     int w = gc_report_json(&arena, report, sizeof(report));
     if (w < 0) return 8;
     if (out) {

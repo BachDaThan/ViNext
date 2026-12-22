@@ -37,6 +37,7 @@
   <span class="pill" id="modeBadge">Init...</span>
   <button id="btnGL" class="active">WebGL</button>
   <button id="btnWasm">Wasm 1.0</button>
+  <button id="btnMultiverse" title="Bản đồ Seed · Kardashev · Nhánh Universe · Sổ cái">🌌 Multiverse &amp; Seed Map</button>
   <label style="font-size:11px;color:#94a3b8">Morph <input id="morph" type="range" min="0" max="1" step="0.02" value="0.55"></label>
   <select id="lang">
     <option value="vi">Tiếng Việt</option>
@@ -441,6 +442,219 @@ requestAnimationFrame(tick);
     try { mc.registerTool(t); } catch (e) { console.warn('[webmcp] register failed', t.name, e); }
   }
   console.info(`[webmcp] registered ${tools.length} tools on ${document.modelContext ? 'document' : 'navigator'}.modelContext`);
+})();
+</script>
+
+<!-- ===================== v10.3 MULTIVERSE & SEED MAP ===================== -->
+<div id="omegaPanel" style="display:none;position:fixed;inset:0;z-index:60;background:rgba(2,6,23,.97);overflow:auto">
+  <div style="max-width:1080px;margin:0 auto;padding:18px">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <h2 style="margin:0;color:#38bdf8;font-size:18px">🌌 ViNext v10.3 — Multiverse &amp; Seed Map</h2>
+      <span class="pill" id="omegaLevel">Kardashev —</span>
+      <button id="omegaClose" style="margin-left:auto">✕ Đóng</button>
+    </div>
+    <div style="display:flex;gap:6px;margin:12px 0;flex-wrap:wrap" id="omegaTabs">
+      <button class="active" data-tab="map">🗺️ Bản đồ Seed (Chunkbase)</button>
+      <button data-tab="kard">🌳 Kardashev Ω</button>
+      <button data-tab="uni">🌠 Nhánh Universe</button>
+      <button data-tab="ledger">📒 Sổ cái Kinh tế–Lập pháp</button>
+    </div>
+
+    <section id="tab-map">
+      <canvas id="seedMap" width="1000" height="330" style="width:100%;background:#0b1120;border:1px solid #1e293b;border-radius:10px"></canvas>
+      <div id="seedDetail" style="margin-top:8px;font:12px ui-monospace,monospace;color:#a5f3fc;min-height:44px;background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:8px12px">
+        Nhấn một ô để tra cứu seed ·144 seed huyền thoại ·6 ô cho mỗi trong24 ngành.
+      </div>
+      <div id="seedLegend" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px"></div>
+    </section>
+
+    <section id="tab-kard" style="display:none">
+      <div id="kardTree" style="display:flex;gap:14px;align-items:stretch;flex-wrap:wrap"></div>
+      <div id="kardEvidence" style="margin-top:12px;font:12px ui-monospace,monospace;color:#94a3b8"></div>
+    </section>
+
+    <section id="tab-uni" style="display:none">
+      <div id="uniCards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px"></div>
+      <div id="uniSummary" style="margin-top:12px;font:12px ui-monospace,monospace;color:#94a3b8"></div>
+    </section>
+
+    <section id="tab-ledger" style="display:none">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px" id="ledgerCards"></div>
+      <h3 style="color:#7dd3fc;font-size:14px;margin:16px 0 6px">Hiến pháp MFOTL —8 luật đã tiến hóa</h3>
+      <table style="width:100%;border-collapse:collapse;font-size:12px" id="lawTable">
+        <tr style="color:#64748b;text-align:left"><th style="padding:4px">Luật</th><th>Điều khoản</th><th>Ngưỡng</th><th>Quan sát</th><th>Trạng thái</th></tr>
+      </table>
+    </section>
+  </div>
+</div>
+<!-- SEED_ATLAS_DATA_BEGIN -->
+<script>window.SEED_ATLAS = {"generated":"v10.3","domains":["astronomy","quantum","chem-mat","biology","medicine","math-logic","cs","pq-crypto","robot-iot","economics","law-ethics","philo-psych","languages","literature","music","arch-sdf","agri-eco","climate-energy","education","transport","games-60fps","app-web","social-media","dynamic"],"seeds":[["VNS-01A0",7,0,3,"0xac6915641698720e"],["VNS-030H",13,2,4,"0x2e299c33799a4287"],["VNS-05CK",18,4,1,"0xb352ea337f27694c"],["VNS-0DXS",7,3,1,"0x818ff30de3b37629"],["VNS-0FFX",1,2,1,"0x757e2dc4416d0ce1"],["VNS-0KEQ",6,0,4,"0x29713a9d752ec446"],["VNS-0PTD",8,4,1,"0x5aab7f25fe55b966"],["VNS-14VT",0,4,4,"0xbc4a56a87b00fce3"],["VNS-21YY",10,2,2,"0xb183e4b9eb4c6d9c"],["VNS-27Z3",8,0,2,"0xae90b50d6aa89fdd"],["VNS-2RNM",0,0,5,"0x1446b6d3e00b028c"],["VNS-2YQG",17,0,3,"0x94c9822f8e6d5071"],["VNS-30KP",18,1,3,"0x33ac07fb66eb21b6"],["VNS-3E1Q",16,0,4,"0x111f76a3b204397d"],["VNS-3TGY",2,3,1,"0x3ad6d4b129074a74"],["VNS-45DP",12,4,2,"0x5ec093be9098edc7"],["VNS-46PS",16,4,3,"0x9adcbbcb62a602a2"],["VNS-46V0",10,0,0,"0x5e8fe78b20f25b88"],["VNS-4E7B",8,2,4,"0xb0d8960d34198305"],["VNS-4WY8",23,3,5,"0xe8297fabd99e847f"],["VNS-54MF",1,1,0,"0x05ff654bef2e0d45"],["VNS-55RS",6,2,1,"0x142ef2e411c9e9d4"],["VNS-56GQ",15,0,5,"0x4ca7e8fd12fa034c"],["VNS-5E9H",12,1,4,"0x39bbf63b91f01c9e"],["VNS-5F3Q",2,4,2,"0xb02e102686c6eecb"],["VNS-5JP1",14,1,2,"0xb0adf6b9bfd8995d"],["VNS-60TX",5,4,4,"0x3839d791f36a9197"],["VNS-64PT",10,3,3,"0xda9fba545b1c38f1"],["VNS-69NS",20,0,5,"0xa85eb8adc702545c"],["VNS-6J62",11,0,4,"0x22647db5b462faab"],["VNS-6RDB",9,4,0,"0xdcf8d4aa32c03270"],["VNS-6ZF2",14,2,3,"0xf20006df9b2bf8f4"],["VNS-70JN",20,4,4,"0x92a92e0bc0b1243e"],["VNS-710M",11,3,2,"0xf5bae9bf2099ece6"],["VNS-79QE",23,3,0,"0xa30d522191bec3d9"],["VNS-7A8S",12,2,0,"0x73a6dbe2c30ddcc3"],["VNS-7BA6",14,3,4,"0x74fe352a930c1b07"],["VNS-7ET1",15,4,4,"0x7ea06134a89a278d"],["VNS-7HMS",23,0,2,"0x6f26b3f8db32596b"],["VNS-88AC",8,1,3,"0xc5a4df3f730e21aa"],["VNS-8B4W",1,0,4,"0xb47f30a9b4bee10e"],["VNS-8P69",3,3,5,"0xed24014e59b2fa2e"],["VNS-92CP",17,3,1,"0x882e7603eee651ca"],["VNS-97MA",14,4,5,"0x17f2bd75fa378228"],["VNS-9AXZ",13,3,5,"0x93969403ad02e642"],["VNS-9NXG",16,2,1,"0x4eb5798afc8260c1"],["VNS-A60M",0,2,2,"0x73b289a595e984fe"],["VNS-A8PN",0,3,3,"0x9e8e328cf717fd53"],["VNS-AVKK",22,2,0,"0x95be678d993324fa"],["VNS-B2F0",0,1,1,"0x9bf1149e2b5e48a8"],["VNS-B416",17,2,0,"0x89e4e98c03036939"],["VNS-BCX4",12,0,3,"0x70270f9d4fec7186"],["VNS-BK1B",20,3,3,"0x9948831117e33439"],["VNS-CV2K",3,3,0,"0x9f3030a120559d94"],["VNS-CWQJ",7,2,0,"0xf030e03ce2ee12a5"],["VNS-D3XP",5,0,5,"0x0f95fe2f575b7347"],["VNS-DMVH",21,1,0,"0xa270437926d0d74e"],["VNS-DV1C",21,1,5,"0x3b0f8fd5b669c6fc"],["VNS-F0KB",6,3,2,"0x3a066b6e41b44572"],["VNS-FABV",2,2,5,"0xe80e6b45a0d294e9"],["VNS-FDB4",19,1,2,"0x7eaf72d23e0501c8"],["VNS-FG8S",20,0,0,"0x68119cb79c2bc4bc"],["VNS-FH1C",22,3,1,"0x0e20e42d759b940f"],["VNS-FJW0",21,2,1,"0x46f7510aa1737ece"],["VNS-FKPF",7,1,4,"0xdc30166ddd7f04cd"],["VNS-G0AC",8,3,0,"0x062222a79053085f"],["VNS-G4F1",9,0,1,"0xcca43df1bc00de02"],["VNS-G576",20,2,2,"0xadfc01a72c70f6bd"],["VNS-GCS4",3,1,3,"0x0115138af4cc77c7"],["VNS-GPMT",4,2,3,"0x9da21915b619c978"],["VNS-H30X",6,1,0,"0x7a152f6c0b9e8e23"],["VNS-HKFB",5,2,2,"0xe4511c34870eefa9"],["VNS-HMAB",19,2,3,"0x45429f55bbbacb4a"],["VNS-HPF6",15,1,1,"0x2e0c97a112bf02c6"],["VNS-HYY1",22,4,2,"0xc51ad54b98f79793"],["VNS-J0ZT",23,2,4,"0xa494dd7cfed9a44a"],["VNS-J71X",18,2,4,"0xe09be99e1b1d35ec"],["VNS-J9ZS",13,0,2,"0xa03e1a1359cce320"],["VNS-JNTW",18,3,0,"0xf117a5041e4d9af3"],["VNS-JP3Q",18,0,2,"0x2bce388479f6bba9"],["VNS-JW95",4,3,4,"0x878b3fa19b3dc9ef"],["VNS-K2QE",11,2,1,"0x91593c66287bd40c"],["VNS-K556",10,0,5,"0x4b1a682acfc85ba5"],["VNS-KAJG",19,4,0,"0x1e5c1120e70984e1"],["VNS-KPR3",4,4,0,"0x1a1739b771959d9e"],["VNS-M0CD",3,0,2,"0x04723e2655eba279"],["VNS-M81C",12,3,1,"0x0727b1cfd967b051"],["VNS-MC70",8,3,5,"0x09edbb5e1ea3ef6d"],["VNS-MC8F",6,1,5,"0xce44ff3923e5caea"],["VNS-MEQ3",22,1,4,"0x6d841aa54d0bc9d7"],["VNS-MHF1",9,2,3,"0x32c4b7796d8b17cf"],["VNS-MMKW",18,3,5,"0xb683e3c54d930e7d"],["VNS-MN1Z",16,1,5,"0x9dc58bc626d37044"],["VNS-MSG9",17,2,5,"0xbbcb0f28281c15c3"],["VNS-MY0N",14,0,1,"0x29b82ae8b64e22c9"],["VNS-N3QB",1,3,2,"0x36342d9875adc95e"],["VNS-N5NC",14,4,0,"0xe6b698f3080bfe3c"],["VNS-NEQP",11,4,3,"0x1f7007d624976d86"],["VNS-NSE2",23,4,1,"0x65f73e54fe2467ba"],["VNS-NVD8",2,0,3,"0x58cac163f46586f5"],["VNS-P4RT",13,1,3,"0x3580facdbd8690b4"],["VNS-QAYE",10,4,4,"0x374ee9d42745be95"],["VNS-QB86",11,1,5,"0x872a573930105093"],["VNS-QTF3",6,4,3,"0xa2888f2c21a56a80"],["VNS-QW27",23,1,3,"0x91c3fdcf7b364bb1"],["VNS-R0X6",21,4,3,"0x09c76c7cef9fd961"],["VNS-RW88",17,1,4,"0x5e625d3fd3cdae21"],["VNS-S2FF",5,1,1,"0x1066807e0ddd88bc"],["VNS-S4Z9",7,2,5,"0x737d1c238f09afe7"],["VNS-S9KC",5,0,0,"0xa56cb2418f7cfdea"],["VNS-SC0P",19,4,5,"0x28d7797a30d708c0"],["VNS-SDGM",21,0,4,"0x32fb9a7c30ea9da8"],["VNS-SHES",15,2,2,"0xadb7773aa268b2cc"],["VNS-ST8M",3,2,4,"0xf5e8a3eb68df04f0"],["VNS-STPC",9,3,4,"0xf6720786bf3e6742"],["VNS-SX2N",21,3,2,"0x74612c01f168ac63"],["VNS-SXG8",13,4,1,"0x83c91cb5be3dae7b"],["VNS-T3KW",9,4,5,"0x2dfeeafd01eb8393"],["VNS-T6P7",16,3,2,"0x7f2035b65d96a083"],["VNS-T6WN",9,1,2,"0x5a75d7528e540c2d"],["VNS-TDCW",4,1,2,"0xb8d84d6c26a9e7e1"],["VNS-V4AY",19,3,4,"0xf0f01c97553398b3"],["VNS-V5VV",2,1,4,"0xd7dd84093b6c7eed"],["VNS-V8W4",5,3,3,"0x813ab246820cf739"],["VNS-VCDM",13,3,0,"0xee392dafb5d35989"],["VNS-VGAG",17,4,2,"0x4d7e2c0fe71143e9"],["VNS-VK3K",19,0,1,"0x19d49e9b30cb2830"],["VNS-VWYA",16,1,0,"0xc5fdc12f2768823a"],["VNS-VZ9S",7,4,2,"0x5a5311a2256ed445"],["VNS-WR43",12,2,5,"0x84960c464f88bb90"],["VNS-WVEK",22,2,5,"0x7ffa1ae6935c7821"],["VNS-WVZZ",22,0,3,"0xf5821fe463595b70"],["VNS-X2JN",3,4,1,"0x30bee2957bd52115"],["VNS-X6VJ",20,1,1,"0x1797c09e006ec709"],["VNS-XB8P",4,4,5,"0xb8bab39aab97a474"],["VNS-XKS0",15,0,0,"0x5c4b19700c07f8de"],["VNS-YKWY",1,1,5,"0x975b1092b83731d1"],["VNS-Z6AE",11,1,0,"0x81dc2305f56f05f3"],["VNS-Z8AX",2,2,0,"0xa564459aa1987dfb"],["VNS-ZCME",4,0,1,"0xa5a0bd81d847b232"],["VNS-ZD66",15,3,3,"0xdccc49d15a0dd2e5"],["VNS-ZF97",10,1,1,"0xeefe6abace2c0df2"],["VNS-ZFP6",0,0,0,"0x1b159386341dc682"],["VNS-ZW9M",1,4,3,"0x3c28714eef15239d"]],"kardashev":{"level":5,"l1":24,"autophagy":[3773,40],"vn":40,"laws":8,"violations":0,"mind":[123,1332]},"universes":{"winner":0,"alive":3,"dead":1,"attacks":1538,"repelled":1350,"merged":40,"wormhole":52},"ledger":{"civitas":1,"royalties":1,"royalty_rejected":1,"gini_moves":1,"escrow":1000,"agents":44,"mitosis":32,"council":7,"guilds":12,"laws":8,"violations":0},"worlds":[["PRIME",900,90,20,95],["RECKLESS",1600,40,60,25],["STEADY",700,75,30,80],["WANDERER",1200,60,85,60]]};
+</script>
+<!-- SEED_ATLAS_DATA_END -->
+<script>
+(function(){
+  const panel = document.getElementById('omegaPanel');
+  document.getElementById('btnMultiverse').onclick = () => {
+    panel.style.display = 'block'; renderOmega();
+  };
+  document.getElementById('omegaClose').onclick = () => { panel.style.display = 'none'; };
+  document.getElementById('omegaTabs').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    for (const x of document.querySelectorAll('#omegaTabs button')) x.classList.toggle('active', x === b);
+    for (const id of ['map','kard','uni','ledger'])
+      document.getElementById('tab-' + id).style.display =
+        (b.dataset.tab === id) ? '' : 'none';
+  };
+  const M64 = (1n << 64n) - 1n;
+  const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+  function splitmix64(x){ x=(x+0x9E3779B97F4A7C15n)&M64; let z=x;
+    z=((z^(z>>30n))*0xBF58476D1CE4E5B9n)&M64;
+    z=((z^(z>>27n))*0x94D049BB133111EBn)&M64; return (z^(z>>31n))&M64; }
+  function derive(seed){ seed&=M64; const domain=Number(seed%24n);
+    const mask=Number((seed>>8n)&0x3FFFn)|1;
+    let a=11+Number((seed>>22n)%245n), b=11+Number((seed>>30n)%245n);
+    if(a===b) b=(b===255)?11:b+1;
+    return {domain, mask, dyn:[a,b],
+      proofs:16+Number((seed>>40n)%113n),
+      roles:[Number((seed>>52n)%12n),Number((seed>>56n)%12n)],
+      wonders:1+Number((seed>>19n)%6n)}; }
+  const ARCH=['Explorer','Proposer','Solver','Toolsmith','Judge','Adversary','Sentinel','Economist','Legislator','Archivist','Mentor','Autophagist'];
+  const LAWS=[
+    ['escrow_solvency','Số dư ESCROW bằng đúng phần escrow đã khóa còn hiệu lực'],
+    ['conservation','Tổng tín dụng CIVITAS bảo toàn đúng65.536'],
+    ['royalty_account','Mỗi lần phát bản quyền được ghi nhận và khớp escrow'],
+    ['gini_cap','Hệ số Gini số dư không vượt ngưỡng chống độc quyền đã tiến hóa'],
+    ['miners_floor','Tài khoản MINERS không tụt dưới90% mức quan sát được'],
+    ['guild_parity','Số thành viên các hội không chênh quá ngưỡng tương đương'],
+    ['academy_flow','Số tốt nghiệp Academy phù hợp nhịp nhân bản vai trò'],
+    ['money_approval','Mọi lệnh tiền tệ bắt buộc ONCE[0,5000] approved(target)']];
+  let rendered = false;
+  function renderOmega(){
+    if (rendered) return; rendered = true;
+    const D = window.SEED_ATLAS;
+    if (!D) {
+      document.getElementById('seedDetail').textContent =
+        'Thiếu dữ liệu — chạy `node scripts/seed_atlas.mjs build` + `scripts/omega_multiverse.mjs` rồi tải lại trang.';
+      return;
+    }
+    document.getElementById('omegaLevel').textContent =
+      'Kardashev Level ' + (D.kardashev ? D.kardashev.level : '?');
+    drawMap(D); drawKard(D); drawUni(D); drawLedger(D);
+  }
+  function drawMap(D){
+    const cv = document.getElementById('seedMap'), cx = cv.getContext('2d');
+    const cw = 38, ch = 40, x0 = 74, y0 = 44;
+    cx.clearRect(0,0,cv.width,cv.height);
+    cx.font = '11px ui-monospace,monospace';
+    for (let d = 0; d < 24; d++){
+      cx.fillStyle = '#64748b';
+      cx.save(); cx.translate(66, y0 + d*ch + ch/2 + 3); cx.textAlign='right';
+      cx.fillText(D.domains[d], 0, 0); cx.restore();
+    }
+    for (let k = 0; k < 6; k++){
+      cx.fillStyle = '#64748b'; cx.textAlign='center';
+      cx.fillText('slot' + k, x0 + k*cw + cw/2, 34);
+    }
+    D.seeds.forEach((s, i) => {
+      const [vns, dom, kind, score] = s;
+      const x = x0 + (i % 6)*cw, y = y0 + Math.floor(i/6)*ch;
+      const hue = (dom * 15) % 360;
+      cx.fillStyle = `hsl(${hue},65%,${38 + kind*6}%)`;
+      cx.strokeStyle = '#0f172a'; cx.lineWidth = 2;
+      cx.beginPath(); cx.roundRect(x+3, y+3, cw-6, ch-6, 6); cx.fill(); cx.stroke();
+      cx.fillStyle = '#f8fafc'; cx.font = '10px ui-monospace,monospace';
+      cx.textAlign='center'; cx.fillText(vns.slice(4), x + cw/2, y + ch/2 + 3);
+      s._xy = [x, y, cw, ch];
+    });
+    cv.onclick = (ev) => {
+      const r = cv.getBoundingClientRect();
+      const mx = (ev.clientX - r.left) * (cv.width / r.width);
+      const my = (ev.clientY - r.top) * (cv.height / r.height);
+      const hit = D.seeds.find(s => s._xy && mx >= s._xy[0] && mx <= s._xy[0]+s._xy[2] &&
+                                    my >= s._xy[1] && my <= s._xy[1]+s._xy[3]);
+      const el = document.getElementById('seedDetail');
+      if (!hit) return;
+      const seed = BigInt(hit[4]);
+      const dv = derive(seed);
+      const skills = [...Array(14).keys()].filter(i => (dv.mask >> i) & 1).join(',');
+      el.innerHTML = `<b style="color:#38bdf8">${hit[0]}</b> · ngành <b>${D.domains[hit[1]]}</b>` +
+        ` · seed <code>${hit[4]}</code>` +
+        `<br>derive: skills=[${skills}] dyn=${dv.dyn.join(',')} proofs=${dv.proofs}` +
+        ` roles=${dv.roles.map(r=>ARCH[r]).join('+')} wonders=${dv.wonders}` +
+        ` <span style="color:#64748b">(lazy,0 byte lưu trữ)</span>`;
+    };
+    const lg = document.getElementById('seedLegend');
+    lg.innerHTML = D.domains.map((n, d) =>
+      `<span class="pill" style="background:hsl(${(d*15)%360},45%,22%)">${d}:${n}</span>`).join('');
+  }
+  function drawKard(D){
+    const levels = [
+      ['I','Phủ24 ngành tổng', D.kardashev ? D.kardashev.l1 + '/24' : '—'],
+      ['II','Autophagy CPU/mã', D.kardashev ? D.kardashev.autophagy[0] + ' cặp · ' + D.kardashev.autophagy[1] + ' hợp nhất' : '—'],
+      ['III','Sinh vi chương trình .vn', D.kardashev ? D.kardashev.vn + ' miền mới' : '—'],
+      ['IV','EVOLVE-BLOCK + Hiến pháp', D.kardashev ? D.kardashev.laws + ' luật · ' + D.kardashev.violations + ' vi phạm' : '—'],
+      ['V','Holographic Omega Mind', D.kardashev ? D.kardashev.mind[0] + ' đỉnh · ' + D.kardashev.mind[1] + ' cạnh HDC' : '—'],
+    ];
+    const cur = D.kardashev ? D.kardashev.level : 0;
+    document.getElementById('kardTree').innerHTML = levels.map((L, i) => {
+      const on = i < cur;
+      return `<div style="flex:1;min-width:180px;background:${on ? '#0c4a6e' : '#0f172a'};
+        border:1px solid ${on ? '#38bdf8' : '#1e293b'};border-radius:12px;padding:12px;
+        ${i ? 'box-shadow:-14px 0 0 -10px ' + (i < cur ? '#38bdf8' : '#1e293b') : ''}">
+        <div style="font-size:22px;color:${on ? '#38bdf8' : '#475569'}">L${L[0]}</div>
+        <div style="font-size:13px;font-weight:700;margin:4px 0">${L[1]}</div>
+        <div style="font:11px ui-monospace,monospace;color:${on ? '#a5f3fc' : '#64748b'}">${L[2]}</div>
+        <div style="font-size:11px;color:${on ? '#4ade80' : '#64748b'}">${on ? '✓ chứng minh' : 'chưa lên cấp'}</div>
+      </div>`;
+    }).join('');
+    document.getElementById('kardEvidence').textContent = D.kardashev
+      ? `Bằng chứng: autophagy ${D.kardashev.autophagy[0]} cặp kiểm tra / ${D.kardashev.autophagy[1]} hợp nhất · ${D.kardashev.vn} vi chương trình .vn · ${D.kardashev.laws} luật MFOTL (${D.kardashev.violations} vi phạm) · mind ${D.kardashev.mind[0]} đỉnh/${D.kardashev.mind[1]} cạnh`
+      : '';
+  }
+  function drawUni(D){
+    const W = D.worlds || [];
+    const uni = D.universes || {};
+    document.getElementById('uniCards').innerHTML = W.map((w, i) => {
+      const isWinner = uni.winner === i;
+      const dead = (uni.alive != null) && !isWinner && i >= (uni.alive + (uni.dead || 0)) ;
+      return `<div style="background:${isWinner ? '#14532d' : '#0f172a'};
+        border:2px solid ${isWinner ? '#4ade80' : '#334155'};border-radius:12px;padding:12px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <b style="color:${isWinner ? '#4ade80' : '#e2e8f0'}">${w[0]} ${isWinner ? '👑' : ''}</b>
+          <span class="pill">${isWinner ? 'TIMELINE CHÍNH' : 'nhánh'}</span>
+        </div>
+        <div style="font:11px ui-monospace,monospace;color:#94a3b8;margin-top:8px">
+          CPU ${w[1]} MHz · nén ${w[2]}%<br>khám phá ${w[3]}% · an toàn ${w[4]}%
+        </div></div>`;
+    }).join('');
+    document.getElementById('uniSummary').innerHTML = D.universes
+      ? `Sống: ${uni.alive} · Đào thải: ${uni.dead} · Tấn công ${uni.attacks} / bị đẩy lùi ${uni.repelled} · Wormhole Bridge ghi ${uni.wormhole} bản ghi FlashDB v2 · hợp nhất ${uni.merged} miền động vào Prime`
+      : '';
+  }
+  function drawLedger(D){
+    const L = D.ledger || {};
+    const cards = [
+      ['CIVITAS bảo toàn', L.civitas ? '65.536 ✓' : '✗'],
+      ['Escrow khóa', L.escrow ?? '—'],
+      ['Royalties SLH-DSA', (L.royalties ?? '—') + ' (từ chối ' + (L.royalty_rejected ?? '—') + ')'],
+      ['Thuế Gini di chuyển', L.gini_moves ?? '—'],
+      ['Công dân / nhân bản', (L.agents ?? '—') + ' / ' + (L.mitosis ?? '—')],
+      ['Hội / Nghị viện', (L.guilds ?? '—') + ' / ' + (L.council ?? '—')],
+    ];
+    document.getElementById('ledgerCards').innerHTML = cards.map(c =>
+      `<div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:10px 12px">
+        <div style="font-size:11px;color:#64748b">${c[0]}</div>
+        <div style="font-size:17px;font-weight:700;color:#7dd3fc">${c[1]}</div></div>`).join('');
+    const tbl = document.getElementById('lawTable');
+    while (tbl.rows.length > 1) tbl.deleteRow(1);
+    for (const [name, desc] of LAWS) {
+      const r = tbl.insertRow();
+      r.innerHTML = `<td style="padding:4px;color:#38bdf8;font-family:ui-monospace,monospace">${name}</td>
+        <td style="color:#cbd5e1">${desc}</td><td style="color:#94a3b8">dữ liệu</td>
+        <td style="color:#94a3b8">đo được</td>
+        <td style="color:${(L.violations ?? 0) === 0 ? '#4ade80' : '#f87171'}">${(L.violations ?? 0) === 0 ? '✓ hiệu lực' : 'vi phạm'}</td>`;
+    }
+  }
 })();
 </script>
 </body>

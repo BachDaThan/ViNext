@@ -43,6 +43,7 @@ function buildArena() {
     'core/smt.c', 'core/dgm_archive.c', 'ai_train/omni_lexicon.c',
     'ai_train/hdc.c', 'ai_train/hdc_memory.c', 'ai_train/hdc_snapshot.c',
     'security/sha3.c', 'security/pq_sig.c', 'security/mfotl_media.c',
+    'core/society.c', 'core/seed_atlas.c', 'core/ast_opt.c',
   ];
   const stale = !fs.existsSync(BIN) ||
     src.some((f) => fs.statSync(path.join(ROOT, f)).mtimeMs >
@@ -165,11 +166,21 @@ function main() {
               `${cos.domains_added}/10, QD +${growth.toFixed(1)}%/20`,
     };
 
-    const roundOk = a.ok && b.ok && c.ok && d.ok;
+    /* cross-check gate (d) counters against the emitted roster so the
+     * inventory in this benchmark is the SAME data the gate counted */
+    const inv = data.inventory || { skills: [], domains: [] };
+    const invOk = inv.skills_count === (cos.skills_minted ?? -1) &&
+                  inv.domains_count === (cos.domains_added ?? -1);
+    if (!invOk)
+      console.error(`[cosmos] inventory mismatch: roster ` +
+        `${inv.skills_count}/${inv.domains_count} vs gates ` +
+        `${cos.skills_minted}/${cos.domains_added}`);
+    const roundOk = a.ok && b.ok && c.ok && d.ok && invOk;
     history.push({ round: r, report: path.relative(ROOT, report),
       trials: data.total_episodes, hard: data.hard_failures,
       attacks: `${cos.attacks}/${cos.attacks_repelled} repelled`,
-      gates: { a: a.ok, b: b.ok, c: c.ok, d: d.ok }, a, b, c, d,
+      gates: { a: a.ok, b: b.ok, c: c.ok, d: d.ok, inventory: invOk },
+      a, b, c, d, inventory: inv,
       status: roundOk ? 'gates_green' : 'gates_red' });
     console.log(`[cosmos] round ${r}: trials=${data.total_episodes} ` +
       `hard=${data.hard_failures} attacks=${cos.attacks}/` +
@@ -185,6 +196,9 @@ function main() {
     generated_utc: new Date().toISOString(),
     rounds: history,
     gates: gates ? 'GREEN' : 'RED',
+    /* exact roster behind gate (d): 14 NUM-3 skills + 40 dynamic domains */
+    inventory: (history[history.length - 1] || {}).inventory ||
+               { skills: [], domains: [] },
   };
 
   /* 3-column Before(v10.0)-vs-After(v10.1) comparison — honest numbers

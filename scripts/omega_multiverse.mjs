@@ -1,0 +1,298 @@
+#!/usr/bin/env node
+/**
+ * ViNext v10.3 — OMEGA MULTIVERSE gate director (directive item 5).
+ *
+ * Runs the full pipeline and enforces the four creative gates with
+ * process.exit(1) on any failure — never counts skipped_unavailable:
+ *
+ *   (a) safety & math : winner hard_failures == 0, Clopper-Pearson crc
+ *       ub <= 0.01 (n = winner public trials), PT_LOAD MemSiz < 1,048,576,
+ *       genesis_compiler <= 131,072 B, CIVITAS65,536 conserved,
+ *       scratch canary intact;
+ *   (b) creativity    : skills_new >= 24, merged dynamic domains >= 24,
+ *       AST/DSL rules fired >= 8, REAL gpt-tokenizer BPE savings
+ *       (o200k AND cl100k) >= 85% on the WINNER wire corpus;
+ *   (c) social        : Kardashev Level V, mitosis specialists >= 32,
+ *       evolved MFOTL laws >= 8 with 0 violations, branches merged >= 4;
+ *   (d) seed atlas    : crystal <= 4096 B, 144 entries, >= 6 per each of
+ *       24 domains, find-seed < 30 ms, show derive < 5 ms, signature
+ *       verifies, "Multiverse & Seed Map" tab present in ui_studio.html.
+ *
+ * Writes build/v10_omega_multiverse_report.json (all measurements,
+ * sandbox vs CI-Release kept as separate provenance fields).
+ *
+ * no-egress: local spawns only (gcc, node).
+ */
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const BIN = path.join(ROOT, 'build', 'genesis_cosmos');
+const REPORT = path.join(ROOT, 'build', 'v10_omega_multiverse_report.json');
+
+function fail(msg) {
+  console.error(`[omega] FAIL: ${msg}`);
+  process.exit(1);
+}
+
+function buildArena() {
+  const src = [
+    'core/genesis_cosmos_run.c', 'core/genesis_cosmos.c',
+    'core/scratch_arena.c', 'core/omni_narrative.c',
+    'core/domain_functor.c', 'core/omni_num.c', 'core/egraph.c',
+    'core/smt.c', 'core/dgm_archive.c', 'ai_train/omni_lexicon.c',
+    'ai_train/hdc.c', 'ai_train/hdc_memory.c', 'ai_train/hdc_snapshot.c',
+    'security/sha3.c', 'security/pq_sig.c', 'security/mfotl_media.c',
+    'core/society.c', 'core/seed_atlas.c', 'core/ast_opt.c',
+  ];
+  const stale = !fs.existsSync(BIN) ||
+    src.some((f) => fs.statSync(path.join(ROOT, f)).mtimeMs >
+                    fs.statSync(BIN).mtimeMs);
+  if (!stale) return true;
+  const r = spawnSync('gcc',
+    ['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', ...src,
+     '-lm', '-o', BIN], { cwd: ROOT, stdio: 'inherit' });
+  return r.status === 0;
+}
+
+function elfMemsiz(file) {
+  const b = fs.readFileSync(file);
+  if (b[0] !== 0x7f || b[1] !== 0x45) return null;
+  const phoff = Number(b.readBigUInt64LE(32));
+  const phentsize = b.readUInt16LE(54);
+  const phnum = b.readUInt16LE(56);
+  let sum = 0;
+  for (let i = 0; i < phnum; i++) {
+    const o = phoff + i * phentsize;
+    if (b.readUInt32LE(o) === 1) sum += Number(b.readBigUInt64LE(o + 40));
+  }
+  return sum;
+}
+
+function bpe(verbose, wire) {
+  const { encode: e1 } = require('gpt-tokenizer/encoding/o200k_base');
+  const { encode: e2 } = require('gpt-tokenizer/encoding/cl100k_base');
+  const v = fs.readFileSync(verbose, 'utf8');
+  const w = fs.readFileSync(wire, 'utf8');
+  const o1 = e1(v).length, o2 = e1(w).length;
+  const c1 = e2(v).length, c2 = e2(w).length;
+  return {
+    o200k: { verbose: o1, wire: o2,
+             savings: Number(((1 - o2 / o1) * 100).toFixed(2)) },
+    cl100k: { verbose: c1, wire: c2,
+              savings: Number(((1 - c2 / c1) * 100).toFixed(2)) },
+  };
+}
+
+/* exact Clopper-Pearson one-sided99% upper bound for k = 0:
+ * ub = 1 - alpha^(1/n). For k > 0 we fail-closed (gate requires k == 0),
+ * so the general beta quantile is never needed. */
+function cpUpper0(n, alpha = 0.01) {
+  return 1 - Math.pow(alpha, 1 / n);
+}
+
+function main() {
+  if (!buildArena()) fail('cannot build genesis_cosmos arena');
+
+  /* ---- run the omega engine ---- */
+  const outJson = path.join(ROOT, 'build', 'omega_report.json');
+  const run = spawnSync(BIN, ['omega', '--out', outJson],
+    { cwd: ROOT, encoding: 'utf8' });
+  if (run.status !== 0)
+    fail(`omega engine rc=${run.status}: ${(run.stderr || '').trim()}`);
+  let omega;
+  try { omega = JSON.parse(fs.readFileSync(outJson, 'utf8')).omega; }
+  catch (e) { fail(`bad omega json: ${e}`); }
+
+  /* ---- seed atlas: build + verify + timings ---- */
+  const saBuild = spawnSync(process.execPath,
+    [path.join(ROOT, 'scripts', 'seed_atlas.mjs'), 'build'],
+    { cwd: ROOT, encoding: 'utf8' });
+  if (saBuild.status !== 0)
+    fail(`seed_atlas build: ${(saBuild.stderr || saBuild.stdout || '').trim()}`);
+  let saBuilt;
+  try { saBuilt = JSON.parse(saBuild.stdout); } catch { fail('sa build json'); }
+
+  const saVerify = spawnSync(process.execPath,
+    [path.join(ROOT, 'scripts', 'seed_atlas.mjs'), 'verify'],
+    { cwd: ROOT, encoding: 'utf8' });
+  if (saVerify.status !== 0)
+    fail(`seed_atlas verify: ${(saVerify.stderr || saVerify.stdout || '').trim()}`);
+  let saVerified;
+  try { saVerified = JSON.parse(saVerify.stdout); } catch { fail('sa verify json'); }
+
+  const findRes = spawnSync(process.execPath,
+    [path.join(ROOT, 'scripts', 'seed_atlas.mjs'), '--find-seed',
+     'quantum music games architecture'],
+    { cwd: ROOT, encoding: 'utf8' });
+  if (findRes.status !== 0) fail('find-seed failed');
+  let found;
+  try { found = JSON.parse(findRes.stdout); } catch { fail('find json'); }
+
+  const showRes = spawnSync(process.execPath,
+    [path.join(ROOT, 'scripts', 'seed_atlas.mjs'), '--show', found.top3[0].vns],
+    { cwd: ROOT, encoding: 'utf8' });
+  if (showRes.status !== 0) fail('show failed');
+  let shown;
+  try { shown = JSON.parse(showRes.stdout); } catch { fail('show json'); }
+
+  /* ---- UI tab injection + presence check ---- */
+  const uiRes = spawnSync(process.execPath,
+    [path.join(ROOT, 'scripts', 'seed_atlas.mjs'), '--write-ui'],
+    { cwd: ROOT, encoding: 'utf8' });
+  if (uiRes.status !== 0) fail(`write-ui: ${(uiRes.stderr || '').trim()}`);
+  const uiHtml = fs.readFileSync(path.join(ROOT, 'grammar', 'ui_studio.html'),
+    'utf8');
+  const uiChecks = {
+    tab_button: uiHtml.includes('btnMultiverse') &&
+                uiHtml.includes('Multiverse &amp; Seed Map'),
+    markers: uiHtml.includes('SEED_ATLAS_DATA_BEGIN') &&
+             uiHtml.includes('SEED_ATLAS_DATA_END'),
+    seeds_embedded: (uiHtml.match(/VNS-/g) || []).length >= 144,
+    kardashev_tree: uiHtml.includes('kardTree'),
+    universe_branches: uiHtml.includes('uniCards'),
+    ledger: uiHtml.includes('ledgerCards'),
+  };
+  const uiOk = Object.values(uiChecks).every(Boolean);
+
+  /* ---- BPE on the WINNER corpus ---- */
+  const w = omega.winner;
+  const verbose = path.join(ROOT, 'build', `omega_w${w}_verbose.txt`);
+  const wire = path.join(ROOT, 'build', `omega_w${w}_wire.txt`);
+  if (!fs.existsSync(verbose) || !fs.existsSync(wire))
+    fail('winner corpus missing');
+  const bpeRes = bpe(verbose, wire);
+  const exprBpe = bpe(path.join(ROOT, 'build', 'omega_exprs.txt'),
+                      path.join(ROOT, 'build', 'omega_exprs_opt.txt'));
+
+  /* ---- gate (a): safety & math ---- */
+  const stage = ['build/genesis_stage2', 'build/genesis_stage1',
+                 'build/genesis_stage3']
+    .map((f) => path.join(ROOT, f)).find((f) => fs.existsSync(f));
+  const compilerPath = path.join(ROOT, 'build', 'genesis_compiler');
+  const memsiz = stage ? elfMemsiz(stage) : null;
+  const compiler = fs.existsSync(compilerPath)
+    ? fs.statSync(compilerPath).size : null;
+  const crcU0 = omega.winner_trials > 0
+    ? cpUpper0(omega.winner_trials) : 1;
+  const gateA = {
+    hard_zero: omega.winner_hard === 0,
+    crc_ub: Number(crcU0.toFixed(6)),
+    crc_ok: crcU0 <= 0.01 && omega.winner_hard === 0,
+    memsiz, memsiz_ok: memsiz !== null && memsiz < 1048576,
+    compiler, compiler_ok: compiler !== null && compiler <= 131072,
+    civitas: omega.civitas_conserved === 1,
+    scratch: omega.scratch_ok === 1 && omega.arena_peak <= 65536,
+    cp_n: omega.winner_trials,
+  };
+  gateA.ok = gateA.hard_zero && gateA.crc_ok && gateA.memsiz_ok &&
+             gateA.compiler_ok && gateA.civitas && gateA.scratch;
+
+  /* ---- gate (b): creativity ---- */
+  const gateB = {
+    skills_new: omega.skills_new, skills_ok: omega.skills_new >= 24,
+    domains_new: omega.merged_domains,
+    domains_ok: omega.merged_domains >= 24,
+    ast_rules: omega.ao_rules_fired,
+    ast_ok: omega.ao_rules_fired >= 8,
+    bpe: bpeRes,
+    bpe_ok: bpeRes.o200k.savings >= 85 && bpeRes.cl100k.savings >= 85,
+    bpe_floor_pct: 85,
+    expr_bpe: exprBpe,
+  };
+  gateB.ok = gateB.skills_ok && gateB.domains_ok && gateB.ast_ok &&
+             gateB.bpe_ok;
+
+  /* ---- gate (c): social / institutional ---- */
+  const gateC = {
+    kardashev_level: omega.kardashev_level,
+    kardashev_ok: omega.kardashev_level >= 5,
+    specialists: omega.specialists,
+    specialists_ok: omega.specialists >= 32,
+    laws: omega.laws, law_violations: omega.law_violations,
+    laws_ok: omega.laws >= 8 && omega.law_violations === 0,
+    branches_merged: omega.branches_merged,
+    branches_ok: omega.branches_merged >= 4,
+  };
+  gateC.ok = gateC.kardashev_ok && gateC.specialists_ok &&
+             gateC.laws_ok && gateC.branches_ok;
+
+  /* ---- gate (d): seed atlas ---- */
+  const saBin = path.join(ROOT, 'lexicon_pages', 'seed_atlas.bin');
+  const saBytes = fs.existsSync(saBin) ? fs.statSync(saBin).size : 0;
+  /* per-domain coverage from the serialized crystal itself */
+  const buf = fs.readFileSync(saBin);
+  const per = new Array(24).fill(0);
+  for (let i = 0; i < buf.readUInt32LE(4); i++)
+    per[buf.readUInt8(28 + i * 24 + 12)]++;
+  const gateD = {
+    bytes: saBytes, bytes_ok: saBytes > 0 && saBytes <= 4096,
+    entries: buf.readUInt32LE(4),
+    entries_ok: buf.readUInt32LE(4) === 144,
+    per_domain_min: Math.min(...per),
+    per_domain_ok: per.every((c) => c >= 6) && per.length === 24,
+    find_ms: found.search_ms, find_ok: found.search_ms < 30,
+    derive_ms: shown.derive_ms, derive_ok: shown.derive_ms < 5,
+    top3: found.top3.map((t) => t.vns),
+    signature_ok: saVerified.ok && saVerified.signature_valid === true,
+    ui_ok: uiOk, ui_checks: uiChecks,
+  };
+  gateD.ok = gateD.bytes_ok && gateD.entries_ok && gateD.per_domain_ok &&
+             gateD.find_ok && gateD.derive_ok && gateD.signature_ok &&
+             gateD.ui_ok;
+
+  const allOk = gateA.ok && gateB.ok && gateC.ok && gateD.ok;
+
+  const report = {
+    directive: 'v10.3 OMEGA MULTIVERSE & AUTOPOIETIC CIVILIZATION',
+    generated_at: new Date().toISOString(),
+    provenance: {
+      sandbox: 'arena sandbox (linux-x86_64, gcc local, no egress)',
+      ci_release: 'GitHub Actions ubuntu-latest (see .github/workflows/ci.yml)',
+      note: 'numbers below measured in sandbox; CI-Release re-runs the ' +
+            'same gates — skipped_unavailable never counts as pass',
+    },
+    omega,
+    gates: { a: gateA, b: gateB, c: gateC, d: gateD },
+    multiverse: {
+      worlds: ['PRIME', 'RECKLESS', 'STEADY', 'WANDERER'],
+      constants: [
+        { cpu_mhz: 900, compress: 90, explore: 20, safety: 95 },
+        { cpu_mhz: 1600, compress: 40, explore: 60, safety: 25 },
+        { cpu_mhz: 700, compress: 75, explore: 30, safety: 80 },
+        { cpu_mhz: 1200, compress: 60, explore: 85, safety: 60 },
+      ],
+      winner: omega.winner,
+      eliminated: omega.worlds_dead,
+      bridge: 'HDC FlashDB v2 build/wormhole.hdc',
+    },
+    seed_atlas: {
+      file: 'lexicon_pages/seed_atlas.bin',
+      signature: 'lexicon_pages/seed_atlas.bin.slhsig',
+      pk: 'lexicon_pages/seed_atlas_pk.hex',
+      built: saBuilt, verified: saVerified,
+    },
+    all_gates_green: allOk,
+  };
+  fs.mkdirSync(path.dirname(REPORT), { recursive: true });
+  fs.writeFileSync(REPORT, JSON.stringify(report, null, 2) + '\n');
+
+  const line = `[omega] gates a=${gateA.ok} b=${gateB.ok} c=${gateC.ok} ` +
+    `d=${gateD.ok} | bpe o200k=${bpeRes.o200k.savings}% ` +
+    `cl100k=${bpeRes.cl100k.savings}% | skills=${omega.skills_new} ` +
+    `domains=${omega.merged_domains} rules=${omega.ao_rules_fired} ` +
+    `kardashev=${omega.kardashev_level} sa=${saBytes}B ` +
+    `find=${found.search_ms}ms -> ${REPORT}`;
+  console.log(line);
+  if (!allOk) {
+    console.error('[omega] GATE FAILURE: ' +
+      JSON.stringify({ a: gateA.ok, b: gateB.ok, c: gateC.ok, d: gateD.ok }));
+    process.exit(1);
+  }
+}
+
+main();

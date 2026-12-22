@@ -1,4 +1,4 @@
-# AGENTS.md — Hiến Pháp Chỉ Huy Dự Án INFINITE-GENESIS (ViNext v10.1 OMNI-SYNTHESIS)
+# AGENTS.md — Hiến Pháp Chỉ Huy Dự Án INFINITE-GENESIS (ViNext v10.3 OMNI-SYNTHESIS — OMEGA MULTIVERSE)
 
 ## 1. Quy tắc bất di dịch
 - Bắt buộc đọc toàn bộ `ARCHITECTURE_MASTER.md` trước khi viết mã. Tuyệt đối không lược bỏ bất kỳ trụ cột nào trong 23 trụ cột công nghệ.
@@ -9,6 +9,8 @@
 - **Quy tắc Số Đo Thật:** mọi số trong `STATUS.md`/`README.md`/`llms.txt` phải là số đo được trong worktree; phần không chạy được ghi `skipped_unavailable` — không bao giờ ghi skip thành pass. Benchmark token (`scripts/bench_omni_tokens.mjs`) chỉ ghi `real` khi dùng BPE thật; Gemini/Qwen là heuristic phải gắn `estimated:true`.
 - **Quy tắc Bốn Hạng Mục Đóng Gói v9.1 (VINEXT-OMNI-CAPSULE):** không được lược bỏ bất kỳ hạng mục nào — (1) `targets/omni_wasm_capsule.c` → `vinext_omni.component.wasm` (<150 KB,0 import, NUM-3/SOMA/lexicon/SLH-DSA), (2) `./vinext pack --capsule` → `vinext-omni-capsule.com` (<450 KB, APE + ZIP tail Kolmogorov-HDC lexicon + `root_pk` + wasm×2 + preview SDF `.ppm`/TTS `.wav` offline), (3) `offline_delta_box.vndelta` (<16 KB, Verhoeff + SHA-256) + `./vinext sync-offline` → `repository_dispatch` vào gate `.github/workflows/ingest-omni-lexicon.yml`, (4) nâng cấp `.agents/skills/vinext-omni/SKILL.md` + dispatcher `run.sh` (native trước, fallback wasm im lặng) và `release-omega.yml` (PE32+ MinGW thật + `vinext-skill-pack.zip` + SLH ký + `SHA256SUMS.txt`). Mỗi hạng mục phải so sánh ≥3 phương án (tỷ lệ nén Kolmogorov-HDC, tương thích sandbox rootless, tốc độ verify offline) rồi chọn/ghép theo DGM — số đo phải ghi **sandbox-measured tách khỏi CI-Release real-PE**.
 - **Quy tắc Kiểm Chứng v9.0:** mọi thay đổi phải qua `make test && make asan`, `make bootstrap` (giữ `Stage 1==2==3`, `<= 150 KB`, `MemSiz < 1 MB`), `bash scripts/digital_twin.sh` và cổng `scripts/conformal_gate.mjs` (`hard_failures = 0`, `R_hat_CRC <= 0.01`, `CP_99 <= 0.01`).
+
+- **Quy tắc Năm Hạng Mục OMEGA v10.3 (OMEGA MULTIVERSE & AUTOPOIETIC CIVILIZATION):** không được lược bỏ — (1) `core/genesis_cosmos.{h,c}` multiverse ≥4 worldline + Wormhole Bridge (HDC FlashDB v2), (2) thang Kardashev-Ω5 cấp, (3) `core/society.*` xã hội tự tạo12 archetype + Role Mitosis + CIVITAS-2.0 + Hiến pháp MFOTL8 luật, (4) `core/seed_atlas.*` + `scripts/seed_atlas.mjs` (crystal ≤4.096 B,144 seed, ký SLH-DSA) + tab **Multiverse & Seed Map** trong `grammar/ui_studio.html`, (5) cổng sáng tạo (a)-(d) qua `scripts/omega_multiverse.mjs` → `build/v10_omega_multiverse_report.json` (BPE thật ≥85%, `process.exit(1)` khi hỏng). Mỗi module so sánh ≥3 phương án thuật toán; tách số sandbox vs CI-Release; `skipped_unavailable` không bao giờ tính pass.
 
 ## 2. Cấu trúc thư mục chuẩn của hệ thống
 - `/core`: Lõi trình biên dịch tự chủ (Self-Hosted) + Two-Pass Native Emitter (`Omni-LIR`) + Versioned E-Graph (`egglog`) + Differential Dataflow + Bộ chứng minh toán học Z3/SMT + `evolve_engine`.

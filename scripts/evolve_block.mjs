@@ -119,7 +119,7 @@ function main() {
              b.params.strategies));
 
   const state = {
-    version: '10.1.0-evolve-block',
+    version: '10.3.0-evolve-block',
     trace_lines: trace.length,
     blocks: decisions,
   };

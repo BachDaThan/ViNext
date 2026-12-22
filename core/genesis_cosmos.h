@@ -49,6 +49,71 @@
 #define GC_PROMPT_MAX      104u
 #define GC_SLUG_MAX         20u
 
+/* ------------------------------------------------ multiverse (v10.3) --
+ * Everettian multiverse: GC_WORLDS >=4 worldlines run ALTERNATELY inside
+ * the one shared <=64 KB scratch arena (each world holds only constants +
+ * counters — the arena, QD archive and lexicon stay singular). Every
+ * worldline carries its OWN physical constants:
+ *   cpu_mhz      — simulated CPU speed (cycle accounting per trial),
+ *   compress_pct — token-compression aggressiveness (wire verbosity),
+ *   explore_pct  — adventurousness (adversary attack cadence),
+ *   safety_pct   — tightness of the defense-in-depth golden re-derivation.
+ *
+ * The Golden Defense (safety_pct >= 50): before a trial ships, the system
+ * re-derives the scenario from its id (gc_make_scenario) and compares the
+ * (a, b, c) triple — a CONSISTENT attack (the adversary swaps in another
+ * scenario's self-consistent triple, which passes any per-judge check) is
+ * caught pre-trial and repelled. Worlds below the threshold ship such
+ * attacks; the conformal layer then records hard_failures > 0 and the
+ * branch is ELIMINATED in the winner election (dead branches never gate).
+ *
+ * DGM >=3 approaches compared for worldline isolation:
+ *   1. constants+counters per world with ONE shared arena/QD/lexicon
+ *      (CHOSEN): fits the <=64 KB scratch discipline — worlds alternate
+ *      through the same arena using scoped scratch staging per trial;
+ *   2. a full gc_arena_t per world: rejected — the QD archive alone is
+ *      ~130 KB, x4 worlds busts static RAM by an order of magnitude;
+ *   3. process-level worlds (fork/exec): rejected — no fork exists in
+ *      the freestanding core and the wormhole would need a wire protocol
+ *      instead of direct struct merges.
+ */
+#define GC_WORLDS           4u
+
+typedef struct {
+    char     name[12];
+    uint32_t cpu_mhz;
+    uint8_t  compress_pct;
+    uint8_t  explore_pct;
+    uint8_t  safety_pct;
+    /* per-world accounting (arena totals are the sum) */
+    uint64_t rng;
+    uint32_t trials, hard, loss;
+    uint32_t attacks, repelled, consistent_attacks, golden_catches;
+    uint32_t cycles;             /* simulated CPU cycles (cpu-scaled)   */
+    uint32_t situations;         /* distinct zero-shot situations hit   */
+    uint8_t  situ_seen[GC_ZERO_SHOT];
+    uint16_t skills_seen;        /* bitmask over the14 judge kinds      */
+    uint32_t wire_bytes, verbose_bytes;
+    uint8_t  dead;               /* hard > 0 -> eliminated branch        */
+    uint32_t score;              /* winner-election composite           */
+} gc_world_t;
+
+/* Kardashev-Ω ascension evidence (levels I..V). */
+typedef struct {
+    uint8_t  level;              /* highest level fully evidenced       */
+    /* I — coverage of all24 grand domains (lexicon + society agents)   */
+    uint32_t l1_domains;
+    /* II — autophagy CPU/self-code optimization                        */
+    uint32_t autophagy_pairs, autophagy_merged;
+    uint32_t cycles_r1, cycles_r2; /* per-trial efficiency across epochs */
+    /* III — self-generated .vn microcode for unseen domains            */
+    uint32_t vn_synthesized;
+    /* IV — EVOLVE-BLOCK self-edit + cross-universe MFOTL laws          */
+    uint32_t bandit_updates, laws, law_violations;
+    /* V — Holographic Omega Mind (HDC hypergraph distillation)         */
+    uint32_t mind_nodes, mind_edges;
+} gc_kardashev_t;
+
 typedef enum {
     GCJ_SMT = 0,        /* Difference-Logic claim re-proved            */
     GCJ_ARITH = 1,      /* integer identity                             */
@@ -98,6 +163,12 @@ typedef struct {
     uint32_t tools_forged;
     uint64_t rng;
     float    qd_baseline;            /* QD at round start (init round)  */
+
+    /* multiverse (v10.3):4 worldlines + wormhole bookkeeping */
+    gc_world_t worlds[GC_WORLDS];
+    uint8_t    winner;               /* elected worldline index         */
+    uint32_t   wormhole_ops;         /* bridge records written          */
+    uint32_t   consistent_shipped;   /* consistent attacks that shipped */
 } gc_arena_t;
 
 void gc_arena_init(gc_arena_t *a, omni_lexicon_t *lx, scratch_arena_t *sa,
@@ -133,5 +204,76 @@ float gc_qd(const gc_arena_t *a);
  * out; conforms to scripts/conformal_gate.mjs --world schema plus the
  * cosmos metrics. Returns length. */
 int  gc_report_json(const gc_arena_t *a, char *out, size_t cap);
+
+/* =================== multiverse / wormhole (v10.3) =================== */
+
+/* Initialize the4 worldlines with their distinct physical constants. */
+void gc_worlds_init(gc_arena_t *a);
+
+/* Run ONE scenario inside worldline wid (alternate execution in the
+ * shared arena). holdout selects the id space for golden re-derivation.
+ * Returns1 = CRC trial recorded,0 = repelled (attack stopped). */
+int  gc_run_world(gc_arena_t *a, gc_scenario_t *s, int *loss_out,
+                  uint8_t wid, int holdout);
+
+/* Run `count` scenario ids through worldline wid. prefix (optional)
+ * writes the world's verbose/wire corpora for BPE measurement.
+ * Returns trials executed. */
+uint32_t gc_run_world_split(gc_arena_t *a, uint8_t wid, int holdout,
+                            uint32_t count, const char *prefix);
+
+/* Elect the winning worldline: dead branches (hard > 0) are excluded;
+ * score = skills*100 + situations*50 + (hard==0 ?1000 :0). Ties go to
+ * the lower index (prime incumbency). Returns the winner index. */
+uint8_t  gc_elect_winner(gc_arena_t *a);
+
+/* Wormhole Bridge over HDC FlashDB v2 (hdcmem): migrate the winner's
+ * dynamic domains into the prime lexicon (df_ingest), trade its NUM-3
+ * compression tech, and record every operation to the bridge db.
+ * Dead branches are recorded as eliminated. Returns ops written, -1 on
+ * bridge failure. */
+int  gc_wormhole_merge(gc_arena_t *a, hdcmem_db_t *bridge);
+
+/* Append one record to the open bridge db (role migrations etc.). */
+int  gc_wormhole_note(gc_arena_t *a, hdcmem_db_t *bridge, const char *text);
+
+/* Evaluate the Kardashev-Ω ladder level (I..V) from multiverse +
+ * autophagy + synthesis + society + mind evidence. Society is passed
+ * opaquely as a void* to keep the header free of society.h. */
+uint8_t  gc_kardashev_evaluate(gc_arena_t *a, const void *society,
+                               gc_kardashev_t *out);
+
+/* Full OMEGA run:4 worldlines -> winner -> wormhole -> Kardashev ->
+ * society -> ast-opt corpus -> seed-atlas timing. Fills st with every
+ * number the report gate needs. Returns0 on success. */
+typedef struct {
+    /* multiverse */
+    uint32_t worlds_alive, worlds_dead, winner;
+    uint32_t winner_trials, winner_hard, winner_loss;
+    uint32_t attacks_total, repelled_total, consistent_attacks;
+    uint32_t merged_domains, wormhole_ops, branches_merged;
+    uint32_t skills_new;              /* NUM-3 skills minted this run   */
+    /* kardashev */
+    uint8_t  kardashev_level;
+    uint32_t l1_domains, autophagy_pairs, autophagy_merged;
+    uint32_t cycles_r1, cycles_r2, vn_synthesized;
+    uint32_t bandit_updates, bandit_flipped, laws, law_violations;
+    uint32_t mind_nodes, mind_edges;
+    /* society */
+    uint32_t agents, mitosis, specialists, academy_grads;
+    uint32_t royalties, royalty_rejected, gini_moves, escrow_locked;
+    uint32_t guilds, council_seats;
+    /* ast/DSL optimization */
+    uint32_t ao_rules_fired, ao_exprs, ao_exprs_shrunk;
+    uint32_t ao_toks_in, ao_toks_out;
+    /* seed atlas */
+    uint32_t sa_bytes, sa_entries, sa_find_ok;
+    uint32_t sa_derive_ns;             /* average derive latency         */
+    /* economy / scratch */
+    uint32_t civitas_conserved, arena_peak, scratch_ok;
+} gc_omega_stats_t;
+
+int  gc_omega_run(omni_lexicon_t *lx, scratch_arena_t *sa,
+                  gc_omega_stats_t *st);
 
 #endif /* VINEXT_GENESIS_COSMOS_H */

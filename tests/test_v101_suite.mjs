@@ -46,7 +46,8 @@ ok('benchmark written + gates GREEN', () => {
   assert.ok(b.rounds.length >= 1 && b.rounds.length <= 3,
     `rounds within 1..3, got ${b.rounds.length}`);
   const r0 = b.rounds[0];
-  assert.deepEqual(r0.gates, { a: true, b: true, c: true, d: true });
+  assert.deepEqual(r0.gates,
+    { a: true, b: true, c: true, d: true, inventory: true });
   assert.equal(r0.hard, 0);
   assert.ok(r0.trials >= 459, `n=${r0.trials} supports CP_99<=0.01`);
 });
@@ -62,6 +63,29 @@ ok('all 4 gates individually satisfied', () => {
   assert.ok(r.d.domains >= 10, `domains ${r.d.domains}`);
   assert.ok(r.d.qd_growth_pct >= 20, `qd ${r.d.qd_growth_pct}`);
 });
+ok('inventory roster: 14 skills + 40 dynamic domains 11..50', () => {
+  const b = JSON.parse(fs.readFileSync(benchPath, 'utf8'));
+  const inv = b.inventory;
+  assert.ok(inv, 'inventory present in benchmark');
+  assert.equal(inv.skills.length, 14, '14 skill entries');
+  assert.equal(inv.skills_count, 14);
+  const terms = inv.skills.map((x) => x.term);
+  assert.deepEqual(terms, ['gc_smt', 'gc_arith', 'gc_hash', 'gc_asym',
+    'gc_wire', 'gc_quiz', 'gc_sad', 'gc_gate', 'gc_civitas', 'gc_mfotl',
+    'gc_vitals', 'gc_sensor', 'gc_affine', 'gc_zeroshot']);
+  assert.ok(inv.skills.every((x) => x.concept >= 900 && x.concept <= 913 &&
+    x.gloss.length > 0), 'concepts 900..913 + glosses');
+  assert.equal(inv.domains.length, 40, '40 domain entries');
+  assert.equal(inv.domains_count, 40);
+  const ids = inv.domains.map((x) => x.domain);
+  assert.deepEqual(ids, Array.from({ length: 40 }, (_, i) => 11 + i),
+    'dynamic domain ids 11..50 (ascending from DF_DOMAIN_MIN)');
+  assert.ok(inv.domains.every((x, i) => x.term === `dom_zs${String(i).padStart(3, '0')}`),
+    'terms dom_zs000..dom_zs039');
+  assert.ok(inv.domains.every((x) => x.states >= 3 && x.transitions >= 2 &&
+    x.terminal_mask !== 0), 'every spec: >=3 states, chain edges, goal mask');
+});
+
 ok('hidden holdout unlocked only post-gate (report exists + PASS)', () => {
   const b = JSON.parse(fs.readFileSync(benchPath, 'utf8'));
   assert.ok(b.holdout, 'holdout section present');
@@ -122,7 +146,7 @@ ok('director script writes evolve state', () => {
     { cwd: ROOT, encoding: 'utf8' });
   const st = JSON.parse(fs.readFileSync(
     path.join(ROOT, 'build', 'evolve_block_state.json'), 'utf8'));
-  assert.equal(st.version, '10.1.0-evolve-block');
+  assert.equal(st.version, '10.3.0-evolve-block');
   assert.equal(st.blocks.length, 2);
 });
 
