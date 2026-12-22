@@ -18,19 +18,19 @@
   "anti_bloat": {"tokens_before": 120, "tokens_after": 23, "rules_extracted": 8, "saved": 97, "roundtrip_verified": true},
   "anti_bloat_distillation": {
     "tokens_before": 183,
-    "tokens_after": 181,
-    "rules_extracted": 2,
+    "tokens_after": 179,
+    "rules_extracted": 4,
     "max_depth": 1,
-    "saved": 2,
+    "saved": 4,
     "roundtrip_verified": true,
-    "macros": ["G0=(shl2 r1,r0; add r0,r1)", "G1=(sub r1,r0; shl1 r3,r1)"]
+    "macros": ["G0=(shl1 r3,r0; add r0,r3)", "G1=(shl2 r1,r0; add r0,r1)", "G2=(add r1,r1; shl1 r2,r0)", "G3=(shl2 r3,r3; add r0,r3)"]
   },
-  "novelty_stats": {"steps": 25000, "unique_behaviors": 7667, "archive_size": 48},
+  "novelty_stats": {"steps": 25000, "unique_behaviors": 7368, "archive_size": 48},
   "novelty_archive": [
-    {"fingerprint": "49b8d7f563ae4204", "alg_class": "bitset_filter", "alg_flags": 835, "ops": 2, "novelty_score": 86.07, "collision_pct": 62, "program": "mov r3, r1; and r0, r3"},
+    {"fingerprint": "49b8d7f563ae4204", "alg_class": "bitset_filter", "alg_flags": 835, "ops": 2, "novelty_score": 86.07, "collision_pct": 62, "program": "and r1, r0; mov r0, r1"},
     {"fingerprint": "362749ed06f56c0e", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 2, "novelty_score": 85.93, "collision_pct": 96, "program": "and r0, r3; add r0, r3"},
-    {"fingerprint": "a834bfc4b1e1f9e1", "alg_class": "bitset_filter", "alg_flags": 841, "ops": 2, "novelty_score": 85.64, "collision_pct": 96, "program": "and r3, r1; and r0, r3"},
-    {"fingerprint": "7d0174f6a793fc33", "alg_class": "bitset_filter", "alg_flags": 584, "ops": 2, "novelty_score": 85.50, "collision_pct": 96, "program": "mov r2, r3; and r0, r2"},
+    {"fingerprint": "a834bfc4b1e1f9e1", "alg_class": "bitset_filter", "alg_flags": 841, "ops": 2, "novelty_score": 85.64, "collision_pct": 96, "program": "and r1, r3; and r0, r1"},
+    {"fingerprint": "7d0174f6a793fc33", "alg_class": "bitset_filter", "alg_flags": 584, "ops": 2, "novelty_score": 85.50, "collision_pct": 96, "program": "and r3, r0; mov r0, r3"},
     {"fingerprint": "ed02de2357b44a87", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 3, "novelty_score": 85.21, "collision_pct": 96, "program": "shl2 r1, r3; and r0, r3; xor r0, r1"},
     {"fingerprint": "20f6e929c2acd750", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 3, "novelty_score": 84.86, "collision_pct": 96, "program": "and r0, r3; shl1 r1, r3; xor r0, r1"},
     {"fingerprint": "ef7f2eb9de87d20d", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 2, "novelty_score": 84.57, "collision_pct": 96, "program": "or r3, r0; xor r0, r3"},
@@ -51,7 +51,7 @@
     {"fingerprint": "62f6f4a847f57ea5", "alg_class": "general_kernel", "alg_flags": 514, "ops": 4, "novelty_score": 83.00, "collision_pct": 59, "program": "add r1, r3; add r3, r0; xor r0, r1; xor r0, r3"},
     {"fingerprint": "8a2368cc393fdfe6", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 2, "novelty_score": 82.93, "collision_pct": 96, "program": "or r3, r0; sub r0, r3"},
     {"fingerprint": "db16534b56b7bdcd", "alg_class": "bitset_filter", "alg_flags": 836, "ops": 4, "novelty_score": 82.93, "collision_pct": 89, "program": "or r2, r0; xor r0, r3; add r0, r3; and r0, r2"},
-    {"fingerprint": "9103545b1ce9f1ad", "alg_class": "bitset_filter", "alg_flags": 576, "ops": 2, "novelty_score": 82.86, "collision_pct": 89, "program": "xor r3, r0; and r0, r3"},
+    {"fingerprint": "9103545b1ce9f1ad", "alg_class": "bitset_filter", "alg_flags": 576, "ops": 2, "novelty_score": 82.86, "collision_pct": 89, "program": "and r3, r0; sub r0, r3"},
     {"fingerprint": "9916ce6b62482210", "alg_class": "commutative_op", "alg_flags": 773, "ops": 4, "novelty_score": 82.86, "collision_pct": 56, "program": "add r1, r0; shl1 r2, r1; shl2 r0, r2; add r0, r2"},
     {"fingerprint": "ab7136844970072f", "alg_class": "linear_transform", "alg_flags": 770, "ops": 4, "novelty_score": 82.86, "collision_pct": 45, "program": "add r3, r1; sub r0, r3; xor r1, r0; sub r0, r1"},
     {"fingerprint": "ef39d22a4c30056a", "alg_class": "bitset_filter", "alg_flags": 578, "ops": 3, "novelty_score": 82.78, "collision_pct": 64, "program": "shl2 r2, r0; or r2, r1; and r0, r2"},
@@ -61,7 +61,7 @@
     {"fingerprint": "9a98d5a597886a73", "alg_class": "linear_transform", "alg_flags": 772, "ops": 3, "novelty_score": 82.57, "collision_pct": 87, "program": "shr1 r0, r1; add r0, r3; shr1 r0, r0"},
     {"fingerprint": "2f90207527263da9", "alg_class": "bitset_filter", "alg_flags": 578, "ops": 2, "novelty_score": 82.50, "collision_pct": 62, "program": "or r3, r1; and r0, r3"},
     {"fingerprint": "f0296662e3447c19", "alg_class": "bitset_filter", "alg_flags": 576, "ops": 2, "novelty_score": 82.50, "collision_pct": 64, "program": "sub r3, r1; and r0, r3"},
-    {"fingerprint": "3b2b7c916dce9490", "alg_class": "commutative_op", "alg_flags": 521, "ops": 3, "novelty_score": 82.50, "collision_pct": 96, "program": "xor r1, r3; sub r0, r1; and r0, r3"},
+    {"fingerprint": "3b2b7c916dce9490", "alg_class": "commutative_op", "alg_flags": 521, "ops": 3, "novelty_score": 82.50, "collision_pct": 96, "program": "xor r0, r1; and r0, r3; xor r0, r3"},
     {"fingerprint": "9ac4d74bcfc08eff", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 5, "novelty_score": 82.50, "collision_pct": 93, "program": "shl1 r2, r3; mov r1, r0; xor r1, r2; sub r0, r3; xor r0, r1"},
     {"fingerprint": "a60a115045d2531f", "alg_class": "commutative_op", "alg_flags": 521, "ops": 5, "novelty_score": 82.43, "collision_pct": 96, "program": "add r1, r0; and r1, r3; add r1, r3; shl2 r0, r3; sub r0, r1"},
     {"fingerprint": "e35ba78f7010d0f9", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 3, "novelty_score": 82.36, "collision_pct": 96, "program": "and r0, r3; add r0, r3; shl2 r0, r0"},
@@ -94,5 +94,5 @@
   ],
   "cascade_bounds": {"checked":3,"elided":2,"hoisted_invariants":1},
   "expevolve": {"sketches_verified":14,"hdc_persisted":0},
-  "blake3": "b5478bedb37abe24e525b4d2dbd75277d16f8bba90ee93be561e05f5d358e153"
+  "blake3": "74263cb5ddabbb2e888f58d52f2d7256c087ff5e5b9250737aabe6b4f66375e1"
 }
