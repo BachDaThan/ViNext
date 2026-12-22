@@ -71,6 +71,7 @@ jobs:
             ai_train/hdc_memory.c core/egraph.c core/smt.c ai_train/hdc.c \
             security/sha3.c security/pq_sig.c graphics_physics/sdf.c \
             targets/tts_formant.c targets/audio_codec.c \
+            targets/emit_backends.c targets/net_url.c \
             -Wl,--gc-sections -lm -s -o build/vinext_omni_capsule.exe 2>&1); then
             echo "$MWOUT" | head -50 | sed 's/^/::error:: /'
             exit 1
