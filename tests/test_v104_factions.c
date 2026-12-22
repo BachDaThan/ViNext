@@ -1,4 +1,4 @@
-/* ViNext v10.4 — Red Queen Factions / Stratification / Ecology unit
+/* ViNext v10.5 — Red Queen Factions / Stratification / Ecology unit
  * suite (C side). Covers the three new directive modules directly:
  *   1. core/factions.{h,c} — projection (4 factions, pure territory
  *      map), Red Queen wars (>=12), synthesis forges (>=16, dual-proven
@@ -9,7 +9,7 @@
  *      resolved (16 KB drought measured, entropy crossing, law
  *      mutation detected+repaired, cpu famine), >=3 MFOTL treaties
  *      verified ONCE[0,5000] AND SLH-DSA signed (verify ==1);
- *   3. Crystal v10.4 — FAR1 faction-territory trailer: attach/parse/
+ *   3. Crystal v10.5 — FAR1 + HLM1 trailers: attach/parse/
  *      checksum roundtrip, corrupted trailer rejected.
  */
 #define _POSIX_C_SOURCE 200809L
@@ -21,6 +21,7 @@
 #include "../core/genesis_cosmos.h"
 #include "../core/society.h"
 #include "../core/seed_atlas.h"
+#include "../core/hlm_dag.h"
 
 static int fails = 0;
 #define CHECK(c, m) do { if (!(c)) { printf("FAIL: %s\n", m); fails++; } } while (0)
@@ -160,7 +161,7 @@ static void test_crystal_trailer(void) {
     }
     sa_header_t hdr;
     memset(&hdr, 0, sizeof hdr);
-    hdr.stamp = 0x10400001ull;
+    hdr.stamp = 0x10500001ull;              /* v10.5: FAR1 + HLM1 */
     int len = sea_crystal_build(buf, sizeof buf, &hdr, ent, SA_SEEDS);
     CHECK(len == SA_HEADER_BYTES + SA_SEEDS * SA_ENTRY_BYTES, "base build");
 
@@ -181,7 +182,7 @@ static void test_crystal_trailer(void) {
           "parse accepts trailer length");
     CHECK(n == SA_SEEDS && memcmp(ent, back, sizeof ent) == 0,
           "entries intact with trailer");
-    CHECK(rh.stamp == 0x10400001ull, "v10.4 stamp");
+    CHECK(rh.stamp == 0x10500001ull, "v10.5 stamp");
 
     /* corrupted trailer must be rejected */
     buf[with - 1] ^= 0xFFu;
@@ -191,6 +192,36 @@ static void test_crystal_trailer(void) {
           "parse rejects corrupt trailer");
     buf[with - 1] ^= 0xFFu;
     CHECK(sea_crystal_terr(buf, (size_t)with, terr2), "restored OK");
+
+    /* ---- v10.5 HLM1 root trailer (FAR1 + HLM1 = 92 B) ---- */
+    uint8_t hroot[32], hroot2[32];
+    hlm_descriptor_root(SA_HLM_EVENTS, SA_HLM_GROUPS, SA_HLM_HOT, hroot);
+    uint32_t nl = sea_crystal_attach_hlm(buf, sizeof buf, (uint32_t)with,
+                                         hroot, SA_HLM_EVENTS,
+                                         SA_HLM_GROUPS, SA_HLM_HOT);
+    CHECK(nl == (uint32_t)with + SA_HLM_BYTES, "HLM1 attached (+56 B)");
+    CHECK(nl <= SA_FILE_MAX, "FAR1+HLM1 <=4096");
+    uint32_t ev = 0, gp = 0, ht = 0;
+    CHECK(sea_crystal_hlm(buf, nl, hroot2, &ev, &gp, &ht),
+          "HLM1 parses + checksum");
+    CHECK(ev == SA_HLM_EVENTS && gp == SA_HLM_GROUPS && ht == SA_HLM_HOT,
+          "HLM1 contract counters");
+    CHECK(memcmp(hroot, hroot2, 32) == 0, "HLM1 root roundtrip");
+    CHECK(sea_crystal_parse(buf, nl, &rh, back, SA_SEEDS, &n),
+          "parse accepts FAR1+HLM1");
+    CHECK(rh.stamp == 0x10500001ull, "v10.5 stamp through full trailer");
+    CHECK(sea_crystal_terr(buf, nl, terr2) &&
+          memcmp(terr, terr2, SA_DOMAINS) == 0,
+          "FAR1 still locates before HLM1");
+    /* corrupt the HLM block -> both the block and parse must reject */
+    buf[nl - 1] ^= 0xFFu;
+    CHECK(!sea_crystal_hlm(buf, nl, hroot2, &ev, &gp, &ht),
+          "corrupt HLM1 rejected");
+    CHECK(!sea_crystal_parse(buf, nl, &rh, back, SA_SEEDS, &n),
+          "parse rejects corrupt HLM1");
+    buf[nl - 1] ^= 0xFFu;
+    CHECK(sea_crystal_hlm(buf, nl, hroot2, &ev, &gp, &ht),
+          "HLM1 restored OK");
 }
 
 /* ------------------------------------------------ full faction run ----- */

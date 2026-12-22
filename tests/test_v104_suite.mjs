@@ -128,7 +128,7 @@ ok(G.e.wars_ok && G.e.synthesis_ok && G.e.mobility_ok && G.e.duty_ok &&
    G.e.holdout_ok && G.e.drought_ok && G.e.law_repair_ok && G.e.famine_ok,
   'gate e sub-flags all true');
 
-/* ---- crystal: FAR1 trailer + v10.4 stamp ---- */
+/* ---- crystal: FAR1+HLM1 trailers + v10.5 stamp ---- */
 const saRun = spawnSync(process.execPath,
   [path.join(ROOT, 'scripts', 'seed_atlas.mjs'), 'verify'],
   { cwd: ROOT, encoding: 'utf8' });
@@ -136,8 +136,8 @@ let sv = null;
 try { sv = JSON.parse(saRun.stdout); } catch { /* handled below */ }
 ok(saRun.status === 0 && sv && sv.ok === true, 'seed_atlas verify rerun');
 ok(sv && sv.bytes > 0 && sv.bytes <= 4096, `[d] crystal ${sv && sv.bytes}B <=4096`);
-ok(sv && sv.trailer === 'FAR1', '[d] FAR1 territory trailer present');
-ok(sv && sv.stamp === '0x10400001', `[d] v10.4 stamp ${sv && sv.stamp}`);
+ok(sv && sv.trailer === 'FAR1+HLM1', '[d] FAR1+HLM1 trailers present');
+ok(sv && sv.stamp === '0x10500001', `[d] v10.5 stamp ${sv && sv.stamp}`);
 ok(sv && sv.signature_valid === true && sv.derivation_crosscheck === 3,
   '[d] SLH signature + derivation crosscheck');
 const findRun = spawnSync(process.execPath,
@@ -170,15 +170,15 @@ if (m) {
 
 /* ---- docs + versions + signature pins ---- */
 const llms = fs.readFileSync(path.join(ROOT, 'llms.txt'), 'utf8');
-ok(/^# ViNext v10\.4 OMNI-SYNTHESIS/m.test(llms), 'llms H1 v10.4');
+ok(/^# ViNext v10\.5 OMNI-SYNTHESIS/m.test(llms), 'llms H1 v10.5');
 for (const f of ['AGENTS.md', 'STATUS.md', 'README.md']) {
   const t = fs.readFileSync(path.join(ROOT, f), 'utf8');
-  ok(t.includes('v10.4'), `${f} carries v10.4`);
+  ok(t.includes('v10.5'), `${f} carries v10.5`);
 }
 const agent = JSON.parse(fs.readFileSync(
   path.join(ROOT, 'mcp', 'agent.json'), 'utf8'));
-ok(agent.version === '10.4.0', `agent.json ${agent.version} ==10.4.0`);
-ok(String(agent.tagline || '').includes('v10.4'), 'agent tagline v10.4');
+ok(agent.version === '10.5.0', `agent.json ${agent.version} ==10.5.0`);
+ok(String(agent.tagline || '').includes('v10.5'), 'agent tagline v10.5');
 const offline = path.join(ROOT, 'build', 'vinext_v4_tool');
 if (fs.existsSync(offline)) {
   const pk = fs.readFileSync(
@@ -196,7 +196,7 @@ if (fs.existsSync(offline)) {
 }
 const eb = fs.readFileSync(path.join(ROOT, 'scripts', 'evolve_block.mjs'),
   'utf8');
-ok(eb.includes('10.4.0'), 'evolve_block bumped to10.4.0');
+ok(eb.includes('10.5.0'), 'evolve_block bumped to10.5.0');
 
 console.log(fails
   ? `=== v10.4 SUITE:0 PASS, ${fails} FAIL ===`

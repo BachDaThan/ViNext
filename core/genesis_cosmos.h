@@ -277,6 +277,27 @@ typedef struct {
     uint32_t fac_coalition, fac_max_share, fac_final_share;
     uint32_t fac_tier_count[4];       /* Vanguard..Omega at run end   */
     uint32_t fac_drought_peak, fac_law_viol_peak;
+    /* ---- v10.5 HLM-DAG long session (phase5c) ---- */
+    uint32_t hlm_events;        /* ingested leaves (>=5000)            */
+    uint32_t hlm_groups;        /* warm nodes (ceil/8)                 */
+    uint32_t hlm_peak;          /* measured peak RAM incl. transient   */
+    uint32_t hlm_sha_tests;     /* gate (c): random-leaf SHA proofs    */
+    uint32_t hlm_sha_matches;   /* ... byte + SHA identical            */
+    uint32_t hlm_expand_max_ns; /* worst hlm_expand latency            */
+    uint32_t hlm_tamper_rej;    /* event-byte tamper rejected          */
+    uint32_t hlm_idx_fail_closed; /* index tamper -> reopen fails      */
+    uint32_t hlm_woken;         /* leaves woken by activation          */
+    uint32_t hlm_activations;   /* hlm_activate runs                   */
+    uint32_t hlm_bi_conflicts;  /* HLM bi-temporal conflicts           */
+    uint32_t hlm_bi_drifts;     /* ingest-time drifts (must be 0)      */
+    uint32_t hlm_bi_backfills;  /* out-of-order event times            */
+    uint32_t hlm_nrt_conflicts; /* omni_narrative window conflicts     */
+    uint32_t hlm_hot;           /* hot turns kept verbatim (5)         */
+    uint32_t hlm_const_events;  /* MFOTL constitution leaves           */
+    uint32_t hlm_store_bytes;   /* .bin cold store size                */
+    uint32_t hlm_wire_bytes;    /* HLM1 wire dump size                 */
+    uint32_t hlm_verbose_bytes; /* verbose JSONL corpus size           */
+    double   hlm_ratio;         /* cold codec out/in                   */
 } gc_omega_stats_t;
 
 int  gc_omega_run(omni_lexicon_t *lx, scratch_arena_t *sa,

@@ -48,7 +48,7 @@ function buildArena() {
     'ai_train/hdc.c', 'ai_train/hdc_memory.c', 'ai_train/hdc_snapshot.c',
     'security/sha3.c', 'security/pq_sig.c', 'security/mfotl_media.c',
     'core/society.c', 'core/seed_atlas.c', 'core/ast_opt.c',
-    'core/factions.c', 'core/proof_dag.c',
+    'core/factions.c', 'core/proof_dag.c', 'core/hlm_dag.c',
   ];
   const stale = !fs.existsSync(BIN) ||
     src.some((f) => fs.statSync(path.join(ROOT, f)).mtimeMs >
@@ -175,8 +175,19 @@ function main() {
       stagnation_taxes: facRaw.stagnation_taxes,
     },
   };
+  /* v10.5 HLM stats + independently re-measured BPE pair (defined before
+   * the UI injection so HLM_DATA carries them) */
+  const hlmStatsPath = path.join(ROOT, 'build', 'hlm_session_stats.json');
+  const hlmS = fs.existsSync(hlmStatsPath)
+    ? JSON.parse(fs.readFileSync(hlmStatsPath, 'utf8')) : null;
+  const hlmBpe = hlmS
+    ? bpe(path.join(ROOT, 'build', 'hlm_session_verbose.txt'),
+          path.join(ROOT, 'build', 'hlm_session_wire.txt')) : null;
+  const hlmTransient = hlmS ? hlmS.peak_bytes - hlmS.state_bytes : -1;
+
   const FAC_BEGIN = '<!-- FACTIONS_DATA_BEGIN -->';
   const FAC_END = '<!-- FACTIONS_DATA_END -->';
+  const FACTIONS_END_PLACEHOLDER = FAC_END;
   const uiPath = path.join(ROOT, 'grammar', 'ui_studio.html');
   let html = fs.readFileSync(uiPath, 'utf8');
   const block = FAC_BEGIN + '\n<script>window.FACTIONS_DATA = ' +
@@ -188,7 +199,39 @@ function main() {
     html = html.replace('<!-- SEED_ATLAS_DATA_END -->',
       '<!-- SEED_ATLAS_DATA_END -->\n' + block);
   }
-  fs.writeFileSync(uiPath, html);
+  /* ---- v10.5 HLM-DAG dataset (stats + wire tree sample) ---- */
+  const HLM_BEGIN = '<!-- HLM_DATA_BEGIN -->';
+  const HLM_END = '<!-- HLM_DATA_END -->';
+  {
+    const wirePath = path.join(ROOT, 'build', 'hlm_session_wire.txt');
+    const hot = [], groups = [];
+    if (fs.existsSync(wirePath)) {
+      for (const line of fs.readFileSync(wirePath, 'utf8').split('\n')) {
+        if (line.startsWith('H|') && hot.length < 5) hot.push(line.slice(2));
+        else if (line.startsWith('W|') && groups.length < 12) {
+          const m = /^W\|g(\d+)\|([^|]*)\|s:([^|]*)\|a(\d+)\|([0-9a-f]+)$/
+            .exec(line);
+          if (m) groups.push({ g: Number(m[1]), ev: m[2], s: m[3],
+                               a: 'a' + m[4], tag: m[5] });
+        }
+      }
+    }
+    const hlmUi = {
+      generated: 'v10.5', stats: hlmS, groups, hot,
+      bpe_o200k: hlmBpe ? hlmBpe.o200k.savings : 0,
+      bpe_cl100k: hlmBpe ? hlmBpe.cl100k.savings : 0,
+      root_hex: saVerified.hlm_root || null,
+    };
+    const hlmBlock = HLM_BEGIN + '\n<script>window.HLM_DATA = ' +
+      JSON.stringify(hlmUi) + ';</script>\n' + HLM_END;
+    if (html.includes(HLM_BEGIN)) {
+      html = html.replace(
+        new RegExp(HLM_BEGIN + '[\\s\\S]*?' + HLM_END), hlmBlock);
+    } else {
+      html = html.replace(FACTIONS_END_PLACEHOLDER, hlmBlock);
+    }
+    fs.writeFileSync(uiPath, html);
+  }
   const uiHtml = fs.readFileSync(path.join(ROOT, 'grammar', 'ui_studio.html'),
     'utf8');
   const uiChecks = {
@@ -208,6 +251,14 @@ function main() {
                 uiHtml.includes('tierTower') &&
                 uiHtml.includes('synthList') &&
                 uiHtml.includes('chronicleList'),
+    hlm_tab: uiHtml.includes('btnHlm') &&
+             uiHtml.includes('HLM-DAG Memory Tree'),
+    hlm_panels: uiHtml.includes('hlmTree') &&
+                uiHtml.includes('hlmHotList') &&
+                uiHtml.includes('hlmGroupGrid') &&
+                uiHtml.includes('hlmAuditCards'),
+    hlm_data: uiHtml.includes('HLM_DATA_BEGIN') &&
+              uiHtml.includes('window.HLM_DATA'),
   };
   const uiOk = Object.values(uiChecks).every(Boolean);
 
@@ -341,8 +392,44 @@ function main() {
              gateE.holdout_ok && gateE.drought_ok &&
              gateE.law_repair_ok && gateE.famine_ok && gateE.civitas;
 
+  /* ---- gate (f): v10.5 HLM-DAG long session (independent re-derive) -- */
+  const gateF = hlmS ? {
+    events: hlmS.events, events_ok: hlmS.events >= 5000,
+    groups: hlmS.groups, groups_ok: hlmS.groups >= 625,
+    peak: hlmS.peak_bytes, ram_ok: hlmS.peak_bytes <= 8192,
+    transient: hlmTransient, transient_ok: hlmTransient <= 4096,
+    expand_ns: hlmS.expand_max_ns, expand_ok: hlmS.expand_max_ns < 500000,
+    sha_tests: hlmS.sha_tests, sha_matches: hlmS.sha_matches,
+    sha_ok: hlmS.sha_tests >= 64 && hlmS.sha_matches === hlmS.sha_tests,
+    tamper_rejected: hlmS.tamper_rejected,
+    tamper_ok: hlmS.tamper_rejected >= 1 && hlmS.idx_fail_closed === 1,
+    bi_conflicts: hlmS.bi_conflicts, bi_drifts: hlmS.bi_drifts,
+    bi_backfills: hlmS.bi_backfills,
+    bi_ok: hlmS.bi_drifts === 0 && hlmS.bi_conflicts >= 1 &&
+           hlmS.bi_backfills >= 1,
+    woken: hlmS.woken_leaves,
+    woken_ok: hlmS.woken_leaves >= 2 && hlmS.woken_leaves <= 3,
+    hot: hlmS.hot_turns,
+    hot_ok: hlmS.hot_turns === 5 && hlmS.hot_verbatim === 5,
+    const_ok: hlmS.constitution_bytes > 0,
+    bpe: hlmBpe,
+    bpe_ok: !!hlmBpe && hlmBpe.o200k.savings >= 92 &&
+            hlmBpe.cl100k.savings >= 92,
+    bpe_floor_pct: 92,
+    nrt_conflicts: hlmS.nrt_conflicts,
+    nrt_ok: hlmS.nrt_conflicts >= 1,
+    crystal_ok: saVerified.ok === true && !!saVerified.hlm_b1b4 &&
+                saVerified.hlm_b1b4.ok === true,
+    ui_ok: uiChecks.hlm_tab && uiChecks.hlm_panels && uiChecks.hlm_data,
+  } : { ok: false, missing: 'build/hlm_session_stats.json' };
+  gateF.ok = gateF.events_ok && gateF.groups_ok && gateF.ram_ok &&
+             gateF.transient_ok && gateF.expand_ok && gateF.sha_ok &&
+             gateF.tamper_ok && gateF.bi_ok && gateF.woken_ok &&
+             gateF.hot_ok && gateF.const_ok && gateF.bpe_ok &&
+             gateF.nrt_ok && gateF.crystal_ok && gateF.ui_ok;
+
   const allOk = gateA.ok && gateB.ok && gateC.ok && gateD.ok &&
-                gateE.ok;
+                gateE.ok && gateF.ok;
 
   const report = {
     directive: 'v10.3 OMEGA MULTIVERSE & AUTOPOIETIC CIVILIZATION',
@@ -354,7 +441,43 @@ function main() {
             'same gates — skipped_unavailable never counts as pass',
     },
     omega,
-    gates: { a: gateA, b: gateB, c: gateC, d: gateD, e: gateE },
+    gates: { a: gateA, b: gateB, c: gateC, d: gateD, e: gateE, f: gateF },
+    hlm: {
+      stats_file: 'build/hlm_session_stats.json',
+      store: 'build/hlm_session.{bin,idx,slhsig}',
+      corpora: ['build/hlm_session_verbose.txt', 'build/hlm_session_wire.txt'],
+      bpe: hlmBpe, gates: gateF,
+      worldlines: [
+        { id: 'B1', name: 'fast+small',
+          target: 'expand <0.5 ms & transient <=4 KB',
+          observed: { expand_ns: gateF.expand_ns, transient: gateF.transient },
+          ok: gateF.expand_ok && gateF.transient_ok },
+        { id: 'B2', name: 'compression',
+          target: 'BPE savings 94-96% scenario; hard gate >=92.0 both encoders',
+          observed: hlmBpe ? { o200k: hlmBpe.o200k.savings,
+                               cl100k: hlmBpe.cl100k.savings } : null,
+          ok: gateF.bpe_ok },
+        { id: 'B3', name: 'anti-tamper',
+          target: 'CRC/SLH fail-closed + MFOTL bi-temporal lock',
+          observed: { tamper_rejected: gateF.tamper_rejected,
+                      idx_fail_closed: hlmS ? hlmS.idx_fail_closed : 0,
+                      bi_conflicts: gateF.bi_conflicts,
+                      bi_drifts: gateF.bi_drifts,
+                      bi_backfills: gateF.bi_backfills },
+          ok: gateF.tamper_ok && gateF.bi_ok },
+        { id: 'B4', name: 'balanced-5000',
+          target: '>=5000 events, byte-identical expand (SHA-256)',
+          observed: { events: gateF.events, groups: gateF.groups,
+                      sha_tests: gateF.sha_tests,
+                      sha_matches: hlmS ? hlmS.sha_matches : 0 },
+          ok: gateF.events_ok && gateF.groups_ok && gateF.sha_ok },
+      ],
+      wormhole: {
+        merged: omega.branches_merged, ops: omega.wormhole_ops,
+        note: 'the four worldlines merge through the Wormhole bridge ' +
+              '(branches_merged >= 4, gate c)',
+      },
+    },
     multiverse: {
       worlds: ['PRIME', 'RECKLESS', 'STEADY', 'WANDERER'],
       constants: [
@@ -392,7 +515,7 @@ function main() {
       civitas_conserved: omega.civitas_conserved,
       arena_peak: omega.arena_peak,
     },
-    gates: { a: gateA, b: gateB, c: gateC, d: gateD, e: gateE },
+    gates: { a: gateA, b: gateB, c: gateC, d: gateD, e: gateE, f: gateF },
     all_gates_green: allOk,
   };
   const FAC_REPORT = path.join(ROOT, 'build', 'v10_factions_report.json');
@@ -401,7 +524,7 @@ function main() {
 
 
   const line = `[omega] gates a=${gateA.ok} b=${gateB.ok} c=${gateC.ok} ` +
-    `d=${gateD.ok} e=${gateE.ok} | bpe o200k=${bpeRes.o200k.savings}% ` +
+    `d=${gateD.ok} e=${gateE.ok} f=${gateF.ok} | bpe o200k=${bpeRes.o200k.savings}% ` +
     `cl100k=${bpeRes.cl100k.savings}% | skills=${omega.skills_new} ` +
     `domains=${omega.merged_domains} rules=${omega.ao_rules_fired} ` +
     `kardashev=${omega.kardashev_level} sa=${saBytes}B ` +
@@ -410,7 +533,7 @@ function main() {
   if (!allOk) {
     console.error('[omega] GATE FAILURE: ' +
       JSON.stringify({ a: gateA.ok, b: gateB.ok, c: gateC.ok,
-                       d: gateD.ok, e: gateE.ok }));
+                       d: gateD.ok, e: gateE.ok, f: gateF.ok }));
     process.exit(1);
   }
 }

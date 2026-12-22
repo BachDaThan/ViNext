@@ -1,5 +1,6 @@
 #include "seed_atlas.h"
 
+#define SA_HLM_MAGIC   0x314D4C48u   /* "HLM1" LE */
 #include <string.h>
 
 const char *const sa_domain_names[SA_DOMAINS] = {
@@ -115,10 +116,19 @@ int sea_crystal_parse(const uint8_t *buf, size_t len, sa_header_t *hdr,
     if (h.domains != SA_DOMAINS) return 0;
     if (h.count == 0 || h.count > SA_SEEDS) return 0;
     size_t base = SA_HEADER_BYTES + (size_t)h.count * SA_ENTRY_BYTES;
-    if (len != base && len != base + SA_TERR_BYTES) return 0;
-    if (len == base + SA_TERR_BYTES) {
+    size_t with_terr = base + SA_TERR_BYTES;
+    size_t with_hlm = with_terr + SA_HLM_BYTES;      /* v10.5 FAR1+HLM1 */
+    if (len != base && len != with_terr && len != with_hlm) return 0;
+    if (len >= with_terr) {
         uint8_t t[SA_DOMAINS];
         if (!sea_crystal_terr(buf, len, t)) return 0;
+    }
+    if (len == with_hlm) {
+        uint8_t rt[32];
+        uint32_t ev = 0, gp = 0, ht = 0;
+        if (!sea_crystal_hlm(buf, len, rt, &ev, &gp, &ht)) return 0;
+        if (ev != SA_HLM_EVENTS || gp != SA_HLM_GROUPS ||
+            ht != SA_HLM_HOT) return 0;
     }
     if (h.count > max_entries) return 0;
     const uint8_t *p = buf + SA_HEADER_BYTES;
@@ -178,6 +188,12 @@ int sea_crystal_terr(const uint8_t *buf, size_t len,
                      uint8_t terr[SA_DOMAINS]) {
     if (!buf || len < SA_HEADER_BYTES + SA_TERR_BYTES) return 0;
     size_t t0 = len - SA_TERR_BYTES;
+    /* v10.5: an HLM1 block may follow FAR1 — terr then sits before it */
+    if (len >= SA_TERR_BYTES + SA_HLM_BYTES) {
+        uint32_t mag = 0;
+        memcpy(&mag, buf + len - SA_HLM_BYTES, 4);
+        if (mag == SA_HLM_MAGIC) t0 = len - SA_HLM_BYTES - SA_TERR_BYTES;
+    }
     uint32_t mag = 0, ver = 0, ck = 0;
     memcpy(&mag, buf + t0, 4);
     memcpy(&ver, buf + t0 + 4, 4);
@@ -185,5 +201,52 @@ int sea_crystal_terr(const uint8_t *buf, size_t len,
     if (mag != SA_TERR_MAGIC || ver != 1u) return 0;
     if (ck != terr_fnv(buf + t0, 8 + SA_DOMAINS)) return 0;
     if (terr) memcpy(terr, buf + t0 + 8, SA_DOMAINS);
+    return 1;
+}
+
+/* ------------------------------------------- v10.5 HLM1 trailer ------- */
+uint32_t sea_crystal_attach_hlm(uint8_t *buf, size_t cap, uint32_t len,
+                                const uint8_t root[32], uint32_t n_events,
+                                uint32_t n_groups, uint32_t hot) {
+    if (!buf || !root || n_events == 0 || n_groups == 0) return 0;
+    if (len < SA_HEADER_BYTES + SA_TERR_BYTES) return 0;   /* after FAR1  */
+    if ((size_t)len + SA_HLM_BYTES > cap ||
+        (size_t)len + SA_HLM_BYTES > SA_FILE_MAX) return 0;
+    uint8_t *p = buf + len;
+    uint32_t mag = SA_HLM_MAGIC, ver = 1u;
+    memcpy(p, &mag, 4);
+    memcpy(p + 4, &ver, 4);
+    memcpy(p + 8, root, 32);
+    for (int i = 0; i < 4; i++) p[40 + i] = (uint8_t)(n_events >> (8 * i));
+    for (int i = 0; i < 4; i++) p[44 + i] = (uint8_t)(n_groups >> (8 * i));
+    for (int i = 0; i < 4; i++) p[48 + i] = (uint8_t)(hot >> (8 * i));
+    uint32_t ck = terr_fnv(p, 52);
+    memcpy(p + 52, &ck, 4);
+    return len + SA_HLM_BYTES;
+}
+
+int sea_crystal_hlm(const uint8_t *buf, size_t len, uint8_t root_out[32],
+                    uint32_t *events, uint32_t *groups, uint32_t *hot) {
+    if (!buf || len < SA_HEADER_BYTES + SA_TERR_BYTES + SA_HLM_BYTES) return 0;
+    size_t off = len - SA_HLM_BYTES;
+    uint32_t mag = 0, ver = 0, ck = 0;
+    memcpy(&mag, buf + off, 4);
+    memcpy(&ver, buf + off + 4, 4);
+    memcpy(&ck, buf + off + 52, 4);
+    if (mag != SA_HLM_MAGIC || ver != 1u) return 0;
+    if (ck != terr_fnv(buf + off, 52)) return 0;
+    if (root_out) memcpy(root_out, buf + off + 8, 32);
+    if (events) {
+        *events = 0;
+        for (int i = 0; i < 4; i++) *events |= (uint32_t)buf[off + 40 + i] << (8 * i);
+    }
+    if (groups) {
+        *groups = 0;
+        for (int i = 0; i < 4; i++) *groups |= (uint32_t)buf[off + 44 + i] << (8 * i);
+    }
+    if (hot) {
+        *hot = 0;
+        for (int i = 0; i < 4; i++) *hot |= (uint32_t)buf[off + 48 + i] << (8 * i);
+    }
     return 1;
 }

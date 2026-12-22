@@ -7,6 +7,7 @@
 #include "seed_atlas.h"
 #include "smt.h"
 #include "omni_narrative.h"
+#include "hlm_dag.h"
 #include "omni_num.h"
 #include "../security/security.h"
 
@@ -1100,6 +1101,13 @@ static void omega_remove_stale_corpora(void) {
     }
     remove("build/omega_exprs.txt");
     remove("build/omega_exprs_opt.txt");
+    /* v10.5 HLM-DAG contract files (rebuilt by phase5c each run) */
+    remove("build/hlm_session.bin");
+    remove("build/hlm_session.idx");
+    remove("build/hlm_session.slhsig");
+    remove("build/hlm_session_verbose.txt");
+    remove("build/hlm_session_wire.txt");
+    remove("build/hlm_session_stats.json");
 }
 
 /* DSL optimization corpus: identity-noise expressions over a..d plus the
@@ -1144,6 +1152,67 @@ static int omega_ast_corpus(ao_run_stats_t *st_out, uint32_t *hits_out) {
     if (hits_out)
         for (int r = 0; r < AO_RULES; r++) hits_out[r] += hits[r];
     return total_apps;
+}
+
+/* ---- v10.5 phase5c helpers ------------------------------------------- */
+static uint32_t hlm_file_size(const char *p) {
+    FILE *f = fopen(p, "rb");
+    if (!f) return 0u;
+    fseek(f, 0, SEEK_END);
+    long n = ftell(f);
+    fclose(f);
+    return n > 0 ? (uint32_t)n : 0u;
+}
+
+/* Deterministic long-session event text: i%5 = war chronicle | narrative
+ * triple | session turn | source line | Red-Queen chronicle. Always a
+ * single line <= 319 B. Returns the length (0 = error). */
+static uint32_t hlm5c_event(const fac_state_t *F, const omni_narrative_t *n,
+                            uint32_t i, char *out, uint32_t cap, uint8_t *tag) {
+    int r;
+    switch (i % 5u) {
+    case 0: {
+        uint32_t nw = F->n_wars ? F->n_wars : 1u;
+        const fac_war_t *w = &F->war_recs[i % nw];
+        *tag = (uint8_t)(w->theme % 8u);
+        r = snprintf(out, cap,
+            "turn %u war cycle%u theme%u side=%u vs=%u win=%u score=%u:%u bet=%u seq=%u",
+            i, w->cycle, w->theme, w->a, w->b, w->winner,
+            w->score_a, w->score_b, w->bet, i);
+        break;
+    }
+    case 1: {
+        uint32_t nt = n->n_triples ? n->n_triples : 1u;
+        const nrt_triple_t *tr = &n->triples[i % nt];
+        *tag = (uint8_t)(i % 8u);
+        r = snprintf(out, cap, "chapter%u %s %s %s w[%u,%u] seq=%u",
+            i, tr->subj, tr->pred, tr->obj, tr->chapter_start,
+            tr->chapter_end == NRT_OPEN_END ? 99u : tr->chapter_end, i);
+        break;
+    }
+    case 2:
+        *tag = 2u;
+        r = snprintf(out, cap,
+            "turn %u user: hlm expand page=%u ack=%u scope=%s seq=%u",
+            i, i % SA_HLM_EVENTS, i % 7u,
+            (i & 1u) ? "warm" : "cold", i);
+        break;
+    case 3:
+        *tag = 3u;
+        r = snprintf(out, cap,
+            "src core/hlm_dag.c:%u: sa_scope_%s depth=%u ok=%u seq=%u",
+            100u + (i % 800u), (i & 1u) ? "push" : "pop",
+            (i / 8u) % 16u, (i % 13u) != 0u, i);
+        break;
+    default: {
+        uint32_t nc = F->n_chron ? F->n_chron : 1u;
+        *tag = (uint8_t)(i % 8u);
+        r = snprintf(out, cap, "ev%u %s seq=%u", i, F->chron[i % nc].text, i);
+        break;
+    }
+    }
+    if (r <= 0) return 0u;
+    return (uint32_t)(r < (int)cap ? r : (int)cap - 1);
 }
 
 int gc_omega_run(omni_lexicon_t *lx, scratch_arena_t *sa,
@@ -1289,6 +1358,235 @@ int gc_omega_run(omni_lexicon_t *lx, scratch_arena_t *sa,
         if (pool != soc.civ.balance[EV_ESCROW]) return 19;
     }
 
+    /* ----5c. v10.5 HLM-DAG long session (5000 events +3 injected) ----
+     * Hot5 turns + the full MFOTL constitution stay verbatim; every8 old
+     * turns folds into one hlm_node_t (RPN/NUM-3 summary + HDC-2048 H-MEM
+     * + page id); every original byte lands in the LZ77+rANS+CRC32 cold
+     * store and returns byte-identical from hlm_expand (gate c). The
+     * deterministic i%5 source mix spaces tev by1000 (window is64), so
+     * only the three explicit probes exercise conflict/backfill. */
+    static hlm_state_t hlm5c;
+    {
+        /* deterministic narrative feed + one deliberate contradiction */
+        static omni_narrative_t nrt5;
+        nrt_init(&nrt5);
+        nrt_set_chapter(&nrt5, 1);
+        for (uint32_t t = 0; t < 64; t++) {
+            char o[24];
+            snprintf(o, sizeof o, "mandate%u", t % 9u);
+            nrt_assert(&nrt5, (t & 1u) ? "warden" : "oracle",
+                       (t % 3u) ? "holds" : "funds", o);
+            if ((t % 7u) == 6u) nrt_set_chapter(&nrt5, 1u + t / 7u);
+        }
+        nrt_assert(&nrt5, "warden", "holds", "mandate0");
+        nrt_set_chapter(&nrt5, 40);
+        nrt_assert(&nrt5, "warden", "holds", "mandate9");   /* conflict */
+
+        /* constitution: MFOTL law set, packed verbatim into the hot tier */
+        static char lawtxt[SOC_LAW_MAX][40];
+        static const char *lawptr[SOC_LAW_MAX];
+        uint32_t nlaws = soc.n_laws;
+        if (nlaws > SOC_LAW_MAX) nlaws = SOC_LAW_MAX;
+        size_t expect_len = 0;
+        for (uint32_t k = 0; k < nlaws; k++) {
+            snprintf(lawtxt[k], sizeof lawtxt[k], "%.18s=%u",
+                     soc.laws[k].name, (unsigned)soc.laws[k].threshold);
+            lawptr[k] = lawtxt[k];
+            expect_len += strlen(lawtxt[k]) + (k ? 1u : 0u);
+        }
+
+        hlm_init(&hlm5c, "build/hlm_session", 1);          /* corpus on */
+        hlm_set_constitution(&hlm5c, lawptr, nlaws);
+        if (hlm5c.const_len == 0 || (size_t)hlm5c.const_len != expect_len)
+            return 22;                    /* constitution must fit verbatim */
+
+        char text[320];
+        uint32_t base_ev = 1769000000u;
+        for (uint32_t i = 0; i + 3u < SA_HLM_EVENTS; i++) {
+            uint8_t tag = (uint8_t)(i % 8u);
+            uint32_t len = hlm5c_event(&facs, &nrt5, i, text, sizeof text, &tag);
+            if (len == 0 || len >= sizeof text) return 23;
+            if (hlm_ingest(&hlm5c, text, len, base_ev + i * 1000u,
+                           base_ev + i * 1000u + (i % 7u) * 10u, tag) != 0)
+                return 23;
+        }
+        /* three injected bi-temporal probes (same key, tight windows) */
+        if (hlm_ingest(&hlm5c, "conflict_probe v1 x=1", 21,
+                       base_ev + 6000000u, base_ev + 6000000u, 3u) != 0 ||
+            hlm_ingest(&hlm5c, "conflict_probe v2 x=9", 21,
+                       base_ev + 6000020u, base_ev + 6000020u, 3u) != 0 ||
+            hlm_ingest(&hlm5c, "ev0 backfill correction", 24,
+                       base_ev + 500u, base_ev + 6100000u, 0u) != 0)
+            return 23;
+        hlm_flush(&hlm5c);
+        /* wire dump DURING the write session: the hot ring + constitution
+         * live in RAM only (hlm_open memsets), so the H|/C| lines must be
+         * emitted before close. */
+        if (hlm_dump_context(&hlm5c, "build/hlm_session_wire.txt") != 0)
+            return 24;
+        hlm_dump_verbose(&hlm5c, "build/hlm_session_verbose.txt");
+        uint8_t hlm_root[32];
+        if (hlm_close(&hlm5c, hlm_root) != 0) return 24;
+        /* hlm_open() memsets the state — freeze close-time counters */
+        uint32_t cap_hot = hlm5c.hot_fidelity;
+        uint32_t cap_const = hlm5c.const_len;
+        uint32_t cap_cin = hlm5c.codec_in, cap_cout = hlm5c.codec_out;
+        uint32_t cap_bi_c = hlm5c.bi_conflicts;
+        uint32_t cap_bi_d = hlm5c.bi_drifts;
+        uint32_t cap_bi_b = hlm5c.bi_backfills;
+        uint32_t cap_peak = hlm5c.peak_bytes;
+        uint32_t cap_tamper = 0;
+        if (hlm5c.n_events != SA_HLM_EVENTS ||
+            hlm5c.n_groups != SA_HLM_GROUPS) return 25;
+
+        /* reopen + gate (c): >=64 random leaves byte- and SHA-identical */
+        if (hlm_open(&hlm5c, "build/hlm_session.bin") != 0) return 26;
+        uint32_t rstate = 0x5EED1055u, sha_t = 0, sha_m = 0, bad = 0;
+        uint32_t probe_page = 7;
+        static uint8_t orig[320], again[320];
+        for (int t = 0; t < 64; t++) {
+            rstate = rstate * 1103515245u + 12345u;
+            uint32_t page = (rstate >> 16) % SA_HLM_EVENTS;
+            if (t == 0) probe_page = page;
+            size_t olen = 0, alen = 0;
+            if (hlm_expand(&hlm5c, page, (char *)orig, sizeof orig, &olen) != 1) {
+                bad++;
+                continue;
+            }
+            sha_t++;
+            if (hlm_expand(&hlm5c, page, (char *)again, sizeof again, &alen) != 1 ||
+                alen != olen || memcmp(orig, again, olen) != 0) {
+                bad++;
+                continue;
+            }
+            uint8_t h1[32], h2[32];
+            hlm_sha256(orig, olen, h1);
+            hlm_sha256(again, alen, h2);
+            if (memcmp(h1, h2, 32) == 0) sha_m++;
+            else bad++;
+        }
+        if (bad != 0 || sha_t < 64 || sha_m != sha_t) return 27;
+
+        /* event-byte tamper: reopen passes header/idx/sig, expand MUST
+         * fail closed on the CRC, then pass again after the restore. */
+        {
+            hlm_detach(&hlm5c);
+            FILE *tf = fopen("build/hlm_session.bin", "r+b");
+            if (!tf) return 28;
+            long off = (long)HLM_HDR_BYTES +
+                       (long)probe_page * (long)HLM_SLOT_BYTES + 60;
+            if (fseek(tf, off, SEEK_SET) != 0) { fclose(tf); return 28; }
+            int cb = fgetc(tf);
+            fseek(tf, off, SEEK_SET);
+            fputc(cb ^ 0x40, tf);
+            fclose(tf);
+            if (hlm_open(&hlm5c, "build/hlm_session.bin") != 0) return 29;
+            size_t tl = 0;
+            int tr = hlm_expand(&hlm5c, probe_page, (char *)orig,
+                                sizeof orig, &tl);
+            if (tr != 0 || hlm5c.tamper_rejected < 1) return 30;  /* fail-open */
+            cap_tamper = hlm5c.tamper_rejected;
+            tf = fopen("build/hlm_session.bin", "r+b");
+            if (!tf) return 28;
+            fseek(tf, off, SEEK_SET);
+            fputc(cb, tf);
+            fclose(tf);
+            hlm_detach(&hlm5c);
+            if (hlm_open(&hlm5c, "build/hlm_session.bin") != 0) return 31;
+            if (hlm_expand(&hlm5c, probe_page, (char *)orig,
+                           sizeof orig, &tl) != 1) return 32;
+        }
+        /* index tamper: reopen must fail closed at the rolling CRC */
+        {
+            hlm_detach(&hlm5c);
+            FILE *tf = fopen("build/hlm_session.idx", "r+b");
+            if (!tf) return 28;
+            fseek(tf, 10, SEEK_SET);
+            int cb = fgetc(tf);
+            fseek(tf, 10, SEEK_SET);
+            fputc(cb ^ 0x08, tf);
+            fclose(tf);
+            int ro = hlm_open(&hlm5c, "build/hlm_session.bin");
+            if (ro != -1) return 33;              /* tamper must not open */
+            tf = fopen("build/hlm_session.idx", "r+b");
+            if (!tf) return 28;
+            fseek(tf, 10, SEEK_SET);
+            fputc(cb, tf);
+            fclose(tf);
+            if (hlm_open(&hlm5c, "build/hlm_session.bin") != 0) return 34;
+        }
+
+        /* activation: deterministic query -> wake the top2-3 leaves */
+        uint32_t leafq[8];
+        uint32_t nleaf = 0;
+        hlm_activate(&hlm5c, "widen oracle funding", leafq, 8, &nleaf);
+
+        st->hlm_events = hlm5c.n_events;
+        st->hlm_groups = hlm5c.n_groups;
+        st->hlm_peak = cap_peak;
+        st->hlm_sha_tests = sha_t;
+        st->hlm_sha_matches = sha_m;
+        st->hlm_expand_max_ns = hlm5c.expand_ns_max;
+        st->hlm_tamper_rej = cap_tamper;
+        st->hlm_idx_fail_closed = 1;      /* only reached past the check  */
+        st->hlm_woken = hlm5c.leaves_woke;
+        st->hlm_activations = hlm5c.activates;
+        st->hlm_bi_conflicts = cap_bi_c;
+        st->hlm_bi_drifts = cap_bi_d;
+        st->hlm_bi_backfills = cap_bi_b;
+        st->hlm_nrt_conflicts = (uint32_t)nrt_bitemporal_audit(&nrt5, NULL);
+        st->hlm_hot = cap_hot;
+        st->hlm_const_events = cap_const;        /* verbatim bytes     */
+        st->hlm_store_bytes = hlm_file_size("build/hlm_session.bin");
+        st->hlm_wire_bytes = hlm_file_size("build/hlm_session_wire.txt");
+        st->hlm_verbose_bytes = hlm_file_size("build/hlm_session_verbose.txt");
+        st->hlm_ratio = cap_cin ? (double)cap_cout / (double)cap_cin : 0.0;
+
+        /* contract stats file for scripts/seed_atlas.mjs + omega gate F */
+        FILE *sj = fopen("build/hlm_session_stats.json", "w");
+        if (!sj) return 36;
+        fprintf(sj,
+            "{\n"
+            "  \"events\": %u,\n"
+            "  \"groups\": %u,\n"
+            "  \"hot_turns\": %u,\n"
+            "  \"hot_verbatim\": %u,\n"
+            "  \"constitution_bytes\": %u,\n"
+            "  \"peak_bytes\": %u,\n"
+            "  \"state_bytes\": %u,\n"
+            "  \"budget_bytes\": %u,\n"
+            "  \"codec_in\": %u,\n"
+            "  \"codec_out\": %u,\n"
+            "  \"expand_max_ns\": %u,\n"
+            "  \"sha_tests\": %u,\n"
+            "  \"sha_matches\": %u,\n"
+            "  \"tamper_rejected\": %u,\n"
+            "  \"idx_fail_closed\": %u,\n"
+            "  \"woken_leaves\": %u,\n"
+            "  \"activation_runs\": %u,\n"
+            "  \"bi_conflicts\": %u,\n"
+            "  \"bi_drifts\": %u,\n"
+            "  \"bi_backfills\": %u,\n"
+            "  \"nrt_conflicts\": %u,\n"
+            "  \"store_bytes\": %u,\n"
+            "  \"wire_bytes\": %u,\n"
+            "  \"verbose_bytes\": %u,\n"
+            "  \"root_hex\": \"",
+            st->hlm_events, st->hlm_groups, HLM_HOT_TURNS, st->hlm_hot,
+            st->hlm_const_events, st->hlm_peak,
+            (unsigned)sizeof(hlm_state_t), (unsigned)HLM_STATE_BUDGET,
+            cap_cin, cap_cout, st->hlm_expand_max_ns,
+            st->hlm_sha_tests, st->hlm_sha_matches, st->hlm_tamper_rej,
+            st->hlm_idx_fail_closed, st->hlm_woken, st->hlm_activations,
+            st->hlm_bi_conflicts, st->hlm_bi_drifts, st->hlm_bi_backfills,
+            st->hlm_nrt_conflicts, st->hlm_store_bytes, st->hlm_wire_bytes,
+            st->hlm_verbose_bytes);
+        for (int i = 0; i < 32; i++) fprintf(sj, "%02x", hlm_root[i]);
+        fprintf(sj, "\"\n}\n");
+        fclose(sj);
+        hlm_detach(&hlm5c);
+    }
+
     /* ----6. Holographic Seed Atlas (lazy derive + crystal) ---- */
     {
         static sa_entry_t ent[SA_SEEDS];
@@ -1313,13 +1611,26 @@ int gc_omega_run(omni_lexicon_t *lx, scratch_arena_t *sa,
         }
         sa_header_t hdr;
         memset(&hdr, 0, sizeof hdr);
-        hdr.stamp = 0x10400001ull;              /* v10.4 + FAR1 trailer */
+        hdr.stamp = 0x10500001ull;              /* v10.5 + FAR1 + HLM1  */
         int len = sea_crystal_build(cbuf, sizeof cbuf, &hdr, ent, SA_SEEDS);
         if (len <= 0 || (uint32_t)len > SA_FILE_MAX) return 14;
         /* attach the faction-territory trailer (v10.4) */
         len = sea_crystal_attach_terr(cbuf, sizeof cbuf, (uint32_t)len,
                                       facs.territory);
         if (len <= 0 || (uint32_t)len > SA_FILE_MAX) return 20;
+        /* attach the HLM1 root trailer (v10.5): descriptor root both
+         * sides recompute with hlm_descriptor_root / sha256 */
+        {
+            uint8_t hroot[32];
+            hlm_descriptor_root(SA_HLM_EVENTS, SA_HLM_GROUPS, SA_HLM_HOT,
+                                hroot);
+            uint32_t nl = sea_crystal_attach_hlm(cbuf, sizeof cbuf,
+                                                 (uint32_t)len, hroot,
+                                                 SA_HLM_EVENTS,
+                                                 SA_HLM_GROUPS, SA_HLM_HOT);
+            if (nl == 0 || nl > SA_FILE_MAX) return 37;
+            len = (int)nl;
+        }
         st->sa_bytes = (uint32_t)len;
         sa_header_t rh;
         static sa_entry_t back[SA_SEEDS];
@@ -1332,6 +1643,14 @@ int gc_omega_run(omni_lexicon_t *lx, scratch_arena_t *sa,
             uint8_t terr[SA_DOMAINS];
             if (!sea_crystal_terr(cbuf, (size_t)len, terr) ||
                 memcmp(terr, facs.territory, SA_DOMAINS) != 0) return 21;
+        }
+        {
+            uint8_t hr[32], hd[32];
+            uint32_t ev = 0, gp = 0, ht = 0;
+            hlm_descriptor_root(SA_HLM_EVENTS, SA_HLM_GROUPS, SA_HLM_HOT, hd);
+            if (!sea_crystal_hlm(cbuf, (size_t)len, hr, &ev, &gp, &ht) ||
+                ev != SA_HLM_EVENTS || gp != SA_HLM_GROUPS ||
+                ht != SA_HLM_HOT || memcmp(hr, hd, 32) != 0) return 38;
         }
         st->sa_find_ok = 0;
         for (uint32_t t = 0; t < 3; t++) {
@@ -1445,6 +1764,11 @@ int gc_omega_run(omni_lexicon_t *lx, scratch_arena_t *sa,
         if (facs.tier[i] < 4) st->fac_tier_count[facs.tier[i]]++;
     st->fac_drought_peak = facs.drought_peak;
     st->fac_law_viol_peak = facs.law_viol_peak;
+
+    /* ----8b. v10.5 HLM-DAG gate fields (events/groups are re-verified
+     * by the post-open state; the rest was frozen at close time) ------- */
+    st->hlm_events      = hlm5c.n_events;
+    st->hlm_groups      = hlm5c.n_groups;
 
     /* ----9. invariants: economy + scratch discipline ---- */
     uint32_t sum = 0;

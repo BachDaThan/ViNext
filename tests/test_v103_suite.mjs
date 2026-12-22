@@ -140,16 +140,16 @@ try {
 try {
   const agent = JSON.parse(fs.readFileSync(path.join(ROOT, 'mcp', 'agent.json'),
     'utf8'));
-  assert.equal(agent.version, '10.4.0', 'agent.json version');
+  assert.equal(agent.version, '10.5.0', 'agent.json version');
   const card = JSON.parse(fs.readFileSync(
     path.join(ROOT, 'mcp', 'agent-card.json'), 'utf8'));
-  assert.equal(card.version, '10.4.0', 'agent-card version');
+  assert.equal(card.version, '10.5.0', 'agent-card version');
   assert.equal(card.protocols.mcp.tools_count, 27, 'tools_count stable');
   const llms = fs.readFileSync(path.join(ROOT, 'llms.txt'), 'utf8');
-  assert.match(llms, /^# ViNext v10\.4 OMNI-SYNTHESIS/m, 'llms H1 v10.4');
+  assert.match(llms, /^# ViNext v10\.5 OMNI-SYNTHESIS/m, 'llms H1 v10.5');
   for (const f of ['AGENTS.md', 'STATUS.md', 'README.md']) {
     const t = fs.readFileSync(path.join(ROOT, f), 'utf8');
-    assert.ok(t.includes('v10.4'), `${f} carries v10.4`);
+    assert.ok(t.includes('v10.5'), `${f} carries v10.5`);
   }
   /* agent.json signature still verifies after the bump */
   const V4 = path.join(BUILD, 'vinext_v4_tool');
@@ -164,8 +164,8 @@ try {
   }
   const eb = fs.readFileSync(path.join(ROOT, 'scripts', 'evolve_block.mjs'),
     'utf8');
-  assert.ok(eb.includes('10.4.0-evolve-block'), 'evolve-block version');
-  ok('[*] docs v10.4 + agent.json10.4.0 SLH-verified + evolve-block bump');
+  assert.ok(eb.includes('10.5.0-evolve-block'), 'evolve-block version');
+  ok('[*] docs v10.5 + agent.json10.5.0 SLH-verified + evolve-block bump');
 } catch (e) { bad(`docs: ${e.message}`); }
 
 console.log(`[v103] ${pass} PASS / ${fail} FAIL`);
