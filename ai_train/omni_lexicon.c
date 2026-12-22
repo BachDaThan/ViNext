@@ -521,9 +521,10 @@ int ol_save(const omni_lexicon_t *lx, const char *path) {
     if (!lx || !path || !path[0]) return -1;
     FILE *f = fopen(path, "wb");
     if (!f) return -1;
-    fprintf(f, "# vinext-omni-lexicon v9.0 count=%zu\n", lx->count);
-    fprintf(f, "v9counters minted=%zu autophagy=%zu dagnodes=%zu\n",
-            lx->minted, lx->autophagy_merged, lx->dag_nodes);
+    fprintf(f, "# vinext-omni-lexicon v9.0 count=%u\n", (unsigned)lx->count);
+    fprintf(f, "v9counters minted=%u autophagy=%u dagnodes=%u\n",
+            (unsigned)lx->minted, (unsigned)lx->autophagy_merged,
+            (unsigned)lx->dag_nodes);
     for (size_t i = 0; i < lx->count; i++) {
         const ol_entry_t *e = &lx->entries[i];
         char hex[2u * (HDC_WORDS * 8u) + 1u];
@@ -642,12 +643,14 @@ size_t ol_to_json(const omni_lexicon_t *lx, char *out, size_t cap) {
         if (e->layer >= 1 && e->layer <= 5) layers[e->layer]++;
     }
     int n = snprintf(out, cap,
-                     "{\"version\":\"9.0.0-omni\",\"entries\":%zu,\"alive\":%zu,"
-                     "\"minted\":%zu,\"autophagy_merged\":%zu,\"dag_nodes\":%zu,"
-                     "\"layers\":{\"ontology\":%zu,\"drq\":%zu,\"morph\":%zu},"
+                     "{\"version\":\"9.0.0-omni\",\"entries\":%u,\"alive\":%u,"
+                     "\"minted\":%u,\"autophagy_merged\":%u,\"dag_nodes\":%u,"
+                     "\"layers\":{\"ontology\":%u,\"drq\":%u,\"morph\":%u},"
                      "\"pla_ready\":%s,\"slh_dsa_index\":%s}",
-                     lx->count, alive, lx->minted, lx->autophagy_merged,
-                     lx->dag_nodes, layers[1], layers[2], layers[4],
+                     (unsigned)lx->count, (unsigned)alive,
+                     (unsigned)lx->minted, (unsigned)lx->autophagy_merged,
+                     (unsigned)lx->dag_nodes, (unsigned)layers[1],
+                     (unsigned)layers[2], (unsigned)layers[4],
                      lx->count > 0 ? "true" : "false",
                      lx->count > 0 ? "true" : "false");
     if (n < 0) return 0;
