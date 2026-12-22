@@ -20,3 +20,6 @@ node_modules/
 
 # v9.0 skill bundle ships the tiny SDF engine explicitly
 !.agents/skills/vinext-omni/bundle/sdf_engine.wasm
+
+!.agents/skills/vinext-omni/vinext_omni.component.wasm
+offline_delta_box.vndelta

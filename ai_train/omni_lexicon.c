@@ -542,6 +542,57 @@ int ol_save(const omni_lexicon_t *lx, const char *path) {
     return 0;
 }
 
+/* Feed one lexicon line (mutated in place, NUL-terminated, no trailing NL).
+ * Shared by ol_load (FILE*) and ol_load_mem (in-memory buffer — v9.1 capsule
+ * / sandbox hosts load seeds with zero file I/O). Returns 0 ok, -1 error. */
+static int ol_feed_line(omni_lexicon_t *lx, char *line) {
+    if (line[0] == '#' || line[0] == '\n' || line[0] == '\0') return 0;
+    if (strncmp(line, "v9counters ", 11) == 0) {
+        unsigned long long m = 0, a = 0, d = 0;
+        if (sscanf(line, "v9counters minted=%llu autophagy=%llu dagnodes=%llu",
+                   &m, &a, &d) == 3) {
+            lx->minted = m;
+            lx->autophagy_merged = a;
+            lx->dag_nodes = d;
+        }
+        return 0;
+    }
+    if (lx->count >= OL_MAX_ENTRIES) return -1;
+    char *fields[14];
+    int nf = 0;
+    char *p = line;
+    fields[nf++] = p;
+    while (*p && nf < 14) {
+        if (*p == '|') { *p = '\0'; fields[nf++] = p + 1; }
+        p++;
+    }
+    if (nf != 14) return -1;
+    ol_entry_t *e = &lx->entries[lx->count];
+    memset(e, 0, sizeof(*e));
+    e->domain = (uint8_t)atoi(fields[0]);
+    e->concept = (uint16_t)atoi(fields[1]);
+    e->structure = (uint16_t)atoi(fields[2]);
+    e->param = (uint16_t)atoi(fields[3]);
+    e->layer = (uint8_t)atoi(fields[4]);
+    e->alive = (uint8_t)atoi(fields[5]);
+    e->merged_into = (uint16_t)atoi(fields[6]);
+    e->dag_id = (uint32_t)atol(fields[7]);
+    e->morph_parent = (uint16_t)atoi(fields[8]);
+    snprintf(e->term, sizeof(e->term), "%s", fields[9]);
+    snprintf(e->gloss, sizeof(e->gloss), "%s", fields[10]);
+    snprintf(e->canon, sizeof(e->canon), "%s", fields[11]);
+    snprintf(e->rpn, sizeof(e->rpn), "%s", fields[12]);
+    if (strlen(fields[13]) != 2u * HDC_WORDS * 8u) return -1;
+    for (size_t w = 0; w < HDC_WORDS; w++) {
+        char chunk[17];
+        memcpy(chunk, fields[13] + w * 16u, 16);
+        chunk[16] = '\0';
+        e->hdc.w[w] = strtoull(chunk, NULL, 16);
+    }
+    lx->count++;
+    return 0;
+}
+
 int ol_load(omni_lexicon_t *lx, const char *path) {
     if (!lx || !path || !path[0]) return -1;
     FILE *f = fopen(path, "rb");
@@ -553,54 +604,31 @@ int ol_load(omni_lexicon_t *lx, const char *path) {
     lx->count = 0;
     /* lx->dag_path is caller-owned and survives the reload. */
     while (fgets(line, sizeof(line), f)) {
-        if (line[0] == '#' || line[0] == '\n') continue;
         size_t len = strlen(line);
         while (len && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
-        if (strncmp(line, "v9counters ", 11) == 0) {
-            unsigned long long m = 0, a = 0, d = 0;
-            if (sscanf(line, "v9counters minted=%llu autophagy=%llu dagnodes=%llu",
-                       &m, &a, &d) == 3) {
-                lx->minted = m;
-                lx->autophagy_merged = a;
-                lx->dag_nodes = d;
-            }
-            continue;
-        }
-        if (lx->count >= OL_MAX_ENTRIES) { fclose(f); return -1; }
-        char *fields[14];
-        int nf = 0;
-        char *p = line;
-        fields[nf++] = p;
-        while (*p && nf < 14) {
-            if (*p == '|') { *p = '\0'; fields[nf++] = p + 1; }
-            p++;
-        }
-        if (nf != 14) { fclose(f); return -1; }
-        ol_entry_t *e = &lx->entries[lx->count];
-        memset(e, 0, sizeof(*e));
-        e->domain = (uint8_t)atoi(fields[0]);
-        e->concept = (uint16_t)atoi(fields[1]);
-        e->structure = (uint16_t)atoi(fields[2]);
-        e->param = (uint16_t)atoi(fields[3]);
-        e->layer = (uint8_t)atoi(fields[4]);
-        e->alive = (uint8_t)atoi(fields[5]);
-        e->merged_into = (uint16_t)atoi(fields[6]);
-        e->dag_id = (uint32_t)atol(fields[7]);
-        e->morph_parent = (uint16_t)atoi(fields[8]);
-        snprintf(e->term, sizeof(e->term), "%s", fields[9]);
-        snprintf(e->gloss, sizeof(e->gloss), "%s", fields[10]);
-        snprintf(e->canon, sizeof(e->canon), "%s", fields[11]);
-        snprintf(e->rpn, sizeof(e->rpn), "%s", fields[12]);
-        if (strlen(fields[13]) != 2u * HDC_WORDS * 8u) { fclose(f); return -1; }
-        for (size_t w = 0; w < HDC_WORDS; w++) {
-            char chunk[17];
-            memcpy(chunk, fields[13] + w * 16u, 16);
-            chunk[16] = '\0';
-            e->hdc.w[w] = strtoull(chunk, NULL, 16);
-        }
-        lx->count++;
+        if (ol_feed_line(lx, line) != 0) { fclose(f); return -1; }
     }
     fclose(f);
+    return 0;
+}
+
+/* v9.1: load a full lexicon image from a memory buffer (no filesystem). */
+int ol_load_mem(omni_lexicon_t *lx, const char *buf, size_t len) {
+    if (!lx || !buf || len < 21) return -1;
+    if (strncmp(buf, "# vinext-omni-lexicon", 21) != 0) return -1;
+    memset(lx->entries, 0, sizeof(lx->entries));
+    lx->count = 0;
+    size_t pos = 0;
+    char line[2048];
+    while (pos < len) {
+        size_t n = 0;
+        while (pos + n < len && buf[pos + n] != '\n' && n + 1 < sizeof(line))
+            line[n] = buf[pos + n], n++;
+        line[n] = '\0';
+        pos += n;
+        if (pos < len && buf[pos] == '\n') pos++;
+        if (ol_feed_line(lx, line) != 0) return -1;
+    }
     return 0;
 }
 

@@ -275,6 +275,45 @@ VNEOF
     version|--version|-v)
         echo "ViNext 9.0.0 (genesis 0.8.0-vinext)"
         ;;
+    sync-offline)
+        # v9.1 Item 3: verify + sign an offline delta box and push it into the
+        # 2-tier OMNI-LEXICON ingest gate via repository_dispatch.
+        box="${1:?Usage: ./vinext sync-offline <box.vndelta>}"
+        [ -f "$box" ] || { echo "[sync-offline] box not found: $box" >&2; exit 1; }
+        [ -x "$ROOT/build/offline_delta" ] || make -C "$ROOT" build/offline_delta >/dev/null
+        # 1) offline fail-closed verify (magic/version + SHA-256 + Verhoeff + base)
+        "$ROOT/build/offline_delta" verify --box "$box" --base "$ROOT/ai_train/omni_lexicon_v9.txt"
+        # 2) deterministic seed from box identity (idempotent re-dispatch)
+        seed="vinext-sync-offline-$(sha256sum "$box" | cut -c1-16)"
+        batch="$ROOT/build/offline_batch.json"
+        "$ROOT/build/offline_delta" emit-batch --box "$box" \
+            --base "$ROOT/ai_train/omni_lexicon_v9.txt" --seed "$seed" --out "$batch"
+        # 3) local Tier-1 quarantine BEFORE any network push (fail-closed)
+        node "$ROOT/scripts/quarantine_lexicon.mjs" --batch "$batch" \
+            --out "$ROOT/build/offline_batch_report.json" >/dev/null
+        # 4) repository_dispatch → ingest-omni-lexicon.yml (omni-lexicon-batch)
+        repo="${GITHUB_REPOSITORY:-BachDaThan/ViNext}"
+        payload="$ROOT/build/dispatch_payload.json"
+        python3 -c '
+import json, sys
+batch = open(sys.argv[1]).read()
+json.dump({"event_type": "omni-lexicon-batch", "client_payload": {"batch": batch}}, open(sys.argv[2], "w"))
+' "$batch" "$payload"
+        if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+            gh api "repos/$repo/dispatches" --input "$payload" >/dev/null
+        elif [ -n "${GH_TOKEN:-${GITHUB_TOKEN:-}}" ]; then
+            tok="${GH_TOKEN:-$GITHUB_TOKEN}"
+            curl -fsS -X POST "https://api.github.com/repos/$repo/dispatches" \
+                -H "Authorization: Bearer $tok" \
+                -H "Accept: application/vnd.github+json" \
+                -H "Content-Type: application/json" \
+                --data-binary "@$payload" >/dev/null
+        else
+            echo "[sync-offline] no GitHub credentials (gh auth or GH_TOKEN); batch kept at $batch" >&2
+            exit 1
+        fi
+        echo "[sync-offline] dispatched to $repo — batch $(wc -c <"$batch") B, watch .github/workflows/ingest-omni-lexicon.yml"
+        ;;
     *)
         cat <<'EOF'
 ViNext v9.0 OMNI-SYNTHESIS — Dual-Edition OS, Living App & Universal Substrate Compiler CLI
@@ -283,6 +322,7 @@ ViNext v9.0 OMNI-SYNTHESIS — Dual-Edition OS, Living App & Universal Substrate
   ./vinext check <file.vn|.vnw>         Syntax/compile check with --stats (no output left behind)
   ./vinext doctor                       Inspect local toolchain & ViNext runtime readiness
   ./vinext run <file.vn|.vnw>           Compile & execute ViNext / V-Wire (zero libc)
+  ./vinext sync-offline <box.vndelta>   Verify+sign offline lexicon delta box → repository_dispatch (v9.1)
   ./vinext build <file.vn|.vnw> [out]   Compile to standalone ELF64 (--wire --heal --tiny --stats)
   ./vinext emit <f.vn> --emit <t> -o o  Transpile AST to c | rust | ts | wasi (WASI 0.3 + Wasm)
   ./vinext get <pkg>                    Verify SLH-DSA-SHAKE-128f + SHA3-256 & install package

@@ -104,6 +104,8 @@ int ol_verify_index(const omni_lexicon_t *lx, const uint8_t pk[SLH_PK_BYTES],
  * signature in layer 5 authenticates the bytes). */
 int  ol_save(const omni_lexicon_t *lx, const char *path);
 int  ol_load(omni_lexicon_t *lx, const char *path);
+/* v9.1 capsule: load the same image from memory (zero file I/O). */
+int  ol_load_mem(omni_lexicon_t *lx, const char *buf, size_t len);
 
 size_t ol_to_json(const omni_lexicon_t *lx, char *out, size_t cap);
 

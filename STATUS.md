@@ -161,3 +161,28 @@ Các thay đổi dưới đây bổ sung regression coverage cho các nhánh Lau
 ### Reproducible CI evidence
 
 The Guardian build job writes `bootstrap_evidence.json` with the checked-out commit, Stage 1–3 hashes and the 128 KiB limit, then enforces the conformal gate against world, fuzz, Digital Twin and driver reports. Raw reports and the CRC certificate are uploaded with the build artifacts. A missing emulator remains `skipped_unavailable`, not a pass. See `PHASE3_ACCEPTANCE.md` for checks that require real endpoints.
+
+## Mở rộng trong ViNext v9.1 — VINEXT-OMNI-CAPSULE (Đóng gói Offline & Sandbox,4 hạng mục)
+
+> **Phân biệt số đo sandbox vs CI-Release (bắt buộc):** mọi số dưới đây là **sandbox-measured** (container Linux x86-64, gcc12.2, Node22, zig0.17.1 qua PyPI; **không có MinGW, không có mạng ngoài**). Byte PE32+ **thật** chỉ được tạo trên CI Release (`release-omega.yml`, `x86_64-w64-mingw32-gcc` trên `ubuntu-latest`) — máy sandbox chỉ có header stub (`native_pe:0`). Không đánh dấu skip là pass.
+
+| Hạng mục | Artefact | Số đo thực tế (sandbox) | Cổng / giới hạn |
+|---|---|---|---|
+| **1. Wasm capsule** | `targets/omni_wasm_capsule.c` → `vinext_omni.component.wasm` (`.agents/skills/vinext-omni/`) | **48,673 B** (core48,510 B + custom `vinext.wit`); `WebAssembly.validate` = true; instantiate với `{}` → **0 import**; NUM-3 encode `1.778.000.012.83` + decode, SOMA `2.865.800.072.118.042.910.4`, lexicon32 seed (`code_ast` → param751), selfcheck index **1,794 B** sha3 `9a2e5fe1…dab6b7b`; SLH-DSA-SHAKE-128f verify **1→ok / tamper→-2**; ZIP-tail lexicon `omni_lex_load_verify` **18,805 B → ok10.2–12.6 ms**, corrupt/trunc → fail-closed | `<150 KiB` gate ✓ (`scripts/build_omni_wasm.sh` tự chặn); freestanding libc subset (`targets/wasm_shim.c` + `targets/freestanding/*.h`); zig chỉ có trong sandbox — **CI dùng artefact committed** (tự kiểm tra freshness bằng selfcheck hash) |
+| **2. Capsule APE** | `./vinext pack --capsule` → `vinext-omni-capsule.com` | **174,468 B** (<450 KiB), MZ ở offset0, chạy thật qua `sh`; payload ELF **100,848 B** (`-O3 -ffunction-sections --gc-sections -s`); ZIP tail: `lexicon/omni_lexicon_seed.v9l` **2,902 B** + `root_pk.hex`65 B + `root_sig.slhsig` **17,088 B** + `vinext_omni.component.wasm` **48,673 B** + `sdf_engine.wasm` **1,020 B**; selftest `ok:1` (verify **7.6 ms** native `-O3`); SDF→`.ppm` **P6 96×72 =20,749 B**; TTS→`.wav` **RIFF16 kHz =33,654 B** (vi6 thanh); `network:false` ở cả hai | local `native_pe:0` (không có MinGW) — **PE32+ thật: CI Release build `vinext_omni_capsule.exe` + kiểm `pei-x86-64` + không DLL runtime**; “không giải nén ra đĩa” = không bước unzip riêng (APE stub chỉ exec payload từ tmp — cơ chế chuẩn repo) |
+| **3. Delta box offline** | `offline_delta_box.vndelta` + `./vinext sync-offline` | box **202 B** (2 mints) / **256 B** (3 mints) «16 KiB; `VNDL`+SHA-256 payload+Verhoeff32 chữ số+check digit; tamper1 byte → `rc=-7`, sai base → reject, roundtrip **byte-identical**; `emit-batch` **43,308 B ≤65,536** → `quarantine_lexicon.mjs` **T1 PASS6/6** (size/structure/secrets/spdx/verhoeff/slh-dsa); dispatch thật `repository_dispatch` đã chạy — gate T1 fail-closed tại step build (thiếu rule `build/omni_lex` trên main) → **đã thêm rule trong Makefile v9.1** | `sync-offline` = verify offline → sign (seed lấy từ sha256 box, idempotent) → T1 local → `gh api`/`curl` dispatch; **0 mạng trước khi T1 pass** |
+| **4. Skill + Release** | `.agents/skills/vinext-omni/SKILL.md` v9.1.0 + `run.sh` + `capsule_wasm.mjs`; `release-omega.yml` | `run.sh`: thử `vinext-omni-capsule.com` trước → **fallback im lặng** sang wasm qua Node (đã chứng minh bằng thư mục sạch: `runner:"wasm", imports:0, tail_verify ok12.56 ms`); sibling `.claude/.gemini/.github` +1 dòng capsule; release: MinGW PE capsule **CI-only** + `vinext-skill-pack.zip` (.agents/.claude/.gemini/.github skills + `llms.txt` + `grammar/num_wire.gbnf` + capsule) + `SHA256SUMS.txt` ký **SLH-DSA-SHAKE-128f** (`offline_delta sign-file/verify-file`) | frontmatter YAML giữ nguyên ~55 token (chỉ bump `version:9.1.0`); release job build PE thật — **sandbox không xác nhận được** (chờ run CI) |
+
+**So sánh ≥3 phương án đóng gói/nén (DGM, đo lại trong `tests/test_omni_capsule.mjs` → `build/omni_capsule_bench.json`):**
+
+| Phương án | Bytes | Tỷ lệ | Ghi chú |
+|---|---|---|---|
+| Kolmogorov lz77+rANS (HDC-zeroed — **chọn**) | **2,902** | **6.48×** | có bộ giải nén C sẵn trong repo → chạy được cả wasm/ELF (mục tiêu “~8×”, đạt6.48× — ghi trung thực) |
+| Kolmogorov lz77+rANS (full, không strip) | 10,679 | 1.76× | cột HDC512 ký tự/entry chiếm ~87% |
+| deflate/gzip (full) | 10,155 | 1.85× | baseline |
+| deflate/gzip (HDC-zeroed) | **1,137** | **16.54×** | **thắng về ratio nhưng repo không có C inflate** → không dùng cho path wasm/ELF0-dependency; ứng viên “merge” tiếp theo |
+| store (không nén) | 18,805 | 1× | baseline |
+
+**Ký số SLH-DSA-SHAKE-128f — số đo trung thực:** sign **122.5 ms**, verify **6.5–12.6 ms** (C portable `-O3`, FIPS205 “fast” variant, không SIMD) — **mục tiêu “offline verify <1 ms” chỉ đạt cho đường SHA-256/selfcheck lexicon (sub-ms); verify bất đối xứng PQ full KHÔNG đạt <1 ms** — không ghi sai; đây là giới hạn phần mềm thuần, mã nguồn mở thuần C.
+
+**Cổng v9.1 (chạy thật):** `make test` **RC=0** (toàn bộ suite + `[v9.1-capsule]62 PASS,0 FAIL`); `make asan` **ALL PASS**; `make bootstrap` **Stage1==2==3, MemSiz=952,232 B <1MB**; `digital_twin` **exit0** (ESP32 syntax **27/27**, qemu_* `skipped_unavailable` — không coi skip là pass); `conformal_gate` **PASS n=910, hard=0, R_hat_CRC=0.001098 ≤0.01, CP_99=0.005048 ≤0.01**.

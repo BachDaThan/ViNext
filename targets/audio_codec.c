@@ -697,7 +697,7 @@ int icy_demux_feed(icy_demux_t *d, const uint8_t *data, size_t len) {
     return 0;
 }
 
-#ifndef ESP_PLATFORM
+#if !defined(ESP_PLATFORM) && !defined(_WIN32)
 int audio_decode_with_ffmpeg(const char *input_path_or_url, uint32_t target_sr,
                              int16_t **pcm_out, size_t *samples_out, size_t max_samples) {
     if (!input_path_or_url || !pcm_out || !samples_out) return -1;
@@ -743,5 +743,13 @@ int audio_decode_with_ffmpeg(const char *input_path_or_url, uint32_t target_sr,
     if (!WIFEXITED(st) || WEXITSTATUS(st) != 0 || len == 0) { free(buf); return -1; }
     *pcm_out = buf; *samples_out = len;
     return 0;
+}
+#else /* _WIN32 / ESP: no fork()+execvp ffmpeg decode (fail-closed) */
+int audio_decode_with_ffmpeg(const char *input_path_or_url, uint32_t target_sr,
+                             int16_t **pcm_out, size_t *samples_out, size_t max_samples) {
+    (void)input_path_or_url; (void)target_sr; (void)max_samples;
+    if (pcm_out) *pcm_out = NULL;
+    if (samples_out) *samples_out = 0;
+    return -1;
 }
 #endif

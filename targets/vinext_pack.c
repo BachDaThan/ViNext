@@ -143,6 +143,7 @@ int main(int argc, char **argv) {
     memset(&spec, 0, sizeof(spec));
     spec.app_name = app_name;
     int do_pc = 0, do_mobile = 0, do_web = 0, do_embedded = 0, do_launcher = 0, do_ota = 0, do_os = 0, explicit_os = 0;
+    int do_capsule = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--all") == 0) do_pc = do_mobile = do_web = do_embedded = do_launcher = do_ota = do_os = 1;
@@ -162,12 +163,70 @@ int main(int argc, char **argv) {
         else if (strcmp(argv[i], "--windows") == 0 && i + 1 < argc) spec.windows_x64 = argv[++i];
         else if (strcmp(argv[i], "--macos-x64") == 0 && i + 1 < argc) spec.macos_x64 = argv[++i];
         else if (strcmp(argv[i], "--macos-arm64") == 0 && i + 1 < argc) spec.macos_arm64 = argv[++i];
+        else if (strcmp(argv[i], "--capsule") == 0) do_capsule = 1;
         else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            printf("Usage: vinext_pack [--all|--dual|--os|--pc|--mobile|--web|--embedded|--launcher|--ota] [--out dir]\n"
-                   "  [--linux-x64 bin] [--linux-armv7 bin] [--windows exe] [--macos-x64 bin] [--macos-arm64 bin]\n");
+            printf("Usage: vinext_pack [--all|--dual|--os|--pc|--mobile|--web|--embedded|--launcher|--ota|--capsule] [--out dir]\n"
+                   "  [--linux-x64 bin] [--linux-armv7 bin] [--windows exe] [--macos-x64 bin] [--macos-arm64 bin]\n"
+                   "  --capsule: VINEXT-OMNI-CAPSULE (v9.1) -> vinext-omni-capsule.com\n");
             return 0;
         }
     }
+    /* ---- v9.1 Item 2: VINEXT-OMNI-CAPSULE ---- */
+    if (do_capsule) {
+        const char *need[] = {
+            "build/vinext_omni_capsule",
+            "build/vinext_omni.component.wasm",
+            "build/omni_lex_seed.v9l",
+            "ai_train/omni_lexicon_seed_v9.txt.pk",
+            "ai_train/omni_lexicon_seed_v9.txt.slhsig",
+        };
+        for (size_t i = 0; i < sizeof(need) / sizeof(need[0]); i++) {
+            if (!file_exists(need[i])) {
+                fprintf(stderr, "[pack] capsule prerequisite missing: %s\n", need[i]);
+                fprintf(stderr, "  run: make capsule (builds wasm + payload + lexicon box)\n");
+                return 1;
+            }
+        }
+        spec.app_name = "vinext-omni-capsule";
+        spec.linux_x64 = "build/vinext_omni_capsule";
+        /* component wasm shipped under its own name (directive Item 2b):
+         * vinext_omni.component.wasm + sdf_engine.wasm both in the ZIP tail */
+        mkdir_p(out_dir);
+        char sdfw[560];
+        snprintf(sdfw, sizeof(sdfw), "%s/sdf_engine.wasm", out_dir);
+        int src_rc = sdf_emit_wasm(sdfw);
+        if (src_rc <= 0) { fprintf(stderr, "[pack] sdf_emit_wasm failed\n"); return 1; }
+        struct { const char *src; const char *zip; } cap_extras[] = {
+            { "build/omni_lex_seed.v9l",                   "lexicon/omni_lexicon_seed.v9l" },
+            { "ai_train/omni_lexicon_seed_v9.txt.pk",      "lexicon/root_pk.hex" },
+            { "ai_train/omni_lexicon_seed_v9.txt.slhsig",  "lexicon/root_sig.slhsig" },
+            { "build/vinext_omni.component.wasm",          "vinext_omni.component.wasm" },
+            { sdfw,                                        "sdf_engine.wasm" },
+        };
+        spec.nextras = 0;
+        for (size_t i = 0; i < sizeof(cap_extras) / sizeof(cap_extras[0]); i++) {
+            if (!file_exists(cap_extras[i].src)) {
+                fprintf(stderr, "[pack] capsule extra missing: %s\n", cap_extras[i].src);
+                return 1;
+            }
+            spec.extras[spec.nextras].src_path = cap_extras[i].src;
+            spec.extras[spec.nextras].zip_path = cap_extras[i].zip;
+            spec.extras[spec.nextras].executable = 0;
+            spec.nextras++;
+        }
+        char cap_path[560];
+        snprintf(cap_path, sizeof(cap_path), "%s/vinext-omni-capsule.com", out_dir);
+        ape_result_t ar;
+        if (ape_pack_build(&spec, cap_path, &ar) != 0) {
+            fprintf(stderr, "[pack] ape_pack_build (capsule) failed\n");
+            return 1;
+        }
+        printf("{\"ok\":1,\"capsule\":\"%s\",\"bytes\":%zu,\"native_pe\":%d,"
+               "\"extras\":%d}\n",
+               cap_path, ar.total_bytes, ar.has_native_pe, spec.nextras);
+        return 0;
+    }
+
     if (!do_pc && !do_mobile && !do_web && !do_embedded && !do_launcher && !do_ota && !do_os) {
         do_pc = do_mobile = do_web = do_embedded = do_launcher = do_ota = do_os = 1;
     }

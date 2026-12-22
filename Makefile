@@ -178,7 +178,70 @@ $(BUILD)/test_windows_launcher_wav: tests/test_windows_launcher_wav.c $(BUILD)/v
 bootstrap: $(BUILD)/genesis_stage0
 	bash tests/verify_bootstrap.sh
 
-test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemetry
+# ---- v9.1 VINEXT-OMNI-CAPSULE toolchain (Item 1-3) ---------------------
+$(BUILD)/omni_lex: ai_train/omni_lexicon_tool.c ai_train/omni_lexicon.c core/omni_num.c \
+		core/egraph.c core/smt.c ai_train/hdc.c ai_train/hdc_memory.c \
+		security/sha3.c security/pq_sig.c security/mfotl_media.c | $(BUILD)
+	$(CC) $(CFLAGS) $^ -lm -o $@
+
+$(BUILD)/gen_capsule_data: targets/gen_capsule_data.c compression/entropy.c | $(BUILD)
+	$(CC) $(CFLAGS) -I. $^ -lm -o $@
+
+$(BUILD)/capsule_data.c: $(BUILD)/gen_capsule_data ai_train/omni_lexicon_seed_v9.txt \
+		ai_train/omni_lexicon_seed_v9.txt.pk ai_train/omni_lexicon_seed_v9.txt.slhsig | $(BUILD)
+	$(BUILD)/gen_capsule_data ai_train/omni_lexicon_seed_v9.txt \
+		ai_train/omni_lexicon_seed_v9.txt.pk ai_train/omni_lexicon_seed_v9.txt.slhsig \
+		$@ $(BUILD)/omni_lex_seed.v9l
+
+$(BUILD)/omni_lex_seed.v9l: $(BUILD)/capsule_data.c
+	@test -f $@ || $(BUILD)/gen_capsule_data ai_train/omni_lexicon_seed_v9.txt \
+		ai_train/omni_lexicon_seed_v9.txt.pk ai_train/omni_lexicon_seed_v9.txt.slhsig \
+		$(BUILD)/capsule_data.c $@
+
+$(BUILD)/vinext_omni_capsule: targets/omni_capsule_tool.c $(BUILD)/capsule_data.c \
+		core/omni_num.c core/soma_interoception.c ai_train/omni_lexicon.c \
+		security/mfotl_media.c ai_train/hdc_memory.c core/egraph.c core/smt.c \
+		ai_train/hdc.c security/sha3.c security/pq_sig.c graphics_physics/sdf.c \
+		targets/tts_formant.c targets/audio_codec.c | $(BUILD)
+	$(CC) $(CFLAGS) -O3 -ffunction-sections -fdata-sections -I. $^ \
+		-Wl,--gc-sections -lm -s -o $@
+
+$(BUILD)/offline_delta: targets/offline_delta.c ai_train/omni_lexicon.c core/omni_num.c \
+		security/mfotl_media.c core/egraph.c core/smt.c ai_train/hdc.c \
+		ai_train/hdc_memory.c security/sha3.c security/pq_sig.c | $(BUILD)
+	$(CC) $(CFLAGS) -I. $^ -lm -s -o $@
+
+# Wasm capsule (Item 1): needs the `ziglang` PyPI wheel; CI uses the committed
+# copy at .agents/skills/vinext-omni/vinext_omni.component.wasm instead.
+$(BUILD)/vinext_omni.component.wasm: targets/omni_wasm_capsule.c targets/wasm_shim.c \
+		targets/freestanding/string.h targets/freestanding/stdio.h \
+		targets/freestanding/stdlib.h targets/freestanding/math.h \
+		targets/freestanding/ctype.h targets/freestanding/time.h \
+		targets/freestanding/errno.h targets/freestanding/inttypes.h \
+		targets/freestanding/unistd.h core/omni_num.c core/soma_interoception.c \
+		ai_train/omni_lexicon.c security/mfotl_media.c ai_train/hdc_memory.c \
+		core/egraph.c core/smt.c ai_train/hdc.c security/sha3.c security/pq_sig.c \
+		compression/entropy.c scripts/build_omni_wasm.sh | $(BUILD)
+	@if [ -x /tmp/zigenv/bin/python ]; then \
+		bash scripts/build_omni_wasm.sh; \
+	elif python3 -c "import ziglang" 2>/dev/null; then \
+		ZIGPY="$$(command -v python3)" bash scripts/build_omni_wasm.sh; \
+	else \
+		test -f .agents/skills/vinext-omni/vinext_omni.component.wasm || { \
+			echo "FATAL: no zig toolchain and no committed wasm artifact" >&2; exit 1; }; \
+		cp .agents/skills/vinext-omni/vinext_omni.component.wasm $@; \
+		echo "[wasm] zig unavailable — using committed artifact (regenerate: bash scripts/build_omni_wasm.sh)"; \
+	fi
+
+$(BUILD)/dist/vinext-omni-capsule.com: $(BUILD)/vinext_omni_capsule \
+		$(BUILD)/vinext_pack $(BUILD)/vinext_omni.component.wasm \
+		$(BUILD)/omni_lex_seed.v9l | $(BUILD)
+	$(BUILD)/vinext_pack --capsule
+
+.PHONY: capsule
+capsule: $(BUILD)/dist/vinext-omni-capsule.com $(BUILD)/offline_delta
+
+test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemetry $(BUILD)/omni_lex $(BUILD)/offline_delta $(BUILD)/vinext_omni_capsule $(BUILD)/dist/vinext-omni-capsule.com
 	bash tests/test_android_signing_policy.sh
 	./$(BUILD)/test_hil_telemetry
 	$(CC) $(CFLAGS) tests/test_aeon_conformance.c -o $(BUILD)/test_aeon_conformance
@@ -241,6 +304,7 @@ test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemet
 	./$(BUILD)/world_sim --seed 20261217 --episodes 180 --out $(BUILD)/world_report.json
 	bash scripts/digital_twin.sh --out $(BUILD)/digital_twin_report.json
 	node tests/test_v31_suite.mjs
+	node tests/test_omni_capsule.mjs
 	node tests/test_dynamic_curriculum.mjs $(BUILD)/evolve_engine
 	node tests/test_omni_graph.mjs $(BUILD)/evolve_engine
 	node tests/test_omni_text.mjs $(BUILD)/evolve_engine

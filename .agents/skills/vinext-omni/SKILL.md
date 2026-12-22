@@ -1,7 +1,7 @@
 ---
 name: vinext-omni
 description: ViNext v9.0 OMNI-SYNTHESIS zero-server toolkit — lossless NUM-3 token codec, OMNI-LEXICON mint/autophagy, SOMA-PULSE interoception wires, DEI/QD admission gates. Use when routing text without LLM tokens, decoding `D.CCC.SSS.PPP.KK` or `S.TTT...` wires, or inspecting a ViNext repo.
-version: 9.0.0
+version: 9.1.0
 license: Apache-2.0
 ---
 
@@ -14,6 +14,28 @@ Everything below runs from a plain checkout with Node ≥18 or the bundled APE.
 
 - `bundle/vinext.com` — self-contained APE/ELF dual bundle (`--help`, `selftest`, `pack`).
 - `bundle/sdf_engine.wasm` — 1,020 B SDF raymarcher for the UI studio.
+- `vinext_omni.component.wasm` — v9.1 sandbox capsule (<150 KB, 0 imports):
+  NUM-3 + SOMA + OMNI-LEXICON seeds + SLH-DSA-SHAKE-128f verify.
+- `vinext-omni-capsule.com` — v9.1 APE capsule (<450 KB) with offline lexicon
+  verify, headless SDF `.ppm` and Vietnamese 6-tone TTS `.wav` previews.
+- `vinext_omni_seed.v9l` + `root_pk.hex` + `root_sig.slhsig` — Kolmogorov-HDC
+  lexicon tail for offline fail-closed verification.
+
+## v9.1 capsule dispatch (env-adaptive, zero-config)
+
+```sh
+.agents/skills/vinext-omni/run.sh selftest     # or: .agents/skills/vinext-omni/run.sh ...
+.agents/skills/vinext-omni/run.sh verify
+.agents/skills/vinext-omni/run.sh decode num3 1.778.000.012.83
+.agents/skills/vinext-omni/run.sh lex code_ast
+```
+
+1. **Native first** — `./vinext-omni-capsule.com <cmd>` (ELF/PE, no extraction
+   step beyond the APE stub's tmp exec).
+2. **Silent wasm fallback** — if exec is blocked (ChatGPT/Claude/E2B sandboxes),
+   the same commands run through `capsule_wasm.mjs` → `vinext_omni.component.wasm`
+   (Node ≥18; Wasmtime-compatible module, Core Wasm 1.0 / WASI 0.3 hosts).
+   Fail-closed: any tamper of lexicon/signature returns non-zero.
 
 ## Wire formats (the two contracts you must not guess)
 
@@ -37,6 +59,8 @@ make test                      # full C11 suite (NUM-3, lexicon, DEI, SOMA)
 - Lexicon (5 layers, E-Graph mint, HDC autophagy, SLH-DSA): `ai_train/omni_lexicon.{h,c}`
 - Interoception + synesthesia SNN: `core/soma_interoception.{h,c}`, `ai_train/synesthesia_hdc.{h,c}`
 - Bridge (MCP 2026-07-28 Stateless + A2A v1.0): `mcp/server.mjs`, `hf_space/daemon.mjs`
+- Capsule (v9.1): `targets/omni_wasm_capsule.c`, `targets/omni_capsule_tool.c`,
+  `targets/offline_delta.c`, `scripts/build_omni_wasm.sh`
 - Status & measured numbers: `STATUS.md`, `AGENTS.md`
 
 ## Sibling skill entry points (same content, host-native paths)
