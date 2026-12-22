@@ -1,4 +1,4 @@
-# ViNext v9.1 VINEXT-OMNI-CAPSULE (INFINITE-GENESIS) — Machine-Readable Agent Index (`llms.txt`)
+# ViNext v9.1 OMNI-SYNTHESIS — VINEXT-OMNI-CAPSULE (INFINITE-GENESIS) — Machine-Readable Agent Index (`llms.txt`)
 
 <!-- llms.txt v2.1 (https://llmstxt.org): H1, blockquote, ### detail blocks, ## file lists with linked entries. -->
 
