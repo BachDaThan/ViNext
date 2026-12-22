@@ -193,7 +193,12 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: bash scripts/build_android_launcher.sh build/dist_rel/launcher/android build/release_assets/vinext-phantom-launcher.apk
+        run: |
+          node -e 'const e=process.env; console.log(`::notice::android signing inputs present: cert_pin=${!!e.ANDROID_RELEASE_CERT_SHA256} keystore=${!!e.ANDROID_KEYSTORE_BASE64} keystore_pass=${!!e.ANDROID_KEYSTORE_PASSWORD} alias=${!!e.ANDROID_KEY_ALIAS} key_pass=${!!e.ANDROID_KEY_PASSWORD}`)'
+          if ! OUT=$(bash scripts/build_android_launcher.sh build/dist_rel/launcher/android build/release_assets/vinext-phantom-launcher.apk 2>&1); then
+            echo "$OUT" | tail -60 | sed -E 's/[A-Za-z0-9+/]{160,}=[A-Za-z0-9+/]*/[REDACTED]/g' | sed 's/^/::error:: /'
+            exit 1
+          fi
 
       - name: Generate SHA-256 checksums + FIPS 205 SLH-DSA signature
         run: |
