@@ -186,3 +186,18 @@ The Guardian build job writes `bootstrap_evidence.json` with the checked-out com
 **Ký số SLH-DSA-SHAKE-128f — số đo trung thực:** sign **122.5 ms**, verify **6.5–12.6 ms** (C portable `-O3`, FIPS205 “fast” variant, không SIMD) — **mục tiêu “offline verify <1 ms” chỉ đạt cho đường SHA-256/selfcheck lexicon (sub-ms); verify bất đối xứng PQ full KHÔNG đạt <1 ms** — không ghi sai; đây là giới hạn phần mềm thuần, mã nguồn mở thuần C.
 
 **Cổng v9.1 (chạy thật):** `make test` **RC=0** (toàn bộ suite + `[v9.1-capsule]62 PASS,0 FAIL`); `make asan` **ALL PASS**; `make bootstrap` **Stage1==2==3, MemSiz=952,232 B <1MB**; `digital_twin` **exit0** (ESP32 syntax **27/27**, qemu_* `skipped_unavailable` — không coi skip là pass); `conformal_gate` **PASS n=910, hard=0, R_hat_CRC=0.001098 ≤0.01, CP_99=0.005048 ≤0.01**.
+
+## Mở rộng trong ViNext v10.0 — OMNI-SYNTHESIS (GWP-1.0, 6 trụ cột — số đo sandbox)
+
+| # | Hạng mục | File | Số đo thực tế (sandbox) | Ghi chú trung thực |
+|---|---|---|---|---|
+| 1 | Capsule+WASI | `targets/vinext_omni.component.wasm`, `vinext-omni-capsule.com` | wasm **48,673 B < 150 KB, 0 import**; capsule **174,468 B < 450 KB** | giữ nguyên artifact v9.1, skill pack đã nâng `llms.txt` **v2.2** |
+| 2 | GENESIS-WIRE GWP-1.0 | `core/genesis_wire.{h,c}`, `scripts/export_static_lexicon.mjs`, `lexicon_pages/` | **15 PASS/0**; **5 trang = 18,805 B**; `manifest.gwp=GWP1\|MANI\|1\|npages=5&total=18805&src=a6ac4c30…`; pk `771fd145…725`; JS↔C interop rc=0 | cửa sổ replay 64; `slh_verify=1` hợp lệ; witness ký `zkslith` |
+| 3 | GENESIS-HERMES | `core/genesis_hermes.{h,c}` | **23 PASS/0**; ngữ cảnh ≤40 token; oracle 729 điểm mode=1; affine mode=2; mint 3-gate | Canon của `eg_format_best` là **INFIX** → parser `ifx_*` riêng; tiền tố RPN giữ cho structure=1 |
+| 4 | OMNI-ACTUATOR | `targets/omni_actuator.{h,c}`, `core/drivers/usb_hid.vn` | **17 PASS/0**; SoM 4.505→1.095 B; RLE 606→499 B; pulse 110→31 B; SAD khôi phục (3,−2); forge **600 ca/0 diff** | `ptrace_calls`/`ram_reads` = 0 theo cấu trúc; `seal_forward` trả về **opcode** (không phải status) |
+| 5 | OMNI-NARRATIVE + domain 11..255 | `core/omni_narrative.{h,c}`, `core/domain_functor.{h,c}` | **35 PASS/0**; DEAD@ch.500 → blocked@501; comeback one-shot; slop ≥50 chặn; allocator nhận domain **11** đầu tiên | terminal state (goal) khác deadlock — DAG vô hạn không thể vừa deadlock-free vừa acyclic |
+| 6 | GENESIS-IMMUNE-HARVEST | `scripts/gwp_seed.mjs`, `BachDaThan/TRUSTED_PEERS.txt` | **20 PASS/0**; Local DP clip=20; witness ký SLH; elitist tie→keep; `no-egress` tự kiểm | witness = ký SLH trên artifact SMT (**không phải SNARK** — trung thực); 1 biến duy nhất cho đường harvest |
+| 7 | Bench token | `scripts/bench_omni_tokens.mjs` | SoM −75.7%, action −17.8%, pulse −71.4%, frame −99.2%, state −16.4%, query −99.3% (≥15% mọi kịch bản) | đo encoder C thật, mô hình `ceil(B/4)` |
+
+**Cổng v10.0 (chạy thật trong sandbox):** `make test` **RC=0** (toàn bộ suite, gồm wire **15/0**, hermes **23/0**, narrative **35/0**, actuator **17/0**, seed **20/0**, `test_v10_suite` **9/0**, v9.1-capsule **62/0**, v4/v5/v6/v8 + v3.1 ALL PASS); `make asan` **ALL ASAN/UBSAN PASS** (4 binary v10 chạy sạch dưới ASan+UBSan); `bootstrap` **Stage1==2==3, MemSiz=952,232 B <1 MB**; `digital_twin` **pass** (x86_64-native + ESP32 syntax **27/27**, qemu_* `skipped_unavailable` — không coi skip là pass); **`conformal_gate` PASS n=1512, hard=0, crc_ub=0.000661 ≤0.01, cp_ub=0.003041 ≤0.01**; bench v9+v10 mọi kịch bản ≥15% (min **16.4%**). Số đo CI/hardware (PE launcher, qemu-system, MinGW) chờ run CI — giữ nguyên ghi nhận trung thực từ v9.1.
+

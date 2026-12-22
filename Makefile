@@ -263,6 +263,17 @@ test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemet
 	./$(BUILD)/test_core
 	$(CC) $(CFLAGS) tests/test_omni_num.c core/omni_num.c ai_train/hdc.c security/mfotl_media.c -o $(BUILD)/test_omni_num
 	./$(BUILD)/test_omni_num
+	$(CC) $(CFLAGS) tests/test_v10_wire.c core/genesis_wire.c ai_train/omni_lexicon.c core/omni_num.c core/egraph.c core/smt.c ai_train/hdc.c ai_train/hdc_memory.c security/sha3.c security/pq_sig.c security/mfotl_media.c -lm -o $(BUILD)/test_v10_wire
+	./$(BUILD)/test_v10_wire
+	$(CC) $(CFLAGS) tests/test_v10_hermes.c core/genesis_hermes.c ai_train/omni_lexicon.c core/omni_num.c core/egraph.c core/smt.c ai_train/hdc.c ai_train/hdc_memory.c security/sha3.c security/pq_sig.c security/mfotl_media.c -lm -o $(BUILD)/test_v10_hermes
+	./$(BUILD)/test_v10_hermes
+	$(CC) $(CFLAGS) tests/test_v10_narrative.c core/omni_narrative.c core/domain_functor.c ai_train/omni_lexicon.c core/omni_num.c core/egraph.c core/smt.c ai_train/hdc.c ai_train/hdc_memory.c security/sha3.c security/pq_sig.c security/mfotl_media.c -lm -o $(BUILD)/test_v10_narrative
+	./$(BUILD)/test_v10_narrative
+	$(CC) $(CFLAGS) tests/test_v10_actuator.c targets/omni_actuator.c core/omni_num.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c core/egraph.c core/smt.c ai_train/omni_lexicon.c security/pq_sig.c security/mfotl_media.c -lm -o $(BUILD)/test_v10_actuator
+	./$(BUILD)/test_v10_actuator
+	$(CC) $(CFLAGS) tests/bench_omni_tokens.c targets/omni_actuator.c core/omni_narrative.c core/omni_num.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c core/egraph.c core/smt.c ai_train/omni_lexicon.c security/pq_sig.c security/mfotl_media.c -lm -o $(BUILD)/bench_omni_tokens
+	node tests/test_v10_seed.mjs
+	node scripts/bench_omni_tokens.mjs --min-saving 15 --out $(BUILD)/bench_omni_tokens.json
 	$(CC) $(CFLAGS) tests/test_omni_lexicon.c ai_train/omni_lexicon.c core/omni_num.c core/egraph.c core/smt.c ai_train/hdc.c ai_train/hdc_memory.c security/sha3.c security/pq_sig.c security/mfotl_media.c -lm -o $(BUILD)/test_omni_lexicon
 	./$(BUILD)/test_omni_lexicon
 	$(CC) $(CFLAGS) tests/test_dgm_dei.c core/dgm_archive.c ai_train/hdc.c ai_train/hdc_memory.c security/sha3.c -lm -o $(BUILD)/test_dgm_dei
@@ -323,6 +334,7 @@ test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemet
 	./$(BUILD)/vinext_v8 selftest
 	node scripts/forge_library.mjs --drivers --inject-bug-demo --out $(BUILD)/driver_forge_report.json >/dev/null
 	node tests/test_v8_reality_suite.mjs
+	node tests/test_v10_suite.mjs
 	@echo "========================================"
 	@echo "ALL 9 DIRECTORIES + v4.0 + v5.0 + v6.0 + v8.0 GENESIS-REALITY: PASS"
 	@echo "========================================"
@@ -355,6 +367,10 @@ asan: | $(BUILD)
 	$(CC) $(ASAN) -pthread tests/test_phantom_reality.c $(PHANTOM_SRC) -lm -ldl -o $(BUILD)/tphantom_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tphantom_asan
 	$(CC) $(ASAN) core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c core/dgm_archive.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c -lm -o $(BUILD)/ev_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ev_asan --fast --fuzz 100 --standalone 10 --seed 99 --compiler $(BUILD)/s1_asan --ref-compiler $(BUILD)/genesis_stage0_asan --out $(BUILD)/ev_asan.json
 	$(CC) $(ASAN) tests/test_omni_num.c core/omni_num.c ai_train/hdc.c security/mfotl_media.c -o $(BUILD)/test_omni_num_asan && UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/test_omni_num_asan
+	$(CC) $(ASAN) tests/test_v10_wire.c core/genesis_wire.c ai_train/omni_lexicon.c core/omni_num.c core/egraph.c core/smt.c ai_train/hdc.c ai_train/hdc_memory.c security/sha3.c security/pq_sig.c security/mfotl_media.c -lm -o $(BUILD)/test_v10_wire_asan && UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/test_v10_wire_asan
+	$(CC) $(ASAN) tests/test_v10_hermes.c core/genesis_hermes.c ai_train/omni_lexicon.c core/omni_num.c core/egraph.c core/smt.c ai_train/hdc.c ai_train/hdc_memory.c security/sha3.c security/pq_sig.c security/mfotl_media.c -lm -o $(BUILD)/test_v10_hermes_asan && UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/test_v10_hermes_asan
+	$(CC) $(ASAN) tests/test_v10_narrative.c core/omni_narrative.c core/domain_functor.c ai_train/omni_lexicon.c core/omni_num.c core/egraph.c core/smt.c ai_train/hdc.c ai_train/hdc_memory.c security/sha3.c security/pq_sig.c security/mfotl_media.c -lm -o $(BUILD)/test_v10_narrative_asan && UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/test_v10_narrative_asan
+	$(CC) $(ASAN) tests/test_v10_actuator.c targets/omni_actuator.c core/omni_num.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c core/egraph.c core/smt.c ai_train/omni_lexicon.c security/pq_sig.c security/mfotl_media.c -lm -o $(BUILD)/test_v10_actuator_asan && UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/test_v10_actuator_asan
 	$(CC) $(ASAN) tests/test_omni_lexicon.c ai_train/omni_lexicon.c core/omni_num.c core/egraph.c core/smt.c ai_train/hdc.c ai_train/hdc_memory.c security/sha3.c security/pq_sig.c security/mfotl_media.c -lm -o $(BUILD)/test_omni_lexicon_asan && UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/test_omni_lexicon_asan
 	$(CC) $(ASAN) tests/test_dgm_dei.c core/dgm_archive.c ai_train/hdc.c ai_train/hdc_memory.c security/sha3.c -lm -o $(BUILD)/test_dgm_dei_asan && UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/test_dgm_dei_asan
 	$(CC) $(ASAN) tests/test_soma_synesthesia.c ai_train/synesthesia_hdc.c core/soma_interoception.c graphics_physics/sdf.c graphics_physics/pino.c graphics_physics/liquid_gpu.c targets/embodied_vla.c targets/evla_snapshot.c targets/proofgrid.c targets/proofgrid_shards.c targets/transcendent_hw.c ai_train/hdc.c ai_train/hdc_snapshot.c compression/bitnet.c compression/entropy.c compression/spec_moe.c compression/tensor_net.c security/sha3.c security/pq_sig.c -lm -o $(BUILD)/test_soma_synesthesia_asan && UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/test_soma_synesthesia_asan

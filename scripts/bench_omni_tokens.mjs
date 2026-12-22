@@ -22,10 +22,16 @@
  * script falls back to documented heuristics for ALL families and says so.
  *
  * Usage: node scripts/bench_omni_tokens.mjs [--out build/omni_token_bench.json]
+ *          [--bin build/bench_omni_tokens] [--min-saving N]
+ * v10.0 adds the directive scenario families (App-control / Game-control /
+ * Long-fiction) measured from the REAL C encoders (build/bench_omni_tokens,
+ * token model on_est_tokens = ceil(bytes/4)); --min-saving N fails the run
+ * when any v10 scenario saves < N percent (0 = report only).
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -216,6 +222,11 @@ async function main() {
   const args = process.argv.slice(2);
   let outPath = path.join(ROOT, 'build', 'omni_token_bench.json');
   for (let i = 0; i < args.length; i++) if (args[i] === '--out' && args[i + 1]) outPath = args[++i];
+  let minSaving = 0, binPath = path.join(ROOT, 'build', 'bench_omni_tokens');
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--min-saving' && args[i + 1]) minSaving = Number(args[++i]);
+    if (args[i] === '--bin' && args[i + 1]) binPath = args[++i];
+  }
 
   const real = await loadRealTokenizers();
   const tokenizers = {
@@ -264,6 +275,24 @@ async function main() {
     }])),
   };
 
+  /* ---- v10.0 scenario families (real C encoders) ------------------ */
+  report.v10_token_model = 'on_est_tokens = ceil(bytes/4) (core/omni_num.c)';
+  report.v10_scenarios = [];
+  if (fs.existsSync(binPath)) {
+    const run = spawnSync(binPath, [], { encoding: 'utf8', maxBuffer: 1 << 20 });
+    if (run.status === 0) {
+      const est = (b) => Math.ceil(b / 4);
+      report.v10_scenarios = JSON.parse(run.stdout).scenarios.map((sc) => {
+        const bt = est(sc.baseline_bytes), pt = est(sc.packed_bytes);
+        return { ...sc, baseline_tokens: bt, packed_tokens: pt,
+          saving_pct: bt === 0 ? 0
+            : Number((((bt - pt) / bt) * 100).toFixed(1)) };
+      });
+    }
+  }
+  report.v10_min_saving_pct = report.v10_scenarios.length
+    ? Math.min(...report.v10_scenarios.map((r) => r.saving_pct)) : 0;
+
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, JSON.stringify(report, null, 2) + '\n');
 
@@ -279,7 +308,18 @@ async function main() {
   for (const [k, t] of Object.entries(report.totals)) {
     console.log(`  ${k.padEnd(16)} default=${t.default_tokens}  v9=${t.v9_tokens}  saved=${t.saved} (${t.saved_pct}%)`);
   }
+  if (report.v10_scenarios.length) {
+    console.log('\nViNext v10.0 scenario families (real C encoders):');
+    console.log('scenario               | base B | pack B | base tok | pack tok | saved');
+    console.log('-----------------------|--------|--------|----------|----------|------');
+    for (const r of report.v10_scenarios)
+      console.log(`${r.name.padEnd(23)}| ${String(r.baseline_bytes).padStart(6)} | ${String(r.packed_bytes).padStart(6)} | ${String(r.baseline_tokens).padStart(8)} | ${String(r.packed_tokens).padStart(8)} | ${r.saving_pct}%`);
+  }
   console.log(`\nJSON report: ${path.relative(ROOT, outPath)}`);
+  if (report.v10_min_saving_pct < minSaving) {
+    console.error(`FAIL: v10 min saving ${report.v10_min_saving_pct}% < ${minSaving}%`);
+    process.exitCode = 1;
+  }
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

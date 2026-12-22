@@ -116,12 +116,12 @@ async function testPackaging() {
     assert.ok(ingestYml.includes('repository_dispatch') && ingestYml.includes('quarantine_lexicon.mjs'));
     assert.ok(ingestYml.includes('conformal_gate.mjs') && ingestYml.includes('gh pr merge'));
     const llms = fs.readFileSync(path.join(ROOT, 'llms.txt'), 'utf8');
-    assert.match(llms, /^# ViNext v9\.\d+ OMNI-SYNTHESIS/m);
+    assert.match(llms, /^# ViNext v\d+\.\d+ OMNI-SYNTHESIS/m);
     assert.ok(llms.includes('## v9.0 OMNI-SYNTHESIS Modules'));
     const bench = fs.readFileSync(path.join(ROOT, 'scripts', 'bench_omni_tokens.mjs'), 'utf8');
     assert.ok(bench.includes('o200k') && bench.includes('qwen-deepseek'));
     const agentCard = JSON.parse(fs.readFileSync(path.join(ROOT, 'mcp', 'agent-card.json'), 'utf8'));
-    assert.equal(agentCard.version, '9.0.0');
+    assert.equal(agentCard.version, '10.0.0');
     assert.equal(agentCard.protocols.mcp.tools_count, 27);
     console.log('[v3.1] PASS v9.0 OMNI-SYNTHESIS pillars (skill bundle, clipboard/WebMCP, quarantine+ingest, llms v2, bench, agent card)');
   }

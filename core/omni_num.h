@@ -47,7 +47,7 @@
 
 #define ON_WIRE_MAX        4096u
 #define ON_PAYLOAD_MAX     999u   /* LLL is 3 decimal digits */
-#define ON_DOMAIN_COUNT    16u
+#define ON_DOMAIN_COUNT    256u   /* v10.0: 0..15 static + 11..255 dynamic slots */
 
 typedef enum {
     ON_DOMAIN_LOGIC  = 0,  /* Logic / Code AST */
@@ -69,7 +69,7 @@ typedef enum {
 } on_domain_t;
 
 typedef struct {
-    uint8_t  domain;                       /* 0..15 */
+    uint8_t  domain;                       /* 0..255 (v10.0) */
     uint16_t concept, structure, param;    /* 0..999 each */
     uint8_t  payload[ON_PAYLOAD_MAX];
     size_t   payload_len;                  /* 0 = header-only wire */

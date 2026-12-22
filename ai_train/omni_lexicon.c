@@ -41,7 +41,7 @@ static int lex_append(omni_lexicon_t *lx, uint8_t domain, uint16_t concept,
                       const char *canon, const char *rpn, uint16_t morph_parent) {
     if (!lx || !term || !term[0]) return -1;
     if (lx->count >= OL_MAX_ENTRIES) return -1;
-    if (domain >= ON_DOMAIN_COUNT || concept > 999u || structure > 999u || param > 999u)
+    if (concept > 999u || structure > 999u || param > 999u) /* domain is uint8_t (<256) */
         return -1;
     ol_entry_t *e = &lx->entries[lx->count];
     memset(e, 0, sizeof(*e));
@@ -312,7 +312,7 @@ int ol_mint(omni_lexicon_t *lx, uint8_t domain, uint16_t concept, uint8_t layer,
             uint16_t *idx_out) {
     if (!lx || !term || !term[0]) return -1;
     if (lx->count >= OL_MAX_ENTRIES) return -1;
-    if (domain >= ON_DOMAIN_COUNT || concept > 999u) return -1;
+    if (concept > 999u) return -1; /* domain uint8_t always < 256 */
     if (layer < OL_LAYER_ONTOLOGY || layer > OL_LAYER_PLA) return -1;
 
     char canon[OL_MAX_CANON];

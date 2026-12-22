@@ -57,3 +57,31 @@ fn hid_parse_mouse(st, rep, len) {
   store64(st + 40, btn);
   return (nx << 16) | ny;
 }
+
+// ViNext v10.0 — output side (domain 9 co-pilot writes): boot protocol
+// report BUILDERS. Input reports are parsed above; these construct the
+// 8-byte keyboard / 3-byte mouse reports the actuator emits (0 libc).
+fn hid_build_kbd(mods, k0, k1, out) {
+  if (out == 0) { return -1; }
+  store8(out + 0, mods & 255);
+  store8(out + 1, 0);
+  store8(out + 2, k0 & 255);
+  store8(out + 3, k1 & 255);
+  store8(out + 4, 0);
+  store8(out + 5, 0);
+  store8(out + 6, 0);
+  store8(out + 7, 0);
+  return 8;
+}
+
+fn hid_build_mouse(btn, dx, dy, out) {
+  if (out == 0) { return -1; }
+  if (dx < -127) { dx = -127; }
+  if (dx > 127) { dx = 127; }
+  if (dy < -127) { dy = -127; }
+  if (dy > 127) { dy = 127; }
+  store8(out + 0, btn & 7);
+  if (dx < 0) { store8(out + 1, 256 + dx); } else { store8(out + 1, dx); }
+  if (dy < 0) { store8(out + 2, 256 + dy); } else { store8(out + 2, dy); }
+  return 3;
+}

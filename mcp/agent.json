@@ -2,8 +2,8 @@
   "schema": "a2a-agent-card/v1",
   "name": "INFINITE-GENESIS",
   "product": "ViNext",
-  "version": "9.0.0",
-  "tagline": "ViNext v9.0 OMNI-SYNTHESIS — NUM-3 codec, OMNI-LEXICON, DEI gates, SOMA-PULSE, OMNI-BRIDGE",
+  "version": "10.0.0",
+  "tagline": "ViNext v10.0 OMNI-SYNTHESIS — GWP-1.0 wire, GENESIS-HERMES, OMNI-ACTUATOR, OMNI-NARRATIVE, IMMUNE-HARVEST (0 LLVM/GCC, 0 malloc hot path)",
   "description": "Self-hosted (<150 KB, 0 LLVM/GCC/libc) multilingual & V-Wire native compiler (0.8.0-vinext, TPDE 2-pass regalloc, HERACLES provable self-healing, pure-ViNext ELF64 FFI), Edition 1 standalone bare-metal ViNext-OS (x86-64 El Torito/Multiboot2/UEFI, ARM64/RISC-V FDT, 4-level W^X MMU, SipHash-128 capabilities, 10 kHz RT scheduler, POSIX ABI, HERACLES <1 ms driver isolation, 5 SACTOR-forged 0-libc drivers), Edition 2 Living App & non-invasive Phantom Launcher, universal multi-substrate compiler (Thermodynamic Ising/p-bit SPICE, Photonic MZI waveguide mesh, MEA-64 Wetware SNN/AER + LIF/STDP + Shannon safety, Fault-Tolerant Quantum-Classical Hybrid SVD/OpenQASM 3.0/H2 VQE/3-qubit QEC/SLH-DSA), and Programmable Matter 128-catom SDF+PINO+PID + 6-DOF IMU/TSDF VLA reflex interface), plus v9.0 OMNI-SYNTHESIS: lossless NUM-3 token codec with 4-tier hyper_router, 384-entry 5-layer OMNI-LEXICON (E-Graph minting, HDC+isomorphism autophagy, SLH-DSA-SHAKE-128f index), DEI/QD-Score + ERR_LAZY_SOLUTION admission gate, 10 kHz SOMA-PULSE interoception wire, synesthesia SNN LIF+STDP cross-sense binding, and the OMNI-BRIDGE (MCP 2026-07-28 Stateless + A2A v1.0 on :7860).",
   "repository": "https://github.com/BachDaThan/ViNext",
   "protocols": {
@@ -50,7 +50,13 @@
     "dei-qd-score-err-lazy-gate",
     "soma-pulse-10khz-interoception",
     "synesthesia-snn-stdp-cross-sense-binding",
-    "omni-bridge-mcp-stateless-a2a"
+    "omni-bridge-mcp-stateless-a2a",
+    "gwp-1.0-signed-num3-frames",
+    "genesis-hermes-dialectic-skills",
+    "omni-actuator-domain-8-9",
+    "omni-narrative-bi-temporal-anti-resurrection",
+    "dynamic-domains-11-255",
+    "gwp-seed-immune-harvest-3-paths"
   ],
   "surfaces": [
     "en",

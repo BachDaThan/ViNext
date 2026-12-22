@@ -164,7 +164,8 @@ static int load_mints(const char *path, mint_t *m, int cap, int *out_n) {
         snprintf(x->term, sizeof(x->term), "%s", fields[3]);
         snprintf(x->gloss, sizeof(x->gloss), "%s", fields[4]);
         if (nf >= 6) snprintf(x->formula, sizeof(x->formula), "%s", fields[5]);
-        if (x->domain > 15 || x->concept > 999 || x->layer < 1 || x->layer > 5 ||
+        /* domain is uint8_t (0..255 by type) — no upper guard needed */
+        if (x->concept > 999 || x->layer < 1 || x->layer > 5 ||
             !x->term[0] || strlen(x->term) > 95 || strlen(x->gloss) > 511) {
             fclose(f);
             return -2;

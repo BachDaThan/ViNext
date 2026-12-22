@@ -1,10 +1,14 @@
-# ViNext v9.1 OMNI-SYNTHESIS — VINEXT-OMNI-CAPSULE (INFINITE-GENESIS) — Machine-Readable Agent Index (`llms.txt`)
+# ViNext v10.0 OMNI-SYNTHESIS — GWP-1.0 OMNI-CAPSULE (INFINITE-GENESIS) — Machine-Readable Agent Index (`llms.txt`)
 
-<!-- llms.txt v2.1 (https://llmstxt.org): H1, blockquote, ### detail blocks, ## file lists with linked entries. -->
+<!-- llms.txt v2.2 (https://llmstxt.org): H1, blockquote, ### detail blocks, ## file lists with linked entries. v2.2 adds the v10.0 GWP-1.0 block. -->
 
 > Dual-Edition Bare-Metal OS, Living App Organism & Universal Substrate Compiler.
 > Zero LLVM, zero GCC, zero external libc in the self-hosted core runtime and freestanding ViNext-OS kernel.
 
+
+### GENESIS v10.0 — GWP-1.0 & the six pillars
+
+**v10.0 (OMNI-SYNTHESIS):** Pillar 1 capsule (wasm `vinext_omni.component.wasm` 48,673 B < 150 KB, 0 imports; `vinext-omni-capsule.com` 174,468 B < 450 KB; skill pack with `llms.txt` v2.2 + `grammar/num_wire.gbnf`). Pillar 2 **GWP-1.0** (`core/genesis_wire.{h,c}`): signed NUM-3 frames `GWP1|<KIND>|<seq>|<body>|S:<pk>:<sig>` over SHA3-256 preimages with Verhoeff-chained seals, 64-slot replay window; static lexicon store `lexicon_pages/page_000..page_254.bin` (5 pages, 18,805 B) + SLH-DSA-signed `manifest.json` for 0-latency CDN reads — `manifest.gwp` = `GWP1|MANI|1|npages=5&total=18805&src=a6ac4c30…`, `pk=771fd145…725`. Pillar 3 **GENESIS-HERMES** (`core/genesis_hermes.{h,c}`): dialectic user model (HDC 2048 + FlashDB, ≤40-token context pump), verified numeric skills (E-Graph affine proof + bounded oracle + MFOTL postcondition → mint), GENESIS-AMBIENT (ZTA shortcuts, money/sms hard-locks, idle autophagy). Pillar 4 **OMNI-ACTUATOR**: domain 8 SoM+TOON encoder (4,505→1,095 B), OS-CATALYST run-length actions, Macro 8.9xx fingerprints; domain 9 dual loop — tactical ≤15-token cloud pulse + 60 Hz SEAL-BitNet/SAD local reflex (0 ptrace), HID report builders in `core/drivers/usb_hid.vn`. Pillar 5 **OMNI-NARRATIVE**: bi-temporal KG, Foreshadowing Ledger, MFOTL+SMT anti-resurrection gate (DEAD character at ch.500 blocked), Voice DNA, AI-slop filter; dynamic domains 11..255 via category-theory functor (`core/domain_functor.{h,c}`, DL-ranked `.vn` synthesis). Pillar 6 **GENESIS-IMMUNE-HARVEST**: 3 GWP-SEED paths (zero-prompt auto / WebMCP 0-touch / GitHub Issue 1-touch) with alpha-renaming dedup, Local DP, SLH-signed ZK-SMT witnesses, elitist replace; 2-tier Actions perms (`BachDaThan/TRUSTED_PEERS.txt` → auto-merge, stranger → PR `verified-community-seed`), `no-egress`.
 
 ### Evolution search
 

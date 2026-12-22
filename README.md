@@ -200,3 +200,13 @@ bash scripts/stage_gradio_space.sh build/space2-gradio
 ```
 
 Mở tab **App**, dùng seed `42` và bấm **Submit**. JSON phải trả `worker_id: 1`, `compute: CPU` và báo cáo `archive`. Bản Gradio chưa được xác minh trên dịch vụ Hugging Face thật.
+
+## Nâng cấp v10.0 — OMNI-SYNTHESIS GWP-1.0 (6 trụ cột)
+
+- **GWP-1.0**: khung NUM-3 ký `GWP1|<KIND>|<seq>|<body>|S:pk:sig` (SHA3 preimage + seal Verhoeff + cửa sổ replay) và store tĩnh `lexicon_pages/` (5 trang 18,805 B, manifest ký SLH-DSA) để CDN đọc 0-trì trễ.
+- **GENESIS-HERMES**: mô hình biện chứng ≤40 token, kỹ năng số chứng minh bằng E-Graph + oracle + MFOTL trước khi mint, GENESIS-AMBIENT tự khóa `money_*`/`msg_*` và tự dọn khi idle.
+- **OMNI-ACTUATOR**: SoM+TOON, OS-CATALYST, Macro 8.9xx (miền 8) và vòng cloud ≤15 token + vòng 60 Hz SEAL/SAD 0-ptrace với builder HID (miền 9).
+- **OMNI-NARRATIVE**: KG hai thời điểm, sổ foreshadowing, cổng chống hồi sinh MFOTL+SMT (nhân vật DEAD ở chương 500 bị chặn ở 501), Voice DNA, lọc AI-slop; sinh **domain 11..255** động từ đồ thị trạng thái (kiểm đạt + DL ranking + `.vn` tổng hợp).
+- **GENESIS-IMMUNE-HARVEST**: 3 đường GWP-SEED (auto/WebMCP/Issue) với alpha-renaming, Local DP, chứng thực ký SLH, thay thế elitist; 2 tầng phân quyền qua `BachDaThan/TRUSTED_PEERS.txt`; `no-egress`.
+- Số đo: bench token mọi kịch bản ≥15% (SoM −75,7%, frame −99,2%, query −99,3%); test v10.0: wire **15/0**, hermes **23/0**, narrative **35/0**, actuator **17/0**, seed **20/0**, forge **600/0**.
+
