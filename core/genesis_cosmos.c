@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "genesis_cosmos.h"
 #include "ast_opt.h"
+#include "factions.h"
 #include "society.h"
 #include "seed_atlas.h"
 #include "smt.h"
@@ -1279,6 +1280,15 @@ int gc_omega_run(omni_lexicon_t *lx, scratch_arena_t *sa,
     st->ao_toks_in = aos.toks_in;
     st->ao_toks_out = aos.toks_out;
 
+    /* ----5b. v10.4 Red Queen factions, stratification, ecology ---- */
+    static fac_state_t facs;
+    if (fac_run(&facs, &soc, &arena, lx, sa) != 0) return 18;
+    {
+        uint32_t pool = 0;
+        for (uint8_t f = 0; f < FAC_N; f++) pool += facs.fac[f].treasury;
+        if (pool != soc.civ.balance[EV_ESCROW]) return 19;
+    }
+
     /* ----6. Holographic Seed Atlas (lazy derive + crystal) ---- */
     {
         static sa_entry_t ent[SA_SEEDS];
@@ -1303,9 +1313,13 @@ int gc_omega_run(omni_lexicon_t *lx, scratch_arena_t *sa,
         }
         sa_header_t hdr;
         memset(&hdr, 0, sizeof hdr);
-        hdr.stamp = 0x10300001ull;
+        hdr.stamp = 0x10400001ull;              /* v10.4 + FAR1 trailer */
         int len = sea_crystal_build(cbuf, sizeof cbuf, &hdr, ent, SA_SEEDS);
         if (len <= 0 || (uint32_t)len > SA_FILE_MAX) return 14;
+        /* attach the faction-territory trailer (v10.4) */
+        len = sea_crystal_attach_terr(cbuf, sizeof cbuf, (uint32_t)len,
+                                      facs.territory);
+        if (len <= 0 || (uint32_t)len > SA_FILE_MAX) return 20;
         st->sa_bytes = (uint32_t)len;
         sa_header_t rh;
         static sa_entry_t back[SA_SEEDS];
@@ -1314,6 +1328,11 @@ int gc_omega_run(omni_lexicon_t *lx, scratch_arena_t *sa,
             return 15;
         st->sa_entries = n;
         if (memcmp(ent, back, sizeof ent) != 0) return 16;
+        {
+            uint8_t terr[SA_DOMAINS];
+            if (!sea_crystal_terr(cbuf, (size_t)len, terr) ||
+                memcmp(terr, facs.territory, SA_DOMAINS) != 0) return 21;
+        }
         st->sa_find_ok = 0;
         for (uint32_t t = 0; t < 3; t++) {
             uint32_t idx = (t * 61u + 7u) % SA_SEEDS;
@@ -1410,6 +1429,22 @@ int gc_omega_run(omni_lexicon_t *lx, scratch_arena_t *sa,
     for (uint32_t i = 0; i < soc.n_agents; i++)
         if (soc.agents[i].state == SOC_COUNCIL) councils++;
     st->council_seats = councils;
+
+    /* ----8b. v10.4 faction summary for the report ---- */
+    st->fac_wars = facs.n_wars;
+    st->fac_synth = facs.n_synth;
+    st->fac_promotions = facs.promotions;
+    st->fac_demotions = facs.demotions;
+    st->fac_field_duties = facs.field_duties;
+    st->fac_swans = facs.swans;
+    st->fac_treaties = facs.treaties;
+    st->fac_coalition = facs.coalition_activated;
+    st->fac_max_share = facs.max_share_seen;
+    st->fac_final_share = facs.final_share;
+    for (uint32_t i = 0; i < soc.n_agents && i < SOC_AGENT_MAX; i++)
+        if (facs.tier[i] < 4) st->fac_tier_count[facs.tier[i]]++;
+    st->fac_drought_peak = facs.drought_peak;
+    st->fac_law_viol_peak = facs.law_viol_peak;
 
     /* ----9. invariants: economy + scratch discipline ---- */
     uint32_t sum = 0;

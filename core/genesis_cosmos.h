@@ -271,6 +271,12 @@ typedef struct {
     uint32_t sa_derive_ns;             /* average derive latency         */
     /* economy / scratch */
     uint32_t civitas_conserved, arena_peak, scratch_ok;
+    /* v10.4 Red Queen factions + ecology */
+    uint32_t fac_wars, fac_synth, fac_promotions, fac_demotions;
+    uint32_t fac_field_duties, fac_swans, fac_treaties;
+    uint32_t fac_coalition, fac_max_share, fac_final_share;
+    uint32_t fac_tier_count[4];       /* Vanguard..Omega at run end   */
+    uint32_t fac_drought_peak, fac_law_viol_peak;
 } gc_omega_stats_t;
 
 int  gc_omega_run(omni_lexicon_t *lx, scratch_arena_t *sa,

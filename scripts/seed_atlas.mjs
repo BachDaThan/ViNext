@@ -30,7 +30,8 @@ const M64 = (1n << 64n) - 1n;
 const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const MAGIC = 0x31415853;             /* "SAX1" */
 const HDR = 28, ENTRY = 24, SEEDS = 144, PER_DOM = 6, DOMAINS = 24;
-const STAMP = 0x10300001n;
+const TERR = 36;                /* magic4 + ver4 + terr24 + ck4 */
+const STAMP = 0x10400001n;   /* v10.4: + faction-territory trailer */
 
 export const DOMAINS_NAMES = [
   'astronomy', 'quantum', 'chem-mat', 'biology', 'medicine',
@@ -134,7 +135,19 @@ function serialize(entries) {
     buf.writeUInt16LE(e.score, o); o += 2;
     buf.writeBigUInt64LE(e.seed, o); o += 8;
   }
-  return buf;
+  /* v10.4 faction-territory trailer (mirrors core/factions.c) */
+  const terr = Buffer.alloc(TERR);
+  terr.writeUInt32LE(0x31524146, 0);          /* "FAR1" */
+  terr.writeUInt32LE(1, 4);
+  for (let d = 0; d < DOMAINS; d++)
+    terr.writeUInt8(Number(splitmix64(0xFA710000n + BigInt(d)) & 3n), 8 + d);
+  let ck = 2166136261 >>> 0;
+  for (let i = 0; i < 8 + DOMAINS; i++) {
+    ck ^= terr[i];
+    ck = Math.imul(ck, 16777619) >>> 0;
+  }
+  terr.writeUInt32LE(ck, 8 + DOMAINS);
+  return Buffer.concat([buf, terr]);
 }
 
 function parse(buf) {
@@ -145,7 +158,20 @@ function parse(buf) {
   const stamp = buf.readBigUInt64LE(12);
   if (domains !== DOMAINS) throw new Error('bad domain count');
   if (count !== SEEDS) throw new Error('bad count');
-  if (buf.length !== HDR + count * ENTRY) throw new Error('bad length');
+  const base = HDR + count * ENTRY;
+  const hasTerr = buf.length === base + TERR;
+  if (!hasTerr && buf.length !== base) throw new Error('bad length');
+  if (hasTerr) {
+    if (buf.readUInt32LE(base) !== 0x31524146 ||
+        buf.readUInt32LE(base + 4) !== 1) throw new Error('bad terr');
+    let ck = 2166136261 >>> 0;
+    for (let i = 0; i < 8 + DOMAINS; i++) {
+      ck ^= buf[base + i];
+      ck = Math.imul(ck, 16777619) >>> 0;
+    }
+    if (ck !== buf.readUInt32LE(base + 8 + DOMAINS))
+      throw new Error('terr checksum');
+  }
   const out = [];
   for (let i = 0; i < count; i++) {
     const o = HDR + i * ENTRY;
@@ -158,7 +184,9 @@ function parse(buf) {
     if (domain >= DOMAINS) throw new Error('bad domain');
     out.push({ vns, domain, kind, score, seed });
   }
-  return { stamp, entries: out };
+  const terr = hasTerr
+    ? Array.from(buf.subarray(base + 8, base + 8 + DOMAINS)) : null;
+  return { stamp, entries: out, terr };
 }
 
 function vnsDecode(code) {
@@ -259,7 +287,7 @@ function cmdBuild(args) {
     process.exit(1);
   }
   const sigPath = outPath + '.slhsig';
-  const seed = 'vinext-seed-atlas-v103';
+  const seed = 'vinext-seed-atlas-v104';
   const sign = spawnSync(offline,
     ['sign-file', '--file', outPath, '--seed', seed, '--out', sigPath],
     { encoding: 'utf8', cwd: ROOT });
@@ -337,7 +365,7 @@ function cmdShow(args) {
 }
 
 function cmdVerify() {
-  const { p, entries, stamp } = loadCrystal();
+  const { p, entries, stamp, terr } = loadCrystal();
   const offline = path.join(ROOT, 'build', 'offline_delta');
   const pkPath = path.join(path.dirname(p), 'seed_atlas_pk.hex');
   if (!fs.existsSync(offline) || !fs.existsSync(pkPath) ||
@@ -358,10 +386,11 @@ function cmdVerify() {
     if (expect === e.seed) cross++;
   }
   const res = {
-    ok: ok && cross === 3 && entries.length === SEEDS && stamp === STAMP,
+    ok: ok && cross === 3 && entries.length === SEEDS && stamp === STAMP &&
+        !!terr,
     bytes: fs.statSync(p).size, entries: entries.length,
     signature_valid: ok, derivation_crosscheck: cross, stamp: '0x' +
-      stamp.toString(16),
+      stamp.toString(16), trailer: terr ? 'FAR1' : null,
   };
   console.log(JSON.stringify(res));
   if (!res.ok) process.exit(1);

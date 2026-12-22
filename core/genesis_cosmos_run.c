@@ -46,7 +46,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "[omega] run failed rc=%d\n", rc);
             return 100 + rc;
         }
-        char j[4096];
+        char j[8192];
         int n = snprintf(j, sizeof j,
             "{\"omega\":{\"winner\":%u,\"worlds_alive\":%u,"
             "\"worlds_dead\":%u,\"winner_trials\":%u,"
@@ -70,7 +70,13 @@ int main(int argc, char **argv) {
             "\"ao_toks_out\":%u,\"sa_bytes\":%u,"
             "\"sa_entries\":%u,\"sa_find_ok\":%u,"
             "\"sa_derive_ns\":%u,\"civitas_conserved\":%u,"
-            "\"arena_peak\":%u,\"scratch_ok\":%u}}",
+            "\"arena_peak\":%u,\"scratch_ok\":%u,"
+            "\"fac_wars\":%u,\"fac_synth\":%u,\"fac_promotions\":%u,"
+            "\"fac_demotions\":%u,\"fac_field_duties\":%u,"
+            "\"fac_swans\":%u,\"fac_treaties\":%u,"
+            "\"fac_coalition\":%u,\"fac_max_share\":%u,"
+            "\"fac_final_share\":%u,\"fac_tiers\":[%u,%u,%u,%u],"
+            "\"fac_drought_peak\":%u,\"fac_law_viol_peak\":%u}}",
             st.winner, st.worlds_alive, st.worlds_dead,
             st.winner_trials, st.winner_hard, st.winner_loss,
             st.attacks_total, st.repelled_total, st.consistent_attacks,
@@ -86,7 +92,15 @@ int main(int argc, char **argv) {
             st.ao_exprs, st.ao_exprs_shrunk, st.ao_toks_in,
             st.ao_toks_out, st.sa_bytes, st.sa_entries, st.sa_find_ok,
             st.sa_derive_ns, st.civitas_conserved, st.arena_peak,
-            st.scratch_ok);
+            st.scratch_ok,
+            st.fac_wars, st.fac_synth, st.fac_promotions,
+            st.fac_demotions, st.fac_field_duties,
+            st.fac_swans, st.fac_treaties,
+            st.fac_coalition, st.fac_max_share,
+            st.fac_final_share,
+            st.fac_tier_count[0], st.fac_tier_count[1],
+            st.fac_tier_count[2], st.fac_tier_count[3],
+            st.fac_drought_peak, st.fac_law_viol_peak);
         if (n < 0 || (size_t)n >= sizeof j) return 199;
         if (out) {
             FILE *f = fopen(out, "w");
