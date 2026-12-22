@@ -122,6 +122,15 @@ int  nrt_resurrect(omni_narrative_t *n, const char *name, uint32_t chapter);
  * death window exists (see header comment). */
 int  nrt_gate_appear(omni_narrative_t *n, const char *name, uint32_t ch);
 
+/* ---- bi-temporal audit (v10.5 HLM-DAG) ---- */
+/* Count subject+predicate pairs whose validity windows OVERLAP while
+ * asserting DIFFERENT objects — a bi-temporal contradiction (the same
+ * fact believed true at the same event-time from two ingest lines).
+ * Returns the conflict count; *pairs_out (optional) totals the pairs
+ * examined. O(n^2), n <= NRT_TRIPLE_MAX. */
+size_t nrt_bitemporal_audit(const omni_narrative_t *n,
+                            size_t *pairs_out);
+
 /* ---- foreshadowing ledger ---- */
 int      nrt_plant(omni_narrative_t *n, const char *clue, uint32_t payoff_ch);
 int      nrt_resolve(omni_narrative_t *n, const char *clue);

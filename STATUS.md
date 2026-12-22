@@ -1,5 +1,25 @@
 # STATUS.md — Bảng đối chiếu trung thực 23 Trụ Cột (`ARCHITECTURE_MASTER.md`)
 
+## v10.5 HLM-DAG & INFINITE CONTEXT ENGINE (sandbox-measured,2026-12-22)
+
+Trên nền `12fe830` (v10.4). **`core/hlm_dag.{h,c}`** (mới, ~1.500 dòng C11 thuần): hợp nhất LCM Summary DAG + H-MEM positional vector routing + Synapse Spreading Activation + Bi-temporal MFOTL trong **0 malloc hot path**, RAM làm việc dùng chung `scratch_arena`64 KB.
+
+| Găng v10.5 | Đo thực tế (sandbox) | Trạng thái |
+|---|---|---|
+| Long session5.000+ sự kiện | **5.003 sự kiện** (5.000 tất định i%5 +3 probe xâm hại thời gian) -> **626 nút Warm** (mỗi nút8 lượt cũ), codec in **325.106 B** -> out **316.639 B** (97,4%) | ✅ |
+| RAM HLM ≤8.192 B | đỉnh **7.960 B** (state6.696 + transient1.264) ≤ **8.192 B**, `_Static_assert` trong `.c` | ✅ |
+| `hlm_expand` byte-identical <1 ms | **64/64 lá ngẫu nhiên khớp SHA-256** (dẫn chứng kép memcmp + `hlm_sha256`), max **12.683 ns** (<0,5 ms) | ✅ |
+| Fail-closed tamper | lật1 byte sự kiện -> reopen qua hdr/idx/SLH nhưng expand **bị từ chối** (CRC, `tamper_rejected=1`); lật byte `.idx` -> **reopen fail-closed**; khôi phục -> expand khớp lại | ✅ |
+| Bi-temporal MFOTL | HLM: **1 conflict +1 backfill +0 drift**; `nrt_bitemporal_audit`: **49 xung đột cửa sổ** (cộng dồn), drift0 | ✅ |
+| Hot-5 + hiến pháp nguyên văn | **5 lượt cuối** + hiến pháp **137 B** trong hot tier, xuất `H|`×5 + `C|`×1 vào wire; wake **3 lá** khi kích hoạt | ✅ |
+| BPE thật ≥92,0% | cặp `build/hlm_session_{verbose,wire}.txt` (verbose **667.948 B** -> wire **29.651 B**): **o200k92,04% / cl100k92,03% ≥92,0%** (tái đo độc lập bởi `seed_atlas.mjs` + `test_v105_suite.mjs`) | ✅ |
+| Crystal HLM1 | `seed_atlas.bin` **3.576 B ≤4.096** = FAR1(36) + **HLM1(56)**, root `2159dec71b92...` = sha256 descriptor `HLM1\|v1\|5003\|626\|5\|0x10500001\|...` tự tái tính hai phía (C + JS), stamp **0x10500001**, ký lại SLH-DSA pk `3f6d40cf...` | ✅ |
+| Cổng (a)-(f) | `node scripts/omega_multiverse.mjs` RC=0: **a-f toàn true** (giữ nguyên a-e v10.4: BPE ≥88,12 war,19 synth,4 swans,4 treaties, holdout480 hard0);4 worldline **B1-B4** + Wormhole merge ≥4 trong report | ✅ |
+| UI | tab **HLM-DAG Memory Tree** (`btnHlm`, `hlmTree`/`hlmHotList`/`hlmGroupGrid`/`hlmAuditCards`, `HLM_DATA` bơm từ stats + wire) | ✅ |
+| Test | `tests/test_v105_hlm.c` (C:5.000 ingest,64 SHA, tamper, bi-temporal, wire contract, RAM) + `tests/test_v105_suite.mjs` (tái đo BPE/root/B1-B4 độc lập) nối `make test` và `make asan` | ✅ |
+
+**Phân tách sandbox/CI-Release:** mọi số trên đo trong sandbox (`gcc` local, `node` local, không egress). CI-Release (ubuntu-latest) chạy lại cùng cổng; `skipped_unavailable` không tính pass.
+
 ## v10.4 RED QUEEN FACTIONS & DYNAMIC CIVILIZATION (sandbox-measured,2026-12-21)
 
 Trên nền `d4164f3` (v10.3). **`core/factions.{h,c}`** (mới, ~1.000 dòng): chiếu HDC-2048 của công dân vào **4 phe** `The Ascetics` (tối giản chu kỳ CPU + byte máy), `The Expansionists` (khám phá miền11..255 táo bạo), `The Wardens` (thủ hiến MFOTL/SLH-DSA, đi săn lỗ hổng đối thủ), `The Synthesists` (hòa trộn đối lập) qua ánh xạ territory thuần (hash sm64 của domain index,144 seed crystal phân bố [10,2,5,7]).

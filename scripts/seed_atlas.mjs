@@ -23,6 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 const require = createRequire(import.meta.url);
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -31,7 +32,13 @@ const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const MAGIC = 0x31415853;             /* "SAX1" */
 const HDR = 28, ENTRY = 24, SEEDS = 144, PER_DOM = 6, DOMAINS = 24;
 const TERR = 36;                /* magic4 + ver4 + terr24 + ck4 */
-const STAMP = 0x10400001n;   /* v10.4: + faction-territory trailer */
+const HLM = 56;                 /* v10.5: magic4 ver4 root32 ev4 grp4 hot4 ck4 */
+const HLM_EVENTS = 5003;        /* contract: 5000 long-session +3 injected  */
+const HLM_GROUPS = 626;         /* ceil(5003/8) with the partial flush      */
+const HLM_HOT = 5;              /* hot turns kept verbatim                 */
+const HLM_DESC =
+  `HLM1|v1|${HLM_EVENTS}|${HLM_GROUPS}|${HLM_HOT}|0x10500001|vinext-hlm-dag-v105`;
+const STAMP = 0x10500001n;   /* v10.5: + FAR1 + HLM1 root trailer */
 
 export const DOMAINS_NAMES = [
   'astronomy', 'quantum', 'chem-mat', 'biology', 'medicine',
@@ -147,7 +154,22 @@ function serialize(entries) {
     ck = Math.imul(ck, 16777619) >>> 0;
   }
   terr.writeUInt32LE(ck, 8 + DOMAINS);
-  return Buffer.concat([buf, terr]);
+  /* v10.5 HLM1 root trailer (mirrors core/seed_atlas.c) — the root is
+   * sha256 over the canonical descriptor both sides recompute. */
+  const hlm = Buffer.alloc(HLM);
+  hlm.writeUInt32LE(0x314D4C48, 0);          /* "HLM1" */
+  hlm.writeUInt32LE(1, 4);
+  createHash('sha256').update(HLM_DESC).digest().copy(hlm, 8);
+  hlm.writeUInt32LE(HLM_EVENTS, 40);
+  hlm.writeUInt32LE(HLM_GROUPS, 44);
+  hlm.writeUInt32LE(HLM_HOT, 48);
+  let hck = 2166136261 >>> 0;
+  for (let i = 0; i < 52; i++) {
+    hck ^= hlm[i];
+    hck = Math.imul(hck, 16777619) >>> 0;
+  }
+  hlm.writeUInt32LE(hck, 52);
+  return Buffer.concat([buf, terr, hlm]);
 }
 
 function parse(buf) {
@@ -159,8 +181,11 @@ function parse(buf) {
   if (domains !== DOMAINS) throw new Error('bad domain count');
   if (count !== SEEDS) throw new Error('bad count');
   const base = HDR + count * ENTRY;
-  const hasTerr = buf.length === base + TERR;
-  if (!hasTerr && buf.length !== base) throw new Error('bad length');
+  const hasTerr = buf.length >= base + TERR;
+  const hasHlm = buf.length === base + TERR + HLM;
+  if (buf.length !== base && !hasTerr) throw new Error('bad length');
+  if (buf.length !== base && buf.length !== base + TERR && !hasHlm)
+    throw new Error('bad length');
   if (hasTerr) {
     if (buf.readUInt32LE(base) !== 0x31524146 ||
         buf.readUInt32LE(base + 4) !== 1) throw new Error('bad terr');
@@ -186,7 +211,28 @@ function parse(buf) {
   }
   const terr = hasTerr
     ? Array.from(buf.subarray(base + 8, base + 8 + DOMAINS)) : null;
-  return { stamp, entries: out, terr };
+  let hlm = null;
+  if (hasHlm) {
+    const o = base + TERR;
+    if (buf.readUInt32LE(o) !== 0x314D4C48 || buf.readUInt32LE(o + 4) !== 1)
+      throw new Error('bad hlm block');
+    let ck = 2166136261 >>> 0;
+    for (let i = 0; i < 52; i++) {
+      ck ^= buf[o + i];
+      ck = Math.imul(ck, 16777619) >>> 0;
+    }
+    if (ck !== buf.readUInt32LE(o + 52)) throw new Error('hlm checksum');
+    const root = Buffer.from(buf.subarray(o + 8, o + 40));
+    const ev = buf.readUInt32LE(o + 40);
+    const gp = buf.readUInt32LE(o + 44);
+    const hot = buf.readUInt32LE(o + 48);
+    const want = createHash('sha256').update(HLM_DESC).digest();
+    if (!root.equals(want)) throw new Error('hlm root mismatch');
+    if (ev !== HLM_EVENTS || gp !== HLM_GROUPS || hot !== HLM_HOT)
+      throw new Error('hlm counters mismatch');
+    hlm = { root: root.toString('hex'), events: ev, groups: gp, hot };
+  }
+  return { stamp, entries: out, terr, hlm };
 }
 
 function vnsDecode(code) {
@@ -287,7 +333,7 @@ function cmdBuild(args) {
     process.exit(1);
   }
   const sigPath = outPath + '.slhsig';
-  const seed = 'vinext-seed-atlas-v104';
+  const seed = 'vinext-seed-atlas-v105';
   const sign = spawnSync(offline,
     ['sign-file', '--file', outPath, '--seed', seed, '--out', sigPath],
     { encoding: 'utf8', cwd: ROOT });
@@ -364,8 +410,53 @@ function cmdShow(args) {
   console.log(JSON.stringify({ ok: true, vns, derive_ms: ms, ...d }, null, 2));
 }
 
+/* v10.5 B1-B4: independently re-derive from build/hlm_session_stats.json
+ * (never trust the engine's own verdict) + re-measure the BPE pair. */
+function cmdHlmGates() {
+  const sp = path.join(ROOT, 'build', 'hlm_session_stats.json');
+  if (!fs.existsSync(sp)) {
+    console.error('[seed_atlas] FAIL: hlm_session_stats.json missing — ' +
+                  'run the omega engine first');
+    process.exit(1);
+  }
+  const S = JSON.parse(fs.readFileSync(sp, 'utf8'));
+  const { encode: eo } = require('gpt-tokenizer/encoding/o200k_base');
+  const { encode: ec } = require('gpt-tokenizer/encoding/cl100k_base');
+  const v = fs.readFileSync(path.join(ROOT, 'build',
+                            'hlm_session_verbose.txt'), 'utf8');
+  const w = fs.readFileSync(path.join(ROOT, 'build',
+                            'hlm_session_wire.txt'), 'utf8');
+  const bpeO = Number(((1 - eo(w).length / eo(v).length) * 100).toFixed(2));
+  const bpeC = Number(((1 - ec(w).length / ec(v).length) * 100).toFixed(2));
+  const transient = S.peak_bytes - S.state_bytes;
+  const b1 = {                       /* fast + small                   */
+    expand_ns: S.expand_max_ns, peak: S.peak_bytes, transient,
+    ok: S.expand_max_ns < 500000 && S.peak_bytes <= S.budget_bytes &&
+        transient <= 4096,
+  };
+  const b2 = {                       /* compression worldline          */
+    o200k: bpeO, cl100k: bpeC, codec_ratio: S.codec_out / S.codec_in,
+    ok: bpeO >= 92.0 && bpeC >= 92.0 && S.codec_out <= S.codec_in,
+  };
+  const b3 = {                       /* anti-tamper CRC/SLH + MFOTL    */
+    tamper_rejected: S.tamper_rejected, idx_fail_closed: S.idx_fail_closed,
+    bi_drifts: S.bi_drifts, bi_conflicts: S.bi_conflicts,
+    ok: S.tamper_rejected >= 1 && S.idx_fail_closed === 1 &&
+        S.bi_drifts === 0 && S.bi_conflicts >= 1,
+  };
+  const b4 = {                       /* balanced long session          */
+    events: S.events, groups: S.groups, sha_tests: S.sha_tests,
+    sha_matches: S.sha_matches,
+    ok: S.events >= 5000 && S.groups >= 625 && S.sha_tests >= 64 &&
+        S.sha_matches === S.sha_tests && S.woken_leaves >= 2 &&
+        S.woken_leaves <= 3,
+  };
+  const ok = b1.ok && b2.ok && b3.ok && b4.ok;
+  return { ok, b1, b2, b3, b4 };
+}
+
 function cmdVerify() {
-  const { p, entries, stamp, terr } = loadCrystal();
+  const { p, entries, stamp, terr, hlm } = loadCrystal();
   const offline = path.join(ROOT, 'build', 'offline_delta');
   const pkPath = path.join(path.dirname(p), 'seed_atlas_pk.hex');
   if (!fs.existsSync(offline) || !fs.existsSync(pkPath) ||
@@ -385,12 +476,14 @@ function cmdVerify() {
     const expect = legendarySeed(e.domain, e.score);
     if (expect === e.seed) cross++;
   }
+  const hlmGates = cmdHlmGates();
   const res = {
     ok: ok && cross === 3 && entries.length === SEEDS && stamp === STAMP &&
-        !!terr,
+        !!terr && !!hlm && hlmGates.ok,
     bytes: fs.statSync(p).size, entries: entries.length,
     signature_valid: ok, derivation_crosscheck: cross, stamp: '0x' +
-      stamp.toString(16), trailer: terr ? 'FAR1' : null,
+      stamp.toString(16), trailer: hlm ? 'FAR1+HLM1' : (terr ? 'FAR1' : null),
+    hlm_root: hlm ? hlm.root : null, hlm_b1b4: hlmGates,
   };
   console.log(JSON.stringify(res));
   if (!res.ok) process.exit(1);

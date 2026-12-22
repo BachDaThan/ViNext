@@ -76,7 +76,7 @@ int main(int argc, char **argv) {
             "\"fac_swans\":%u,\"fac_treaties\":%u,"
             "\"fac_coalition\":%u,\"fac_max_share\":%u,"
             "\"fac_final_share\":%u,\"fac_tiers\":[%u,%u,%u,%u],"
-            "\"fac_drought_peak\":%u,\"fac_law_viol_peak\":%u}}",
+            "\"fac_drought_peak\":%u,\"fac_law_viol_peak\":%u,\"hlm\":{\"events\":%u,\"groups\":%u,\"peak\":%u,\"sha_tests\":%u,\"sha_matches\":%u,\"expand_max_ns\":%u,\"tamper_rej\":%u,\"idx_fail_closed\":%u,\"woken\":%u,\"activations\":%u,\"bi_conflicts\":%u,\"bi_drifts\":%u,\"bi_backfills\":%u,\"nrt_conflicts\":%u,\"hot\":%u,\"const_bytes\":%u,\"store_bytes\":%u,\"wire_bytes\":%u,\"verbose_bytes\":%u,\"ratio\":%.4f}}}",
             st.winner, st.worlds_alive, st.worlds_dead,
             st.winner_trials, st.winner_hard, st.winner_loss,
             st.attacks_total, st.repelled_total, st.consistent_attacks,
@@ -100,7 +100,14 @@ int main(int argc, char **argv) {
             st.fac_final_share,
             st.fac_tier_count[0], st.fac_tier_count[1],
             st.fac_tier_count[2], st.fac_tier_count[3],
-            st.fac_drought_peak, st.fac_law_viol_peak);
+            st.fac_drought_peak, st.fac_law_viol_peak,
+            st.hlm_events, st.hlm_groups, st.hlm_peak, st.hlm_sha_tests,
+            st.hlm_sha_matches, st.hlm_expand_max_ns, st.hlm_tamper_rej,
+            st.hlm_idx_fail_closed, st.hlm_woken, st.hlm_activations,
+            st.hlm_bi_conflicts, st.hlm_bi_drifts, st.hlm_bi_backfills,
+            st.hlm_nrt_conflicts, st.hlm_hot, st.hlm_const_events,
+            st.hlm_store_bytes, st.hlm_wire_bytes, st.hlm_verbose_bytes,
+            st.hlm_ratio);
         if (n < 0 || (size_t)n >= sizeof j) return 199;
         if (out) {
             FILE *f = fopen(out, "w");

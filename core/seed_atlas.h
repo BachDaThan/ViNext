@@ -108,6 +108,24 @@ int  sea_crystal_attach_terr(uint8_t *buf, size_t cap, uint32_t len,
 int  sea_crystal_terr(const uint8_t *buf, size_t len,
                       uint8_t terr[SA_DOMAINS]);
 
+/* ---- v10.5 HLM-DAG crystal trailer (appended after the FAR1 block) ---
+ * Block layout (56 B): magic "HLM1"(4) + ver u32(4) + root[32] +
+ * n_events u32(4) + n_groups u32(4) + hot u32(4) + crc32 over the
+ * first 52 B (4). Total crystal: 2520 + 36 + 56 = 3612 <= 4096. */
+#define SA_HLM_BYTES        56u
+#define SA_HLM_EVENTS       5003u       /* contract: 5000 +3 injected      */
+#define SA_HLM_GROUPS       626u        /* ceil(5003/8) with partial flush */
+#define SA_HLM_HOT          5u          /* hot turns kept verbatim         */
+#define SA_HLM_SEED         "vinext-hlm-dag-v105-omega-multiverse-0x10500001"
+/* Append the HLM1 block after the FAR1 block. Returns the new length
+ * (as uint32_t semantics: 0 = error). */
+uint32_t sea_crystal_attach_hlm(uint8_t *buf, size_t cap, uint32_t len,
+                                const uint8_t root[32], uint32_t n_events,
+                                uint32_t n_groups, uint32_t hot);
+/* Find + verify the HLM1 block (requires FAR1 before it). 1 = ok. */
+int  sea_crystal_hlm(const uint8_t *buf, size_t len, uint8_t root_out[32],
+                     uint32_t *events, uint32_t *groups, uint32_t *hot);
+
 /* Deterministic legendary-seed generation (shared with the mjs script):
  * seed(d, k) = splitmix64(0x5EEDAT1A5ull ^ (d << 32) ^ (k << 8) ^ d*0x9E37)
  * for domain d in0..23, slot k in0..5. */

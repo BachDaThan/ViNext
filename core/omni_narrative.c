@@ -235,6 +235,33 @@ size_t nrt_ledger_audit(const omni_narrative_t *n, size_t *resolved_out) {
     return overdue;
 }
 
+/* ---------------------------------------------- bi-temporal audit ------- */
+size_t nrt_bitemporal_audit(const omni_narrative_t *n, size_t *pairs_out) {
+    size_t conflicts = 0, pairs = 0;
+    if (!n) { if (pairs_out) *pairs_out = 0; return 0; }
+    for (size_t i = 0; i < n->n_triples; i++) {
+        const nrt_triple_t *a = &n->triples[i];
+        for (size_t j = i + 1; j < n->n_triples; j++) {
+            const nrt_triple_t *b = &n->triples[j];
+            if (strcmp(a->subj, b->subj) != 0) continue;
+            if (strcmp(a->pred, b->pred) != 0) continue;
+            if (strcmp(a->obj, b->obj) == 0) continue;   /* same claim */
+            /* windows [start, end) with end==OPEN -> +inf */
+            uint32_t as = a->chapter_start, ae = a->chapter_end;
+            uint32_t bs = b->chapter_start, be = b->chapter_end;
+            uint32_t lo = as > bs ? as : bs;
+            uint32_t hi = (ae < be) ? ae : be;
+            int overlap = (ae == NRT_OPEN_END || be == NRT_OPEN_END)
+                              ? (lo < (ae > be ? ae : be))
+                              : (lo < hi);
+            if (overlap) conflicts++;
+            pairs++;
+        }
+    }
+    if (pairs_out) *pairs_out = pairs;
+    return conflicts;
+}
+
 /* ---------------------------------------------------- Voice DNA --------- */
 static void voice_fingerprint(const char *const *utts, size_t n,
                               hdc_vec_t *out) {
