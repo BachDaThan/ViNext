@@ -219,7 +219,7 @@ function main() {
       ['genesis_compiler (B)', '100264',
         String((r0.b && r0.b.compiler) ?? '-')],
       ['BPE savings o200k (%)', '16.4 (token-bench pack)',
-        String((r0.c && r0.c.o200k.savings) ?? '-')],
+        String((r0.c && r0.c.o200k && r0.c.o200k.savings) ?? '-')],
       ['new NUM-3 skills', '0', String((r0.d && r0.d.skills) ?? '-')],
       ['new dynamic domains 11..255', '0',
         String((r0.d && r0.d.domains) ?? '-')],
