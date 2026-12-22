@@ -2,21 +2,29 @@
   "schema": "a2a-agent-card/v1",
   "name": "INFINITE-GENESIS",
   "product": "ViNext",
-  "version": "8.0.0",
-  "tagline": "ViNext v8.0 Genesis-Reality — Dual-Edition ViNext-OS & Universal Substrate Compiler",
-  "description": "Self-hosted (<150 KB, 0 LLVM/GCC/libc) multilingual & V-Wire native compiler (0.8.0-vinext, TPDE 2-pass regalloc, HERACLES provable self-healing, pure-ViNext ELF64 FFI), Edition 1 standalone bare-metal ViNext-OS (x86-64 El Torito/Multiboot2/UEFI, ARM64/RISC-V FDT, 4-level W^X MMU, SipHash-128 capabilities, 10 kHz RT scheduler, POSIX ABI, HERACLES <1 ms driver isolation, 5 SACTOR-forged 0-libc drivers), Edition 2 Living App & non-invasive Phantom Launcher, universal multi-substrate compiler (Thermodynamic Ising/p-bit SPICE, Photonic MZI waveguide mesh, MEA-64 Wetware SNN/AER + LIF/STDP + Shannon safety, Fault-Tolerant Quantum-Classical Hybrid SVD/OpenQASM 3.0/H2 VQE/3-qubit QEC/SLH-DSA), and Programmable Matter 128-catom SDF+PINO+PID + 6-DOF IMU/TSDF VLA reflex interface.",
+  "version": "9.0.0",
+  "tagline": "ViNext v9.0 OMNI-SYNTHESIS — NUM-3 codec, OMNI-LEXICON, DEI gates, SOMA-PULSE, OMNI-BRIDGE",
+  "description": "Self-hosted (<150 KB, 0 LLVM/GCC/libc) multilingual & V-Wire native compiler (0.8.0-vinext, TPDE 2-pass regalloc, HERACLES provable self-healing, pure-ViNext ELF64 FFI), Edition 1 standalone bare-metal ViNext-OS (x86-64 El Torito/Multiboot2/UEFI, ARM64/RISC-V FDT, 4-level W^X MMU, SipHash-128 capabilities, 10 kHz RT scheduler, POSIX ABI, HERACLES <1 ms driver isolation, 5 SACTOR-forged 0-libc drivers), Edition 2 Living App & non-invasive Phantom Launcher, universal multi-substrate compiler (Thermodynamic Ising/p-bit SPICE, Photonic MZI waveguide mesh, MEA-64 Wetware SNN/AER + LIF/STDP + Shannon safety, Fault-Tolerant Quantum-Classical Hybrid SVD/OpenQASM 3.0/H2 VQE/3-qubit QEC/SLH-DSA), and Programmable Matter 128-catom SDF+PINO+PID + 6-DOF IMU/TSDF VLA reflex interface), plus v9.0 OMNI-SYNTHESIS: lossless NUM-3 token codec with 4-tier hyper_router, 384-entry 5-layer OMNI-LEXICON (E-Graph minting, HDC+isomorphism autophagy, SLH-DSA-SHAKE-128f index), DEI/QD-Score + ERR_LAZY_SOLUTION admission gate, 10 kHz SOMA-PULSE interoception wire, synesthesia SNN LIF+STDP cross-sense binding, and the OMNI-BRIDGE (MCP 2026-07-28 Stateless + A2A v1.0 on :7860).",
   "repository": "https://github.com/BachDaThan/ViNext",
   "protocols": {
     "mcp": {
       "transport": "stdio",
       "command": "./vinext mcp",
-      "version": "2024-11-05",
-      "tools_count": 24
+      "version": "2026-07-28",
+      "tools_count": 27,
+      "structured_content": true,
+      "toon": true,
+      "prompt_cache_pinned": true
     },
     "proofgrid": {
       "version": 2,
       "signature": "SLH-DSA-SHAKE-128f",
       "opt_in_only": true
+    },
+    "a2a": {
+      "version": "1.0",
+      "endpoint": "/.well-known/agent.json",
+      "transport": "JSON-RPC2.0 message/send on POST /a2a"
     }
   },
   "capabilities": [
@@ -36,9 +44,21 @@
     "wetware-mea64-aer-lif-stdp-shannon-safe",
     "quantum-classical-hybrid-svd-openqasm3-qec-slhdsa",
     "programmable-matter-sdf-pino-pid-proofgrid",
-    "embodied-imu-tsdf-sensor-fusion-vla-reflex"
+    "embodied-imu-tsdf-sensor-fusion-vla-reflex",
+    "num3-lossless-token-codec-hyper-router",
+    "omni-lexicon-5layer-egraph-autophagy",
+    "dei-qd-score-err-lazy-gate",
+    "soma-pulse-10khz-interoception",
+    "synesthesia-snn-stdp-cross-sense-binding",
+    "omni-bridge-mcp-stateless-a2a"
   ],
-  "surfaces": ["en", "vi", "ja", "ko", "v-wire"],
+  "surfaces": [
+    "en",
+    "vi",
+    "ja",
+    "ko",
+    "v-wire"
+  ],
   "artifacts": {
     "llms_txt": "llms.txt",
     "gbnf": "grammar/vinext.gbnf",

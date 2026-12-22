@@ -16,7 +16,8 @@ let package = Package(
                 "ios_phantom_device.c", "ios_phantom_language.c", "ios_mem_defrag.c",
                 "ios_hdc.c", "ios_hdc_memory.c", "ios_kolmogorov_pager.c", "ios_seal_bitnet.c",
                 "ios_bitnet.c", "ios_entropy.c", "ios_layout_flex.c", "ios_ntc.c", "ios_pino.c", "ios_sdf.c", "ios_sdf_wasm.c",
-                "ios_sha3.c", "ios_caps_mtd_mfotl_tt.c", "ios_mfotl_media.c", "ios_crash_telemetry.c"
+                "ios_sha3.c", "ios_caps_mtd_mfotl_tt.c", "ios_mfotl_media.c", "ios_crash_telemetry.c",
+                "ios_omni_num.c", "ios_soma_interoception.c"
             ],
             publicHeadersPath: ".",
             cSettings: [.unsafeFlags(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"])],

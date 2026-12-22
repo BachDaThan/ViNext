@@ -11,6 +11,10 @@ object ViNextBridge {
     }
 
     external fun nativeVerifyArtifact(payload: ByteArray, signature: ByteArray?, trustedKey: ByteArray, ota: Boolean): Int
+    /** Clipboard text -> NUM-3 / SOMA-PULSE JSON descriptor, or null when neither wire matches. */
+    external fun nativeDecodeClipboard(text: String): String?
+    /** System-notification text -> NUM-3 / SOMA-PULSE JSON descriptor (same codec, separate audit point). */
+    external fun nativeDecodeNotification(text: String): String?
     external fun nativeVersion(): String
     external fun nativePhantomContract(): String?
     /** Opens the HDC FlashDB v2 and the 4 KiB on-demand language pager in filesDir. */

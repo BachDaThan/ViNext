@@ -22,10 +22,10 @@ case "$cmd" in
         mkdir -p "$dir"
         if [ ! -f "$dir/main.vn" ]; then
             cat > "$dir/main.vn" <<'VNEOF'
-// ViNext v8.0 Genesis-Reality starter (0-libc native ELF64)
+// ViNext v9.0 OMNI-SYNTHESIS starter (0-libc native ELF64)
 // Compile: ./vinext run main.vn  |  Emit C11: ./vinext emit main.vn --emit c -o main.c
 fn main() {
-    print_str("Hello from ViNext v8.0 Genesis-Reality!\n");
+    print_str("Hello from ViNext v9.0 OMNI-SYNTHESIS!\n");
     return 0;
 }
 VNEOF
@@ -35,7 +35,7 @@ VNEOF
 {
   "name": "$(basename "$(cd "$dir" && pwd)")",
   "version": "0.1.0",
-  "vinext": "8.0.0",
+  "vinext": "9.0.0",
   "entry": "main.vn",
   "dependencies": {}
 }
@@ -53,7 +53,7 @@ VNEOF
         "$ROOT/build/genesis_compiler" "$src" -o "$tmp" "${extra[@]}"
         ;;
     doctor)
-        echo "=== ViNext v8.0 Genesis-Reality Doctor ==="
+        echo "=== ViNext v9.0 OMNI-SYNTHESIS Doctor ==="
         for b in gcc g++ node python3 openssl readelf objdump zip rustc wasm-tools wasmtime docker qemu-arm qemu-system-x86_64 qemu-system-aarch64 aarch64-linux-gnu-gcc riscv64-linux-gnu-gcc; do
             if command -v "$b" >/dev/null 2>&1; then
                 echo "  [OK]   $b ($(command -v "$b"))"
@@ -273,13 +273,13 @@ VNEOF
         exec node "$ROOT/scripts/oracle_gradient.mjs" --module "$@"
         ;;
     version|--version|-v)
-        echo "ViNext 8.0.0 (genesis 0.8.0-vinext)"
+        echo "ViNext 9.0.0 (genesis 0.8.0-vinext)"
         ;;
     *)
         cat <<'EOF'
-ViNext v8.0 Genesis-Reality — Dual-Edition OS, Living App & Universal Substrate Compiler CLI
-  ./vinext setup                        Build & verify the entire v8.0 stack (1 command)
-  ./vinext init [dir]                   Scaffold a new ViNext v8.0 project (main.vn + vinext.json)
+ViNext v9.0 OMNI-SYNTHESIS — Dual-Edition OS, Living App & Universal Substrate Compiler CLI
+  ./vinext setup                        Build & verify the entire v9.0 stack (1 command)
+  ./vinext init [dir]                   Scaffold a new ViNext v9.0 project (main.vn + vinext.json)
   ./vinext check <file.vn|.vnw>         Syntax/compile check with --stats (no output left behind)
   ./vinext doctor                       Inspect local toolchain & ViNext runtime readiness
   ./vinext run <file.vn|.vnw>           Compile & execute ViNext / V-Wire (zero libc)

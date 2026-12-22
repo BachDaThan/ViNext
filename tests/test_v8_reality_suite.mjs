@@ -38,14 +38,14 @@ try {
   console.log('=== ViNext v8.0 Genesis-Reality Verification Suite ===');
 
   // 1. Version, compiler size < 150 KB, CLI init v8.0 scaffold
-  assert.equal(run(CLI, ['version']), 'ViNext 8.0.0 (genesis 0.8.0-vinext)');
+  assert.equal(run(CLI, ['version']), 'ViNext 9.0.0 (genesis 0.8.0-vinext)');
   const ccBytes = fs.statSync(CC).size;
   assert.ok(ccBytes <= 131072, `compiler ${ccBytes} B > 131072 B`);
   const initDir = path.join(tmp, 'proj');
   run(CLI, ['init', initDir]);
   const vj = JSON.parse(fs.readFileSync(path.join(initDir, 'vinext.json'), 'utf8'));
-  assert.equal(vj.vinext, '8.0.0');
-  ok(`CLI & compiler 0.8.0-vinext (${ccBytes} B <= 128 KB) + init scaffold v8.0`);
+  assert.equal(vj.vinext, '9.0.0');
+  ok(`CLI & compiler 0.8.0-vinext (${ccBytes} B <= 128 KB) + init scaffold v9.0`);
 
   // 2. Freestanding OS kernel & bootable disk images (ISO 9660/El Torito, MB2 ELF64, ARM64 Image)
   const osk = JSON.parse(run(V8, ['os-check']));
@@ -113,7 +113,7 @@ try {
   const dualDist = path.join(tmp, 'dist_dual');
   run(CLI, ['pack', '--dual', '--out', dualDist]);
   const mf = JSON.parse(fs.readFileSync(path.join(dualDist, 'build-manifest.json'), 'utf8'));
-  assert.equal(mf.version, '8.0.0-vinext');
+  assert.equal(mf.version, '9.0.0-vinext');
   assert.ok(mf.artifacts.some((a) => a.platform === 'vinext-os-edition1'));
   assert.ok(mf.artifacts.some((a) => a.platform === 'phantom-launcher'));
   assert.ok(mf.artifacts.some((a) => a.platform === 'living-app-ota'));
@@ -173,8 +173,8 @@ try {
   const mcp = spawnSync('node', ['mcp/server.mjs'], { cwd: ROOT, input: rpcIn, encoding: 'utf8', timeout: 20000 });
   assert.equal(mcp.status, 0, mcp.stderr);
   const res = mcp.stdout.trim().split('\n').map((l) => JSON.parse(l));
-  assert.equal(res[0].result.serverInfo.version, '8.0.0');
-  assert.equal(res[1].result.tools.length, 24);
+  assert.equal(res[0].result.serverInfo.version, '9.0.0');
+  assert.equal(res[1].result.tools.length, 27);
   assert.equal(JSON.parse(res[2].result.content[0].text).kernel.ok, true);
   assert.equal(JSON.parse(res[3].result.content[0].text).ok, true);
   assert.equal(JSON.parse(res[4].result.content[0].text).ok, true);
@@ -182,7 +182,7 @@ try {
   assert.equal(JSON.parse(res[6].result.content[0].text).accepted, false);
   const optIn = JSON.parse(res[7].result.content[0].text);
   assert.equal(optIn.accepted, true); assert.equal(optIn.verified, false);
-  ok(`MCP 8.0.0 (24 tools, 4 new v8.0 tools verified, frontier_distill rejects witness-less rules by default)`);
+  ok(`MCP 9.0.0 (27 tools, v9 num_pipe/history/soma verified, frontier_distill rejects witness-less rules by default)`);
 
   // 11. Signed A2A Agent Card + Workflow checks + CRC default cp_max <= 0.01
   const pk = fs.readFileSync(path.join(ROOT, 'mcp', 'agent.json.pk'), 'utf8').trim();

@@ -126,7 +126,7 @@ static int cmd_dgm(int argc, char **argv) {
     char sum[512], hx[65] = {0};
     dgm_to_json(ar, sum, sizeof(sum));
     if (has_src) keccak_hex(st.sha3, 32, hx);
-    printf("{\"version\":\"8.0.0-vinext\",\"archive\":%s,\"source\":{\"file\":\"%s\",\"bytes\":%zu,"
+    printf("{\"version\":\"9.0.0-vinext\",\"archive\":%s,\"source\":{\"file\":\"%s\",\"bytes\":%zu,"
            "\"lines\":%d,\"functions\":%d,\"loops\":%d,\"branches\":%d,\"sha3\":\"%s\"}}\n",
            sum, has_src ? src : "", st.bytes, st.lines, st.functions, st.loops, st.branches, hx);
     free(ar);

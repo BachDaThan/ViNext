@@ -43,6 +43,7 @@ typedef struct {
     double  crc_ub;            /* Conformal Risk Control upper bound */
     int32_t hard_failures;     /* must be 0 for admission */
     int32_t verified_tasks;    /* count of verified SOAR/module tasks */
+    uint32_t edge_mask;        /* v9.0: edge-case classes this eval exercised */
 } dgm_eval_t;
 
 typedef struct {
@@ -65,6 +66,7 @@ typedef struct {
     int32_t    best_id;
     int32_t    accepted_count;
     int32_t    rejected_count;
+    int32_t    lazy_rejected;   /* v9.0 ERR_LAZY_SOLUTION rejections */
     uint64_t   tick;
     uint64_t   rng;
     double     crc_limit;
@@ -113,5 +115,75 @@ void dgm_tree_stats(const dgm_archive_t *ar, int32_t *max_depth, int32_t *leaves
 
 /* Export concise archive summary JSON */
 size_t dgm_to_json(const dgm_archive_t *ar, char *out, size_t cap);
+
+/* ---------------------------------------------------------------------------
+ * v9.0 OMNI-SYNTHESIS — Pillar 4: Quality-Diversity (DEI / QD-Score) and the
+ * ERR_LAZY_SOLUTION admission gate.
+ *
+ * Three candidate designs were compared before settling on this one:
+ *  (a) MAP-Elites grid over behavior descriptors — crisp cells but wastes
+ *      capacity on empty niches for our 10-class edge masks and needs a
+ *      descriptor binning policy that itself needs tuning;
+ *  (b) novelty archive with raw pairwise divergence (evolve's 3-scale
+ *      divergence) — cheap but O(n) per query and unnormalized across
+ *      feature scales;
+ *  (c) k-NN novelty over 2048-bit HDC behavioral signatures + edge-class
+ *      coverage (chosen): O(n·64) word-XOR distance, scale-free, doubles as
+ *      the similarity substrate the autophagy/DEI machinery already uses,
+ *      and pairs naturally with an edge-case coverage mask.
+ * Chosen: (c), merged with (b)'s post-hoc re-ranking of novelty scores.
+ * ------------------------------------------------------------------------ */
+
+#define DGM_QD_MAX        512   /* behavioral entries (static, 0 malloc) */
+#define DGM_KNN_K         3     /* k for k-NN novelty */
+#define DGM_NOVELTY_FLOOR 0.02  /* below this a candidate is a lazy duplicate */
+#define DGM_EDGE_CLASSES  32    /* edge-case classes tracked by edge_mask */
+
+#define DGM_OK              0
+#define DGM_REJECT_NOVELTY (-1) /* k-NN novelty < DGM_NOVELTY_FLOOR */
+#define DGM_REJECT_TRIVIAL (-2) /* empty edge mask / zeroed signature */
+#define DGM_REJECT_EDGES   (-3) /* required edge classes missing */
+#define DGM_REJECT_FULL    (-4) /* behavioral archive at capacity */
+
+typedef struct {
+    hdc_vec_t beh[DGM_QD_MAX];        /* 2048-bit behavioral signatures */
+    uint32_t  edge[DGM_QD_MAX];       /* edge-class mask per entry */
+    float     novelty[DGM_QD_MAX];    /* k-NN novelty recorded at insert */
+    int32_t   n;
+    int32_t   rej_novelty, rej_trivial, rej_edges, rej_full;
+    uint32_t  accepted_edge_union;    /* union of accepted edge classes */
+} dgm_qd_t;
+
+void  dgm_qd_init(dgm_qd_t *q);
+
+/* Behavioral signature: splitmix64-quantized features projected into a
+ * 2048-bit HDC vector (each feature contributes 64 hashed bits; xor-cancelled
+ * on collisions). nfeat in 0..32. */
+void  dgm_behavior_signature(const double *features, int nfeat, hdc_vec_t *out);
+
+/* k-NN behavioral distance: mean hamming distance to the k nearest entries
+ * of q (k clamps to q->n; returns 0 for an empty archive). */
+float dgm_novelty_knn(const dgm_qd_t *q, const hdc_vec_t *beh, int k);
+
+/* QD-Score: sum over entries of the mean distance to their k nearest
+ * neighbors (behavioral volume covered — duplicates collapse to 0). */
+float dgm_qd_score(const dgm_qd_t *q);
+
+/* DEI in [0,1] = 0.5 * mean pairwise behavioral distance
+ *                + 0.5 * edge-class coverage (accepted union / 32). */
+float dgm_dei(const dgm_qd_t *q);
+
+/* ERR_LAZY_SOLUTION gate + insert. Checks in order:
+ *   1. TRIVIAL — empty edge mask or all-zero behavioral signature;
+ *   2. EDGES   — (edge_mask & required_edges) != required_edges;
+ *   3. NOVELTY — k-NN distance < DGM_NOVELTY_FLOOR AND the candidate adds
+ *                no new edge class (neither novel nor a coverage stepping
+ *                stone = lazy re-derivation);
+ *   4. FULL    — archive capacity DGM_QD_MAX.
+ * On DGM_OK the entry is inserted and its novelty recorded; optional out
+ * params receive the measured novelty / QD / DEI of the resulting archive. */
+int   dgm_step_dei(dgm_qd_t *q, const hdc_vec_t *beh, uint32_t edge_mask,
+                   uint32_t required_edges, const char *label,
+                   float *novelty_out, float *qd_out, float *dei_out);
 
 #endif

@@ -11,6 +11,7 @@
 #include "evolve_engine.h"
 #include "world_sim.h"
 #include "aeon_mspd.h"
+#include "dgm_archive.h"
 #include "../security/aeon_conformance.h"
 #include <inttypes.h>
 #include "smt.h"
@@ -1291,6 +1292,41 @@ int main(int argc, char **argv) {
     int unique_behaviors = 0;
     int arch_n = run_novelty_search(novelty_steps, known_fps, EV_NTASKS, archive, &unique_behaviors, &transitions);
 
+    /* v9.0 OMNI-SYNTHESIS Pillar 4: DEI / QD-Score over the novelty archive
+     * with the ERR_LAZY_SOLUTION gate — k-NN HDC behavioral distance
+     * (2048-bit signatures of novelty/ops/collision/alg features) plus
+     * edge-class coverage from the EV_ALG_* invariant mask. A candidate is
+     * rejected when it is behaviorally indistinguishable from its k nearest
+     * neighbors AND adds no new edge class (lazy re-derivation), or when it
+     * fails the required non-trivial algebra edge class. */
+    static dgm_qd_t qd;
+    dgm_qd_init(&qd);
+    int dei_rejected = 0;
+    float dei_final = 0.0f, qd_final = 0.0f;
+    if (arch_n > 0) {
+        /* Required edge classes: every distilled candidate must demonstrate
+         * the non-trivial algebraic invariant (rejects constant/identity
+         * lazy programs at the coverage gate as well). */
+        uint32_t required_edges = (uint32_t)EV_ALG_NONTRIVIAL;
+        for (int a = 0; a < arch_n; a++) {
+            double feat[4] = {
+                archive[a].novelty,
+                (double)archive[a].ops / 8.0,
+                (double)archive[a].beh.collision_pct / 100.0,
+                (double)(archive[a].beh.s2_alg & 0x3FFu)
+            };
+            hdc_vec_t sig;
+            dgm_behavior_signature(feat, 4, &sig);
+            float nov = 0.0f, qds = 0.0f, dei = 0.0f;
+            if (dgm_step_dei(&qd, &sig, archive[a].beh.s2_alg, required_edges,
+                             NULL, &nov, &qds, &dei) != DGM_OK) {
+                dei_rejected++;
+            }
+        }
+        dei_final = dgm_dei(&qd);
+        qd_final = dgm_qd_score(&qd);
+    }
+
     /* 4. Legacy 120-token Anti-Bloat benchmark + Recursive Library Distillation */
     int corpus[120];
     int pattern[] = { 3, 5, 15, 6, 3, 7, 17, 6 };
@@ -1432,8 +1468,13 @@ int main(int argc, char **argv) {
     pos += snprintf(json + pos, jcap - (size_t)pos,
         "]\n  },\n"
         "  \"novelty_stats\": {\"steps\": %d, \"unique_behaviors\": %d, \"archive_size\": %d},\n"
+        "  \"dei_qd\": {\"dei\": %.4f, \"qd_score\": %.3f, \"accepted\": %d, "
+        "\"gated_rejected\": %d, \"knn_k\": %d, \"novelty_floor\": %.2f, "
+        "\"behavior_bits\": 2048, \"edge_classes\": %d},\n"
         "  \"novelty_archive\": [\n",
-        novelty_steps, unique_behaviors, arch_n);
+        novelty_steps, unique_behaviors, arch_n,
+        dei_final, qd_final, qd.n, dei_rejected,
+        DGM_KNN_K, DGM_NOVELTY_FLOOR, DGM_EDGE_CLASSES);
     int show_n = arch_n < 12 ? arch_n : 12;
     for (int a = 0; a < show_n; a++) {
         char asm_b[128];
@@ -1478,6 +1519,8 @@ int main(int argc, char **argv) {
                novelty_steps, unique_behaviors, arch_n,
                arch_n > 0 ? archive[0].novelty : 0.0,
                arch_n > 0 ? ev_alg_label(archive[0].beh.s2_alg) : "none");
+        printf("[evolve] DEI/QD gate v9.0: DEI=%.4f QD=%.2f accepted=%d rejected=%d (k-NN HDC k=%d floor=%.2f)\n",
+               dei_final, qd_final, qd.n, dei_rejected, DGM_KNN_K, DGM_NOVELTY_FLOOR);
         for (int t = 0; t < EV_NTASKS; t++) {
             printf("[evolve] SOAR gem %-14s verified=%d ops=%d (%s) [MAP-Elites=%d cells]\n",
                    tasks[t].name, gem_ok[t], gem_cost[t], gem_asm[t], gem_cells[t]);

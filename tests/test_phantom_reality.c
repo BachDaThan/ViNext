@@ -490,6 +490,44 @@ static void test_language_and_dubbing(void) {
     puts("[phantom] on-demand language seeds, routing, phrasebook fallback, lock, and dubbing PASS");
 }
 
+static void test_clipboard_wires(void) {
+    ph_clip_info_t ci;
+
+    /* valid NUM-3 wire (chained Verhoeff) */
+    assert(ph_clipboard_decode("1.200.003.042.43", &ci) == 0);
+    assert(ci.kind == PH_CLIP_NUM3);
+    assert(ci.domain == 1 && ci.concept == 200 && ci.structure == 3 && ci.param == 42);
+    assert(ci.tier == 1 && ci.tokens_est > 0);
+    assert(ph_clipboard_classify("1.200.003.042.43") == PH_CLIP_NUM3);
+
+    /* corrupted checksum fails closed -> plain text */
+    assert(ph_clipboard_decode("1.200.003.042.49", &ci) != 0);
+    assert(ci.kind == PH_CLIP_TEXT);
+    assert(ph_clipboard_classify("1.200.003.042.49") == PH_CLIP_TEXT);
+
+    /* valid SOMA-PULSE wire (mod-10 checksum) */
+    assert(ph_clipboard_decode("2.865.800.072.118.042.910.4", &ci) == 0);
+    assert(ci.kind == PH_CLIP_SOMA);
+    assert(ci.soph == 2 && ci.temp_centi == 3650 && ci.heart_bpm == 72);
+    assert(ci.energy_permille == 800 && ci.pressure_mmhg == 118);
+    assert(ci.frag_permille == 42 && ci.battery_permille == 910);
+    assert(ph_clipboard_classify("2.865.800.072.118.042.910.4") == PH_CLIP_SOMA);
+
+    /* notification channel shares the codec but is audited separately */
+    assert(ph_notification_decode("2.865.800.072.118.042.910.4", &ci) == 0);
+    assert(ci.kind == PH_CLIP_SOMA);
+    assert(ph_notification_decode("1.200.003.042.43", &ci) == 0);
+    assert(ci.kind == PH_CLIP_NUM3);
+
+    /* URL / empty classification (no decode) */
+    assert(ph_clipboard_decode("https://vinext.com", &ci) != 0 && ci.kind == PH_CLIP_URL);
+    assert(ph_clipboard_decode("   \n", &ci) != 0 && ci.kind == PH_CLIP_EMPTY);
+    assert(ph_clipboard_classify("hello world") == PH_CLIP_TEXT);
+    assert(ph_clipboard_classify(NULL) == PH_CLIP_EMPTY);
+
+    puts("[phantom] clipboard/notification NUM-3 + SOMA-PULSE decode (fail closed) PASS");
+}
+
 int main(void) {
     test_edition_and_voice();
     test_voice_channels();
@@ -497,6 +535,7 @@ int main(void) {
     test_media_wallpaper();
     test_live_audio_thermal_history_and_sessions();
     test_language_and_dubbing();
+    test_clipboard_wires();
     puts("[phantom] Edition 1 / Edition 2 integrated reality checks PASS");
     return 0;
 }

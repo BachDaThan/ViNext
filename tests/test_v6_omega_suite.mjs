@@ -37,7 +37,7 @@ try {
   console.log('=== ViNext v6.0 Omega Verification Suite ===');
 
   // 1. CLI & Compiler version + self-hosted size < 150 KB
-  assert.equal(run(CLI, ['version']), 'ViNext 8.0.0 (genesis 0.8.0-vinext)');
+  assert.equal(run(CLI, ['version']), 'ViNext 9.0.0 (genesis 0.8.0-vinext)');
   assert.ok(fs.statSync(CC).size < 150 * 1024, 'compiler must stay < 150 KB');
   ok(`CLI & compiler 0.8.0-vinext (${fs.statSync(CC).size} B < 150 KB)`);
 
@@ -117,7 +117,7 @@ try {
   const mcpOut = spawnSync('node', ['mcp/server.mjs'], { cwd: ROOT, input: rpcIn, encoding: 'utf8', timeout: 15000 });
   assert.equal(mcpOut.status, 0, mcpOut.stderr);
   const res = mcpOut.stdout.trim().split('\n').map((l) => JSON.parse(l));
-  assert.equal(res[0].result.serverInfo.version, '8.0.0');
+  assert.equal(res[0].result.serverInfo.version, '9.0.0');
   assert.ok(res[1].result.tools.length >= 20, `expected >=20 tools, got ${res[1].result.tools.length}`);
   assert.ok(res[2].result.resources.length >= 10, `expected >=10 resources, got ${res[2].result.resources.length}`);
   assert.equal(JSON.parse(res[3].result.content[0].text).count, 3);
@@ -126,7 +126,7 @@ try {
   const mo = JSON.parse(res[6].result.content[0].text);
   assert.ok(Object.values(mo.weights).every((w) => w >= 0.05));
   assert.ok(mo.total_events >= 1);
-  ok(`MCP 8.0.0 (${res[1].result.tools.length} tools, ${res[2].result.resources.length} resources, frontier verify+reject, meta-obj ok)`);
+  ok(`MCP 9.0.0 (${res[1].result.tools.length} tools, ${res[2].result.resources.length} resources, frontier verify+reject, meta-obj ok)`);
 
   // 9. Living App OTA binary differential delta + SLH-DSA + tamper rollback
   const baseBin = path.join(tmp, 'core_v1.bin');

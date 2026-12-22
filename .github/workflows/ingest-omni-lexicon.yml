@@ -1,0 +1,179 @@
+name: Ingest OMNI-Lexicon (2-Tier Quarantine)
+
+# ViNext v9.0 Pillar 7 — receive a lexicon batch over repository_dispatch
+# (< 65 KB JSON payload), run the two-tier quarantine, auto-mint into
+# OMNI-LEXICON, repackage vinext.com, and merge to main.
+#
+# T1 (scripts/quarantine_lexicon.mjs): size cap, structure, secret/PII scan,
+#    SPDX firewall, chained-Verhoeff NUM-3 wires, SLH-DSA-SHAKE-128f verify.
+# T2: isolated `make test && make asan`, adversarial world_sim, bounded
+#    differential fuzz, and the Conformal Risk Control gate
+#    (R_hat_CRC <= 0.01, CP_99 <= 0.01, hard_failures == 0).
+#
+# Batch JSON schema (version 9.0.0-omni):
+#   { version, spdx, source, base, mints:[{domain,concept,layer,term,gloss,formula}],
+#     pk (64 hex), sig (base64, 17088 B over ol_index_bytes of base) }
+
+on:
+  repository_dispatch:
+    types: [omni-lexicon-batch]
+  workflow_dispatch:
+    inputs:
+      batch:
+        description: 'Inline batch JSON (<= 65 KB); used when client_payload.batch is absent'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  quarantine-mint-merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Materialize batch (hard 65,536 B cap)
+        env:
+          CLIENT_BATCH: ${{ github.event.client_payload.batch }}
+          INPUT_BATCH: ${{ github.event.inputs.batch }}
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          B="${CLIENT_BATCH:-$INPUT_BATCH}"
+          if [ -z "$B" ]; then
+            echo "::error::empty batch (repository_dispatch client_payload.batch missing)"
+            exit 1
+          fi
+          printf '%s' "$B" > build/lexicon_batch.json
+          SIZE=$(wc -c < build/lexicon_batch.json)
+          echo "batch bytes=$SIZE (cap 65536)"
+          if [ "$SIZE" -gt 65536 ]; then
+            echo "::error::batch exceeds repository_dispatch 65 KB payload budget"
+            exit 1
+          fi
+
+      - name: Build quarantine + test tools (host toolchain only)
+        run: |
+          make -j"$(nproc)" build/omni_lex build/world_sim build/evolve_engine build/genesis_stage0 build/genesis_compiler
+
+      - name: 'T1 — secrets/PII scan, SPDX firewall, Verhoeff, SLH-DSA'
+        run: |
+          node scripts/quarantine_lexicon.mjs \
+            --batch build/lexicon_batch.json \
+            --omni-lex build/omni_lex \
+            --out build/quarantine_t1.json
+
+      - name: 'T2 — isolated build: make test && make asan'
+        run: |
+          make test
+          make asan
+
+      - name: 'T2 — adversarial world_sim + bounded differential fuzz'
+        run: |
+          ./build/world_sim --seed "${{ github.run_id }}" --episodes 180 --out build/world_report.json
+          ./build/evolve_engine \
+            --seed "${{ github.run_number }}" \
+            --fuzz 600 --standalone 20 --novelty 1500 \
+            --compiler build/genesis_compiler \
+            --ref-compiler build/genesis_stage0 \
+            --regress-dir tests/regressions \
+            --fuzz-report build/fuzz_report.json \
+            --out build/ingest_gems.json
+
+      - name: 'T2 — Conformal Risk Control gate (R_hat_CRC <= 0.01)'
+        run: |
+          node scripts/conformal_gate.mjs \
+            --fuzz build/fuzz_report.json \
+            --world build/world_report.json \
+            --alpha 0.01 \
+            --delta 0.01 \
+            --cp-max 0.01 \
+            --max-hard-failures 0 \
+            --out build/conformal_certificate.json
+
+      - name: Auto-mint quarantined entries into OMNI-LEXICON (fail-closed)
+        run: |
+          set -euo pipefail
+          mkdir -p ai_train reports/omni-lexicon
+          python3 - <<'PY'
+          import json, pathlib
+          b = json.load(open('build/lexicon_batch.json'))
+          pathlib.Path('ai_train/omni_lexicon_v9.txt').write_text(b['base'], encoding='utf8')
+          pathlib.Path('build/lexicon_mints.jsonl').write_text(
+              '\n'.join(json.dumps(m) for m in b['mints']) + ('\n' if b['mints'] else ''))
+          PY
+          LEX=ai_train/omni_lexicon_v9.txt
+          if [ -s build/lexicon_mints.jsonl ]; then
+            while IFS= read -r line; do
+              [ -z "$line" ] && continue
+              field() { printf '%s' "$line" | python3 -c "import json,sys; m=json.load(sys.stdin); v=m.get('$1',''); print(v if isinstance(v,str) else v)"; }
+              D=$(field domain); C=$(field concept); L=$(field layer)
+              T=$(field term); G=$(field gloss); F=$(field formula)
+              ARGS=(--domain "$D" --concept "$C" --layer "$L" --term "$T" --gloss "$G")
+              if [ -n "$F" ]; then ARGS+=(--formula "$F"); fi
+              ./build/omni_lex mint --file "$LEX" "${ARGS[@]}"
+            done < build/lexicon_mints.jsonl
+          fi
+          ./build/omni_lex autophagy --file "$LEX"
+          ./build/omni_lex sign --file "$LEX" \
+            --seed "vinext-ingest-${{ github.run_id }}" --sig build/omni_lexicon_v9.slhsig \
+            | tee build/omni_lexicon_v9.sign.json
+          PK=$(python3 -c 'import json; print(json.load(open("build/omni_lexicon_v9.sign.json"))["pk"])')
+          ./build/omni_lex verify --file "$LEX" --pk "$PK" --sig build/omni_lexicon_v9.slhsig
+          ./build/omni_lex list --file "$LEX" | tail -n 5
+          cp build/quarantine_t1.json reports/omni-lexicon/quarantine_t1.json
+          cp build/conformal_certificate.json reports/omni-lexicon/conformal_certificate.json
+          cp build/omni_lexicon_v9.slhsig reports/omni-lexicon/omni_lexicon_v9.slhsig
+          cp build/omni_lexicon_v9.sign.json reports/omni-lexicon/omni_lexicon_v9.sign.json
+
+      - name: Repackage vinext.com (dual-edition bundle)
+        run: |
+          make -j"$(nproc)" build/vinext_pack
+          ./build/vinext_pack --dual --out build/dist
+          ls -la build/dist/pc/vinext.com
+          cp build/dist/pc/vinext.com .agents/skills/vinext-omni/bundle/vinext.com
+          cp build/sdf_engine.wasm .agents/skills/vinext-omni/bundle/sdf_engine.wasm
+
+      - name: Upload quarantine, CRC, lexicon and bundle artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: omni-lexicon-ingest-${{ github.run_id }}
+          path: |
+            build/quarantine_t1.json
+            build/conformal_certificate.json
+            build/omni_lexicon_v9.txt
+            build/omni_lexicon_v9.slhsig
+            build/dist/pc/vinext.com
+          if-no-files-found: error
+
+      - name: Open PR to main and merge (auto-minted batch)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "vinext-ingest-bot"
+          git config user.email "vinext-ingest-bot@users.noreply.github.com"
+          BR="auto/omni-lexicon-${{ github.run_id }}"
+          git checkout -b "$BR"
+          git add ai_train/omni_lexicon_v9.txt \
+                  reports/omni-lexicon/ \
+                  .agents/skills/vinext-omni/bundle/vinext.com \
+                  .agents/skills/vinext-omni/bundle/sdf_engine.wasm
+          if git diff --cached --quiet; then
+            echo "::notice::nothing to mint (empty batch delta) — skipping merge"
+            exit 0
+          fi
+          git commit -m "ingest(omni-lexicon): quarantined batch ${{ github.run_id }} (T1+T2 PASS, CRC certified)"
+          git push origin "$BR"
+          PR=$(gh pr create --base main --head "$BR" \
+            --title "ingest: OMNI-LEXICON batch ${{ github.run_id }}" \
+            --body "2-tier quarantine PASS (secrets/PII, SPDX firewall, Verhoeff, SLH-DSA) + make test/asan + world_sim + conformal gate R_hat_CRC<=0.01. Auto-minted and repackaged vinext.com." \
+            --json number -q .number)
+          gh pr merge "$PR" --merge

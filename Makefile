@@ -18,6 +18,7 @@ V2_LIB   := targets/net_url.c targets/net_tls.c targets/json_gemini.c targets/au
 
 PHANTOM_FEATURE_SRC := targets/phantom_launcher.c targets/phantom_voice.c targets/phantom_media.c \
                        targets/phantom_device.c targets/phantom_language.c core/mem_defrag.c \
+                       core/omni_num.c core/soma_interoception.c \
                        ai_train/kolmogorov_pager.c ai_train/seal_bitnet.c compression/bitnet.c \
                        compression/entropy.c grammar/layout_flex.c graphics_physics/ntc.c \
                        graphics_physics/pino.c graphics_physics/sdf.c security/sha3.c security/mfotl_media.c
@@ -40,7 +41,7 @@ V4_SRC   := core/vinext_v4_tool.c core/egraph.c core/smt.c core/type_effects.c \
             security/sha3.c security/pq_sig.c ai_train/hdc.c ai_train/hdc_memory.c \
             targets/proofgrid.c targets/proofgrid_shards.c targets/vn_transpile.c
 
-OMEGA_SRC := core/vinext_omega_tool.c core/dgm_archive.c core/mem_defrag.c core/egraph.c core/smt.c \
+OMEGA_SRC := core/vinext_omega_tool.c core/dgm_archive.c core/mem_defrag.c core/omni_num.c core/soma_interoception.c core/egraph.c core/smt.c \
              ai_train/seal_bitnet.c ai_train/kolmogorov_pager.c ai_train/hdc.c ai_train/hdc_memory.c \
              compression/bitnet.c compression/entropy.c compression/tensor_net.c compression/spec_moe.c \
              grammar/layout_flex.c graphics_physics/holo_engine.c graphics_physics/ntc.c \
@@ -108,7 +109,7 @@ $(BUILD)/test_evla_resume: tests/test_evla_resume.c $(EVLA_TEST_SRC) | $(BUILD)
 $(BUILD)/soph_host: targets/soph_host.c core/soph_active.c core/soph_snapshot.c ai_train/hdc_snapshot.c security/sha3.c core/soph_active.h core/soph_snapshot.h ai_train/hdc_memory.h | $(BUILD)
 	$(CC) $(CFLAGS) $(filter %.c,$^) -o $@
 
-$(BUILD)/evolve_engine: core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c core/evolve_isa.h core/evolve_engine.h core/world_sim.h core/aeon_mspd.h security/aeon_conformance.h | $(BUILD)
+$(BUILD)/evolve_engine: core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c core/dgm_archive.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c core/evolve_isa.h core/evolve_engine.h core/world_sim.h core/aeon_mspd.h security/aeon_conformance.h | $(BUILD)
 	$(CC) $(CFLAGS) $(filter %.c,$^) -lm -o $@
 
 $(BUILD)/proofgrid_node: $(PG_SRC) targets/proofgrid_proto.h core/evolve_isa.h core/world_sim.h security/security.h security/artifact_verify.h | $(BUILD)
@@ -197,6 +198,14 @@ test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemet
 	./$(BUILD)/test_soph_active
 	bash tests/verify_bootstrap.sh
 	./$(BUILD)/test_core
+	$(CC) $(CFLAGS) tests/test_omni_num.c core/omni_num.c ai_train/hdc.c security/mfotl_media.c -o $(BUILD)/test_omni_num
+	./$(BUILD)/test_omni_num
+	$(CC) $(CFLAGS) tests/test_omni_lexicon.c ai_train/omni_lexicon.c core/omni_num.c core/egraph.c core/smt.c ai_train/hdc.c ai_train/hdc_memory.c security/sha3.c security/pq_sig.c security/mfotl_media.c -lm -o $(BUILD)/test_omni_lexicon
+	./$(BUILD)/test_omni_lexicon
+	$(CC) $(CFLAGS) tests/test_dgm_dei.c core/dgm_archive.c ai_train/hdc.c ai_train/hdc_memory.c security/sha3.c -lm -o $(BUILD)/test_dgm_dei
+	./$(BUILD)/test_dgm_dei
+	$(CC) $(CFLAGS) tests/test_soma_synesthesia.c ai_train/synesthesia_hdc.c core/soma_interoception.c graphics_physics/sdf.c graphics_physics/pino.c graphics_physics/liquid_gpu.c targets/embodied_vla.c targets/evla_snapshot.c targets/proofgrid.c targets/proofgrid_shards.c targets/transcendent_hw.c ai_train/hdc.c ai_train/hdc_snapshot.c compression/bitnet.c compression/entropy.c compression/spec_moe.c compression/tensor_net.c security/sha3.c security/pq_sig.c -lm -o $(BUILD)/test_soma_synesthesia
+	./$(BUILD)/test_soma_synesthesia
 	./$(BUILD)/evolve_engine --fast --fuzz 600 --standalone 40 --seed 1337 \
 		--compiler $(BUILD)/genesis_compiler --ref-compiler $(BUILD)/genesis_stage0 \
 		--regress-dir tests/regressions --fuzz-report $(BUILD)/fuzz_report.json \
@@ -280,7 +289,11 @@ asan: | $(BUILD)
 	$(CC) $(ASAN) -pthread $(TGT_LIB) security/sha3.c security/pq_sig.c targets/test_targets.c -lm -o $(BUILD)/tt_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tt_asan
 	$(CC) $(ASAN) -pthread tests/test_v2_stack.c $(V2_LIB) graphics_physics/sdf.c graphics_physics/sdf_wasm.c -lm -ldl -o $(BUILD)/tv2_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tv2_asan
 	$(CC) $(ASAN) -pthread tests/test_phantom_reality.c $(PHANTOM_SRC) -lm -ldl -o $(BUILD)/tphantom_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/tphantom_asan
-	$(CC) $(ASAN) core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c -lm -o $(BUILD)/ev_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ev_asan --fast --fuzz 100 --standalone 10 --seed 99 --compiler $(BUILD)/s1_asan --ref-compiler $(BUILD)/genesis_stage0_asan --out $(BUILD)/ev_asan.json
+	$(CC) $(ASAN) core/cache_blake3.c core/egraph.c core/smt.c core/diff_fuzz.c core/evolve_engine.c core/dgm_archive.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/seal_bitnet.c compression/bitnet.c security/sha3.c -lm -o $(BUILD)/ev_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ev_asan --fast --fuzz 100 --standalone 10 --seed 99 --compiler $(BUILD)/s1_asan --ref-compiler $(BUILD)/genesis_stage0_asan --out $(BUILD)/ev_asan.json
+	$(CC) $(ASAN) tests/test_omni_num.c core/omni_num.c ai_train/hdc.c security/mfotl_media.c -o $(BUILD)/test_omni_num_asan && UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/test_omni_num_asan
+	$(CC) $(ASAN) tests/test_omni_lexicon.c ai_train/omni_lexicon.c core/omni_num.c core/egraph.c core/smt.c ai_train/hdc.c ai_train/hdc_memory.c security/sha3.c security/pq_sig.c security/mfotl_media.c -lm -o $(BUILD)/test_omni_lexicon_asan && UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/test_omni_lexicon_asan
+	$(CC) $(ASAN) tests/test_dgm_dei.c core/dgm_archive.c ai_train/hdc.c ai_train/hdc_memory.c security/sha3.c -lm -o $(BUILD)/test_dgm_dei_asan && UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/test_dgm_dei_asan
+	$(CC) $(ASAN) tests/test_soma_synesthesia.c ai_train/synesthesia_hdc.c core/soma_interoception.c graphics_physics/sdf.c graphics_physics/pino.c graphics_physics/liquid_gpu.c targets/embodied_vla.c targets/evla_snapshot.c targets/proofgrid.c targets/proofgrid_shards.c targets/transcendent_hw.c ai_train/hdc.c ai_train/hdc_snapshot.c compression/bitnet.c compression/entropy.c compression/spec_moe.c compression/tensor_net.c security/sha3.c security/pq_sig.c -lm -o $(BUILD)/test_soma_synesthesia_asan && UBSAN_OPTIONS=halt_on_error=1 ./$(BUILD)/test_soma_synesthesia_asan
 	$(CC) $(ASAN) -pthread $(V4_SRC) -lm -ldl -o $(BUILD)/v4_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/v4_asan selftest
 	$(CC) $(ASAN) -pthread $(OMEGA_SRC) -lm -o $(BUILD)/omega_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/omega_asan selftest
 	$(CC) $(ASAN) -pthread $(V8_SRC) -lm -o $(BUILD)/v8_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/v8_asan selftest

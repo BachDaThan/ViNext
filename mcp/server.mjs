@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// INFINITE-GENESIS / ViNext v6.0 Omega — Native Model Context Protocol (MCP) Server
+// INFINITE-GENESIS / ViNext v9.0 OMNI-SYNTHESIS — Native Model Context Protocol (MCP) Server
 // Transport: stdio JSON-RPC 2.0 (zero external npm dependencies)
-// Tools (20): 6 core + 6 v4.0 AI-native + 4 v5.0 CSEL + 4 v6.0 Omega
+// Tools (27): 6 core + 6 v4.0 AI-native + 4 v5.0 CSEL + 4 v6.0 Omega + 4 v8.0 + 3 v9.0 OMNI
 // (asynchronous frontier distillation, meta-objective telemetry, omega status).
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -169,6 +169,197 @@ export function autoRepairVinext(source, cc) {
     st = tryCompile(cur);
   }
   return { repaired: st.ok && fixes.length > 0, ok: st.ok, fixes, source: cur, error: st.err.trim().slice(0, 400) };
+}
+
+/* ---------------------------------------------------------------------------
+ * ViNext v9.0 OMNI-SYNTHESIS — OMNI-BRIDGE additions.
+ * ------------------------------------------------------------------------ */
+
+// NUM-3 codec (JS port of core/omni_num.c): [D].[CCC].[SSS].[PPP].[KK]
+const VO_D = [
+  [0,1,2,3,4,5,6,7,8,9],[1,2,3,4,0,6,7,8,9,5],[2,3,4,0,1,7,8,9,5,6],
+  [3,4,0,1,2,8,9,5,6,7],[4,0,1,2,3,9,5,6,7,8],[5,9,8,7,6,0,4,3,2,1],
+  [6,5,9,8,7,1,0,4,3,2],[7,6,5,9,8,2,1,0,4,3],[8,7,6,5,9,3,2,1,0,4],
+  [9,8,7,6,5,4,3,2,1,0],
+];
+const VO_P = [
+  [0,1,2,3,4,5,6,7,8,9],[1,5,7,6,2,8,3,0,9,4],[5,8,0,3,7,9,6,1,4,2],
+  [8,9,1,6,0,4,3,5,2,7],[9,4,5,3,1,2,6,8,7,0],[4,2,8,6,5,7,3,9,0,1],
+  [2,7,9,3,8,0,6,4,1,5],[7,0,4,6,9,1,3,2,5,8],
+];
+const VO_INV = [0,4,3,2,1,5,6,7,8,9];
+
+export function verhoeffValidate(digits) {
+  // right-index formulation (validate): r = n-1-i
+  let c = 0;
+  const n = digits.length;
+  for (let i = 0; i < n; i++) {
+    const r = n - 1 - i;
+    c = VO_D[c][VO_P[r % 8][digits[i]]];
+  }
+  return VO_INV[c] === 0;
+}
+
+export function verhoeffCompute(digits) {
+  // append-digit formulation: pidx = (n-i) % 8 over message digits left-to-right
+  let c = 0;
+  const n = digits.length;
+  for (let i = 0; i < n; i++) {
+    const pidx = ((n - i) % 8 + 8) % 8;
+    c = VO_D[c][VO_P[pidx][digits[i]]];
+  }
+  return VO_INV[c];
+}
+
+export function num3Encode({ domain, concept, structure, param }) {
+  const d = Number(domain), c = Number(concept), s = Number(structure), p = Number(param);
+  if (!Number.isInteger(d) || d < 0 || d > 15) throw new Error('domain 0..15');
+  for (const [v, hi, name] of [[c, 999, 'concept'], [s, 999, 'structure'], [p, 999, 'param']]) {
+    if (!Number.isInteger(v) || v < 0 || v > hi) throw new Error(`${name} 0..${hi}`);
+  }
+  const digits = [
+    ...String(d).split('').map(Number),
+    ...String(c).padStart(3, '0').split('').map(Number),
+    ...String(s).padStart(3, '0').split('').map(Number),
+    ...String(p).padStart(3, '0').split('').map(Number),
+  ];
+  const c1 = verhoeffCompute(digits);
+  const c2 = verhoeffCompute([...digits, c1]);
+  return `${d}.${String(c).padStart(3, '0')}.${String(s).padStart(3, '0')}.${String(p).padStart(3, '0')}.${c1}${c2}`;
+}
+
+export function num3Decode(wire) {
+  const m = String(wire || '').trim().match(/^(\d{1,2})\.(\d{3})\.(\d{3})\.(\d{3})\.(\d{2})$/);
+  if (!m) return { ok: false, error: 'malformed' };
+  const digits = [m[1], m[2], m[3], m[4]].join('').split('').map(Number);
+  const kk = m[5].split('').map(Number);
+  const c1 = verhoeffCompute(digits);
+  const c2 = verhoeffCompute([...digits, c1]);
+  if (kk[0] !== c1 || kk[1] !== c2) return { ok: false, error: 'verhoeff-mismatch' };
+  const domain = Number(m[1]);
+  if (domain > 15) return { ok: false, error: 'domain-range' };
+  return {
+    ok: true, domain,
+    concept: Number(m[2]), structure: Number(m[3]), param: Number(m[4]),
+    checksum: m[5],
+    tokens_est: Math.max(1, Math.ceil((String(wire).length + 3) / 4)),
+  };
+}
+
+// 4-tier hyper_router cost model (T0 ZTA 0-token / T1 handle / T2 HDC tunnel / T3 creative)
+export function num3Route({ text = '', code = null }) {
+  if (code) {
+    const d = num3Decode(code);
+    if (!d.ok) return { tier: -1, reason: d.error };
+    return { tier: 1, code: d, tokens: d.tokens_est, zero_token: false };
+  }
+  const bytes = Buffer.byteLength(text, 'utf8');
+  if (bytes === 0) return { tier: 0, tokens: 0, zero_token: true, reason: 'empty' };
+  if (bytes < 224) return { tier: 1, tokens: Math.max(1, Math.ceil((bytes + 3) / 4)), zero_token: false };
+  return { tier: 2, tokens: Math.ceil(bytes / 4), zero_token: false, reason: 'hdc-tunnel' };
+}
+
+// Minimal TOON (Token-Oriented Object Notation) encoder — flat records +
+// nested objects/arrays subset used by our tool payloads.
+export function toonEncode(value, depth = 0) {
+  const pad = '  '.repeat(depth);
+  if (value === null || value === undefined) return 'null';
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (typeof value === 'string') {
+    return /^[A-Za-z0-9_./:\- ]{1,60}$/.test(value) && !value.includes('  ')
+      ? value : JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) return '[]';
+    const flat = value.every((v) => v !== null && typeof v === 'object' && !Array.isArray(v));
+    if (flat) {
+      const keys = [...new Set(value.flatMap((v) => Object.keys(v)))];
+      const head = `${pad}[${keys.join('|')}]`;
+      const rows = value.map((v) => `${pad}${keys.map((k) => toonEncode(v[k], 0)).join('|')}`);
+      return [head, ...rows].join('\n');
+    }
+    return [`${pad}[`, ...value.map((v) => toonEncode(v, depth + 1)), `${pad}]`].join('\n');
+  }
+  const entries = Object.entries(value);
+  if (entries.length === 0) return '{}';
+  return [`${pad}{`,
+    ...entries.map(([k, v]) => `${pad}  ${k}: ${toonEncode(v, depth + 1)}`),
+    `${pad}}`].join('\n');
+}
+
+// Kolmogorov-HDC session history: each entry becomes a 2048-bit token-simhash
+// (locality-sensitive: shared tokens XOR the same 64-bit slab, so nearby
+// transcripts land near each other in hamming space — a plain SHA of the raw
+// text would destroy that similarity). Top-3 retrieval by normalized hamming
+// distance plus a description-length estimate (shared-prefix compression).
+const HISTORY_LIMIT = 64;
+const HISTORY = [];
+
+const U64 = 0xffffffffffffffffn;
+function mix64(x) {
+  x &= U64;
+  x = ((x ^ (x >> 30n)) * 0xbf58476d1ce4e5b9n) & U64;
+  x = ((x ^ (x >> 27n)) * 0x94d049bb133111ebn) & U64;
+  return (x ^ (x >> 31n)) & U64;
+}
+
+export function historyHdc(text) {
+  const words = new Array(32).fill(0n);
+  const tokens = String(text).toLowerCase().split(/[^a-z0-9_]+/).filter(Boolean);
+  for (const tok of tokens) {
+    let h = 0xcbf29ce484222325n & U64;
+    for (const ch of tok) { h ^= BigInt(ch.codePointAt(0)); h = mix64(h); }
+    const s1 = Number(h % 32n);
+    const s2 = Number((h >> 11n) % 32n);
+    words[s1] ^= mix64(h);
+    words[s2] ^= mix64(h ^ 0x9e3779b97f4a7c15n);
+  }
+  return words;
+}
+
+function hdcHamming(a, b) {
+  let d = 0;
+  for (let i = 0; i < 32; i++) {
+    let x = a[i] ^ b[i];
+    while (x) { x &= x - 1n; d++; }
+  }
+  return d;
+}
+
+export function historyTop3(query) {
+  const q = historyHdc(query);
+  const scored = HISTORY.map((e, idx) => ({
+    idx,
+    hamming: hdcHamming(q, e.hdc),
+    text: e.text.length > 80 ? e.text.slice(0, 77) + '...' : e.text,
+  })).sort((a, b) => a.hamming - b.hamming).slice(0, 3);
+  for (const s of scored) s.similarity = Number((1 - s.hamming / 2048).toFixed(4));
+  // Kolmogorov-style description length: bytes saved by reusing the longest
+  // shared prefix with any history entry (a trivial compressor's estimate).
+  let prefixBest = 0;
+  for (const e of HISTORY) {
+    let i = 0;
+    const a = Buffer.from(query), b = Buffer.from(e.text);
+    while (i < a.length && i < b.length && a[i] === b[i]) i++;
+    if (i > prefixBest) prefixBest = i;
+  }
+  const rawBits = Buffer.byteLength(query) * 8;
+  return {
+    top3: scored,
+    history_size: HISTORY.length,
+    kolmogorov: {
+      raw_bits: rawBits,
+      shared_prefix_bytes: prefixBest,
+      kl_upper_bits: Math.max(8, rawBits - prefixBest * 8),
+      note: 'prefix-compressor upper bound on program length; HDC hamming is the behavioral distance',
+    },
+  };
+}
+
+export function historyRecord(text) {
+  if (!text) return;
+  HISTORY.push({ text: String(text), hdc: historyHdc(text) });
+  while (HISTORY.length > HISTORY_LIMIT) HISTORY.shift();
 }
 
 const TOOLS = [
@@ -372,7 +563,95 @@ const TOOLS = [
       required: ['mode'],
     },
   },
+  {
+    name: 'vinext_num_pipe',
+    description: 'NUM-3 wire codec + 4-tier hyper_router: encode/decode [D].[CCC].[SSS].[PPP].[KK] with chained Verhoeff checksums, or cost-route free text through T0 (ZTA, 0 tokens) / T1 (handle) / T2 (HDC tunnel) / T3 (creative).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['encode', 'decode', 'route'], description: 'encode: fields->wire; decode: wire->fields; route: text->tier+token cost' },
+        domain: { type: 'integer', minimum: 0, maximum: 15 },
+        concept: { type: 'integer', minimum: 0, maximum: 999 },
+        structure: { type: 'integer', minimum: 0, maximum: 999 },
+        param: { type: 'integer', minimum: 0, maximum: 999 },
+        code: { type: 'string', description: 'NUM-3 wire for mode=decode (and preferred input for mode=route)' },
+        text: { type: 'string', description: 'Free text for mode=route' },
+      },
+      required: ['mode'],
+    },
+  },
+  {
+    name: 'vinext_history_top3',
+    description: 'Kolmogorov-HDC session history: record a transcript line and retrieve the Top-3 most similar past entries by 2048-bit HDC hamming distance, with a prefix-compressor description-length estimate.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Text to record and/or retrieve against' },
+        record_only: { type: 'boolean', description: 'Store without retrieving' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'vinext_soma_pulse',
+    description: 'SOMA-PULSE interoception wire: encode/decode S.TTT.EEE.HHH.PPP.FFF.BBB.D (10 kHz body-state vector, mod-10 checksum, fail-closed).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['encode', 'decode'] },
+        soph: { type: 'integer', minimum: 0, maximum: 3 },
+        temp_centi: { type: 'integer', description: 'body temperature degC * 100' },
+        energy_permille: { type: 'integer', minimum: 0, maximum: 999 },
+        heart_bpm: { type: 'integer', minimum: 0, maximum: 999 },
+        pressure_mmhg: { type: 'integer', minimum: 0, maximum: 999 },
+        frag_permille: { type: 'integer', minimum: 0, maximum: 999 },
+        battery_permille: { type: 'integer', minimum: 0, maximum: 999 },
+        free_energy: { type: 'integer' },
+        wire: { type: 'string', description: 'Pulse wire for mode=decode' },
+      },
+      required: ['mode'],
+    },
+  },
 ];
+
+export function somaPulseEncode(args) {
+  const clamp16 = (v, hi) => Math.max(0, Math.min(hi, Number(v) || 0));
+  const soph = clamp16(args.soph, 3);
+  const ttt = Math.max(0, Math.min(999, Math.round((Number(args.temp_centi) || 0) / 10) + 500));
+  const fields = [
+    soph,
+    ttt,
+    clamp16(args.energy_permille, 999),
+    clamp16(args.heart_bpm, 999),
+    clamp16(args.pressure_mmhg, 999),
+    clamp16(args.frag_permille, 999),
+    clamp16(args.battery_permille, 999),
+  ];
+  let sum = 0;
+  for (const f of fields) for (const ch of String(f)) sum += Number(ch);
+  const ck = sum % 10;
+  const wire = `${fields[0]}.${fields.slice(1).map((f) => String(f).padStart(3, '0')).join('.')}.${ck}`;
+  return { ok: true, wire, free_energy: Number(args.free_energy) || 0 };
+}
+
+export function somaPulseDecodeWire(wire) {
+  const m = String(wire || '').match(/^(\d)\.(\d{3})\.(\d{3})\.(\d{3})\.(\d{3})\.(\d{3})\.(\d{3})\.(\d)$/);
+  if (!m) return { ok: false, error: 'malformed' };
+  const vals = m.slice(1, 8).map(Number);
+  if (vals[0] > 3) return { ok: false, error: 'soph-range' };
+  let sum = 0;
+  for (const f of vals) for (const ch of String(f)) sum += Number(ch);
+  if (sum % 10 !== Number(m[8])) return { ok: false, error: 'checksum' };
+  return {
+    ok: true, soph: vals[0],
+    temp_centi: (vals[1] - 500) * 10,
+    energy_permille: vals[2], heart_bpm: vals[3], pressure_mmhg: vals[4],
+    frag_permille: vals[5], battery_permille: vals[6],
+  };
+}
+
+export function mcpToolsList() { return TOOLS; }
+export function mcpResourcesList() { return RESOURCES; }
 
 const RESOURCES = [
   { uri: 'genesis://llms.txt', name: 'llms.txt', mimeType: 'text/markdown', file: path.join(ROOT, 'llms.txt') },
@@ -385,7 +664,19 @@ const RESOURCES = [
   { uri: 'genesis://dsl_registry.json', name: 'dsl_registry.json', mimeType: 'application/json', file: path.join(ROOT, 'grammar', 'dsl_registry.json') },
   { uri: 'genesis://meta_objective.json', name: 'meta_objective.json', mimeType: 'application/json', file: path.join(ROOT, 'build', 'utility_telemetry.json') },
   { uri: 'genesis://frontier_queue.json', name: 'frontier_queue.json', mimeType: 'application/json', file: path.join(ROOT, 'build', 'frontier_queue.json') },
+  // v9.0 MCP Apps: ui:// resources rendered by the host's app surface
+  { uri: 'ui://vinext/console', name: 'ViNext Console (MCP App)', mimeType: 'text/html', file: path.join(__dirname, 'ui', 'console.html') },
+  { uri: 'ui://vinext/soma-pulse', name: 'SOMA-PULSE Monitor (MCP App)', mimeType: 'text/html', file: path.join(__dirname, 'ui', 'soma_pulse.html') },
 ];
+
+// MCP Apps: tools whose results open a ui:// surface (host may ignore)
+const TOOL_UI = {
+  vinext_omega_status: 'ui://vinext/console',
+  vinext_os_status: 'ui://vinext/console',
+  vinext_history_top3: 'ui://vinext/console',
+  vinext_soma_pulse: 'ui://vinext/soma-pulse',
+  vinext_num_pipe: 'ui://vinext/console',
+};
 
 function safeRepoFile(rel) {
   const full = path.resolve(ROOT, String(rel || ''));
@@ -558,7 +849,7 @@ export function callTool(name, args = {}) {
         }
       }
     } catch { /* ignore */ }
-    const out = { version: '8.0.0-vinext', offline_default: true, count: Math.min(limit, problems.length), problems: problems.slice(0, limit) };
+    const out = { version: '9.0.0-vinext', offline_default: true, count: Math.min(limit, problems.length), problems: problems.slice(0, limit) };
     try {
       fs.mkdirSync(BIN_DIR, { recursive: true });
       fs.writeFileSync(path.join(BIN_DIR, 'frontier_queue.json'), JSON.stringify(out, null, 2) + '\n', 'utf8');
@@ -620,6 +911,33 @@ export function callTool(name, args = {}) {
     const sraw = execFileSync(omega, ['seal-distill', sealDb, rule, String(cls)], { encoding: 'utf8', timeout: 5000 }).trim();
     return JSON.stringify({ accepted: true, verified, check: checkDetail, problem_id: args.problem_id || null, seal: JSON.parse(sraw) });
   }
+  if (name === 'vinext_num_pipe') {
+    const mode = String(args.mode || 'route');
+    if (mode === 'encode') {
+      return JSON.stringify({ ok: true, code: num3Encode(args) });
+    }
+    if (mode === 'decode') {
+      return JSON.stringify(num3Decode(String(args.code || '')));
+    }
+    if (args.code) return JSON.stringify({ ok: true, ...num3Route({ code: args.code }) });
+    const r = num3Route({ text: String(args.text ?? '') });
+    return JSON.stringify({ ok: true, ...r, method: '4-tier hyper_router' });
+  }
+  if (name === 'vinext_history_top3') {
+    const query = String(args.query ?? '');
+    if (args.record_only === true) {
+      historyRecord(query);
+      return JSON.stringify({ ok: true, recorded: true, history_size: HISTORY.length });
+    }
+    const res = historyTop3(query);
+    historyRecord(query);
+    return JSON.stringify({ ok: true, ...res });
+  }
+  if (name === 'vinext_soma_pulse') {
+    const mode = String(args.mode || 'decode');
+    if (mode === 'encode') return JSON.stringify(somaPulseEncode(args));
+    return JSON.stringify(somaPulseDecodeWire(String(args.wire || '')));
+  }
   if (name === 'vinext_meta_objective') {
     return JSON.stringify(computeFitnessWeights(loadTelemetry()));
   }
@@ -627,8 +945,8 @@ export function callTool(name, args = {}) {
     const omega = path.join(BIN_DIR, 'vinext_omega');
     const v8 = path.join(BIN_DIR, 'vinext_v8');
     return JSON.stringify({
-      version: '8.0.0-vinext',
-      codename: 'Genesis-Reality',
+      version: '9.0.0-vinext',
+      codename: 'OMNI-SYNTHESIS',
       tools: TOOLS.length,
       resources: RESOURCES.length,
       omega_binary_ready: fs.existsSync(omega),
@@ -693,19 +1011,69 @@ function handle(msg) {
         result: {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: 'infinite-genesis-mcp', version: '8.0.0' },
+          serverInfo: { name: 'infinite-genesis-mcp', version: '9.0.0' },
+          instructions: 'ViNext v9.0 OMNI-SYNTHESIS. Stable prefix (tools, resources, instructions) is cache-pinned; request params._meta.toon=true for TOON-encoded list payloads; tool results carry structuredContent plus _meta["vinext/ui"] app hints (ui://vinext/...).',
+          _meta: { cacheControl: { type: 'persistent' } },
+        },
+      });
+    }
+    if (method === 'server/discover') {
+      // MCP 2026-07-28 discovery: full surface in one round trip
+      return send({
+        jsonrpc: '2.0', id,
+        result: {
+          serverInfo: { name: 'infinite-genesis-mcp', version: '9.0.0' },
+          protocolVersion: '2024-11-05',
+          discoverVersion: '2026-07-28',
+          capabilities: { tools: {}, resources: {} },
+          instructions: 'ViNext v9.0 OMNI-SYNTHESIS bridge (NUM-3 / SOMA-PULSE / OMNI-LEXICON / DEI gates).',
+          promptCache: {
+            pinnedMethods: ['initialize', 'server/discover', 'tools/list', 'resources/list'],
+            cacheControl: { type: 'persistent' },
+            rationale: 'static surfaces are byte-stable for the session; only tools/call results are dynamic',
+          },
+          toon: { supported: true, negotiate: 'params._meta.toon=true on tools/list / resources/list' },
+          apps: ['ui://vinext/console', 'ui://vinext/soma-pulse'],
+          tools: TOOLS.map((t) => ({ name: t.name, description: t.description })),
+          resources: RESOURCES.map(({ uri, name, mimeType }) => ({ uri, name, mimeType })),
+          _meta: { cacheControl: { type: 'persistent' } },
         },
       });
     }
     if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
-    if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
+    if (method === 'tools/list') {
+      const result = {
+        tools: TOOLS,
+        _meta: { cacheControl: { type: 'persistent' }, pinned: true },
+      };
+      if (params?._meta?.toon === true) result.toon = toonEncode(TOOLS);
+      return send({ jsonrpc: '2.0', id, result });
+    }
     if (method === 'tools/call') {
       recordUtilityEvent(params?.name);
       const text = callTool(params?.name, params?.arguments);
-      return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }] } });
+      const result = { content: [{ type: 'text', text }] };
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          result.structuredContent = parsed;
+          if (params?._meta?.toon === true) result.toon = toonEncode(parsed);
+        }
+      } catch { /* non-JSON tool output stays text-only */ }
+      const ui = TOOL_UI[params?.name];
+      const meta = {};
+      if (ui) meta['vinext/ui'] = ui;
+      if (params?._meta?.toon === true) meta.toon = true;
+      if (Object.keys(meta).length) result._meta = meta;
+      return send({ jsonrpc: '2.0', id, result });
     }
     if (method === 'resources/list') {
-      return send({ jsonrpc: '2.0', id, result: { resources: RESOURCES.map(({ uri, name, mimeType }) => ({ uri, name, mimeType })) } });
+      const result = {
+        resources: RESOURCES.map(({ uri, name, mimeType }) => ({ uri, name, mimeType })),
+        _meta: { cacheControl: { type: 'persistent' }, pinned: true },
+      };
+      if (params?._meta?.toon === true) result.toon = toonEncode(result.resources);
+      return send({ jsonrpc: '2.0', id, result });
     }
     if (method === 'resources/read') {
       const r = RESOURCES.find((x) => x.uri === params?.uri);

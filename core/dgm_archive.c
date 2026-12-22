@@ -282,7 +282,12 @@ int32_t dgm_step(dgm_archive_t *ar, dgm_eval_fn eval_fn, void *ctx, const char *
     dgm_genome_hash(pid, &child.genome, child.genome_sha3);
 
     int rc = eval_fn(&child.genome, child.mutation_desc, &child.eval, ctx);
-    if (rc == 0 && child.eval.hard_failures == 0 && child.eval.crc_ub <= ar->crc_limit) {
+    /* v9.0 ERR_LAZY_SOLUTION: a near-zero novelty candidate is a lazy
+     * re-derivation of an already-known behavior even when its fitness
+     * looks fine — refuse admission and count it separately. */
+    int lazy = (child.eval.novelty < DGM_NOVELTY_FLOOR);
+    if (rc == 0 && !lazy &&
+        child.eval.hard_failures == 0 && child.eval.crc_ub <= ar->crc_limit) {
         child.accepted = 1;
         ar->accepted_count++;
         ar->nodes[pid].children++;
@@ -292,6 +297,7 @@ int32_t dgm_step(dgm_archive_t *ar, dgm_eval_fn eval_fn, void *ctx, const char *
     } else {
         child.accepted = 0;
         ar->rejected_count++;
+        if (lazy) ar->lazy_rejected++;
     }
     ar->nodes[ar->count++] = child;
     (void)dgm_persist_node(ar, &child);
@@ -395,9 +401,178 @@ size_t dgm_to_json(const dgm_archive_t *ar, char *out, size_t cap) {
     int n = snprintf(out, cap,
                      "{\"nodes\":%d,\"accepted\":%d,\"rejected\":%d,\"best_id\":%d,"
                      "\"best_fitness\":%.5f,\"best_mutation\":\"%.64s\","
-                     "\"max_depth\":%d,\"leaves\":%d,\"non_greedy_wins\":%d}",
+                     "\"max_depth\":%d,\"leaves\":%d,\"non_greedy_wins\":%d,"
+                     "\"lazy_rejected\":%d}",
                      ar->count, ar->accepted_count, ar->rejected_count, ar->best_id,
-                     bf, bm, md, lv, ng);
+                     bf, bm, md, lv, ng, ar->lazy_rejected);
     if (n < 0) return 0;
     return (size_t)n >= cap ? cap - 1 : (size_t)n;
+}
+
+/* ---------------------------------------------------------------------------
+ * v9.0 Pillar 4 — Quality-Diversity core (DEI, QD-Score, ERR_LAZY gate)
+ * ------------------------------------------------------------------------ */
+
+void dgm_qd_init(dgm_qd_t *q) {
+    if (!q) return;
+    memset(q, 0, sizeof(*q));
+}
+
+static uint64_t qd_mix64(uint64_t x) {
+    x += 0x9e3779b97f4a7c15ULL;
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+    return x ^ (x >> 31);
+}
+
+void dgm_behavior_signature(const double *features, int nfeat, hdc_vec_t *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    if (!features || nfeat <= 0) return;
+    if (nfeat > 32) nfeat = 32;
+    /* Independent per-feature hash (no chain): the hamming distance between
+     * two signatures is ~32 * (number of features that quantize differently),
+     * a graded, order-fair behavioral metric. */
+    const uint64_t base = 0x9e3779b97f4a7c15ULL ^ (uint64_t)nfeat;
+    for (int i = 0; i < nfeat; i++) {
+        double q = floor(features[i] * 64.0);          /* 1/64 fixed point */
+        int64_t qi = (int64_t)(q < -1e15 ? -1e15 : (q > 1e15 ? 1e15 : q));
+        uint64_t h = qd_mix64(base ^ (uint64_t)qi * 0x9e3779b97f4a7c15ULL ^
+                              ((uint64_t)(unsigned)i << 32));
+        for (int b = 0; b < 64; b++) {
+            if ((h >> b) & 1u) {
+                unsigned bit = (unsigned)((i * 64 + b) & 2047);
+                out->w[bit >> 6] ^= 1ULL << (bit & 63u);
+            }
+        }
+    }
+}
+
+static float beh_dist(const hdc_vec_t *a, const hdc_vec_t *b) {
+    return (float)hdc_hamming(a, b);
+}
+
+float dgm_novelty_knn(const dgm_qd_t *q, const hdc_vec_t *beh, int k) {
+    if (!q || !beh || q->n <= 0) return 0.0f;
+    if (k < 1) k = 1;
+    if (k > q->n) k = q->n;
+    /* partial selection: keep the k smallest distances */
+    float best[8];
+    int nb = 0;
+    for (int i = 0; i < q->n; i++) {
+        float d = beh_dist(&q->beh[i], beh);
+        if (nb < k) {
+            best[nb++] = d;
+            for (int j = nb - 1; j > 0 && best[j] < best[j - 1]; j--) {
+                float t = best[j]; best[j] = best[j - 1]; best[j - 1] = t;
+            }
+        } else if (d < best[k - 1]) {
+            best[k - 1] = d;
+            for (int j = k - 1; j > 0 && best[j] < best[j - 1]; j--) {
+                float t = best[j]; best[j] = best[j - 1]; best[j - 1] = t;
+            }
+        }
+    }
+    float sum = 0.0f;
+    for (int j = 0; j < nb; j++) sum += best[j];
+    return sum / (float)nb / 2048.0f; /* normalized to [0,1] */
+}
+
+float dgm_qd_score(const dgm_qd_t *q) {
+    if (!q || q->n <= 0) return 0.0f;
+    if (q->n == 1) return 1.0f; /* lone entry: fully unique behavior */
+    float total = 0.0f;
+    int k = q->n - 1 < DGM_KNN_K ? q->n - 1 : DGM_KNN_K;
+    for (int i = 0; i < q->n; i++) {
+        /* quality of entry i = mean distance to its k nearest neighbors:
+         * duplicates collapse to 0, spread-out behaviors score high. */
+        float best[8];
+        int nb = 0;
+        for (int j = 0; j < q->n; j++) {
+            if (i == j) continue;
+            float d = beh_dist(&q->beh[i], &q->beh[j]);
+            if (nb < k) {
+                best[nb++] = d;
+                for (int m = nb - 1; m > 0 && best[m] < best[m - 1]; m--) {
+                    float t = best[m]; best[m] = best[m - 1]; best[m - 1] = t;
+                }
+            } else if (d < best[k - 1]) {
+                best[k - 1] = d;
+                for (int m = k - 1; m > 0 && best[m] < best[m - 1]; m--) {
+                    float t = best[m]; best[m] = best[m - 1]; best[m - 1] = t;
+                }
+            }
+        }
+        float sum = 0.0f;
+        for (int m = 0; m < nb; m++) sum += best[m];
+        total += (nb > 0) ? (sum / (float)nb) / 2048.0f : 1.0f;
+    }
+    return total;
+}
+
+float dgm_dei(const dgm_qd_t *q) {
+    if (!q || q->n <= 0) return 0.0f;
+    double pair = 0.0;
+    int64_t pairs = 0;
+    for (int i = 0; i < q->n; i++) {
+        for (int j = i + 1; j < q->n; j++) {
+            pair += beh_dist(&q->beh[i], &q->beh[j]) / 2048.0;
+            pairs++;
+        }
+    }
+    double beh_div = pairs > 0 ? pair / (double)pairs : 0.0;
+    double cover = 0.0;
+    if (q->accepted_edge_union) {
+        cover = (double)__builtin_popcount(q->accepted_edge_union) /
+                (double)DGM_EDGE_CLASSES;
+    }
+    double dei = 0.5 * beh_div + 0.5 * cover;
+    if (dei < 0.0) dei = 0.0;
+    if (dei > 1.0) dei = 1.0;
+    return (float)dei;
+}
+
+static int beh_is_zero(const hdc_vec_t *b) {
+    for (int i = 0; i < HDC_WORDS; i++) if (b->w[i]) return 0;
+    return 1;
+}
+
+int dgm_step_dei(dgm_qd_t *q, const hdc_vec_t *beh, uint32_t edge_mask,
+                 uint32_t required_edges, const char *label,
+                 float *novelty_out, float *qd_out, float *dei_out) {
+    (void)label;
+    if (!q || !beh) return DGM_REJECT_TRIVIAL;
+    float nov = (q->n > 0) ? dgm_novelty_knn(q, beh, DGM_KNN_K) : 1.0f;
+    int adds_edge = (edge_mask & ~q->accepted_edge_union) != 0;
+    int reason = DGM_OK;
+
+    if (edge_mask == 0 || beh_is_zero(beh)) {
+        q->rej_trivial++;
+        reason = DGM_REJECT_TRIVIAL;
+    } else if ((edge_mask & required_edges) != required_edges) {
+        q->rej_edges++;
+        reason = DGM_REJECT_EDGES;
+    } else if (q->n > 0 && nov < DGM_NOVELTY_FLOOR && !adds_edge) {
+        /* Lazy duplicate: behaviorally indistinguishable from the k nearest
+         * AND contributes no new edge class — neither novelty nor a
+         * stepping-stone coverage gain. */
+        q->rej_novelty++;
+        reason = DGM_REJECT_NOVELTY;
+    } else if (q->n >= DGM_QD_MAX) {
+        q->rej_full++;
+        reason = DGM_REJECT_FULL;
+    }
+
+    if (reason == DGM_OK) {
+        q->beh[q->n] = *beh;
+        q->edge[q->n] = edge_mask;
+        q->novelty[q->n] = nov;
+        q->n++;
+        q->accepted_edge_union |= edge_mask;
+    }
+
+    if (novelty_out) *novelty_out = nov;
+    if (qd_out) *qd_out = dgm_qd_score(q);
+    if (dei_out) *dei_out = dgm_dei(q);
+    return reason;
 }

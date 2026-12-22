@@ -1169,3 +1169,58 @@ JNIEXPORT jint JNICALL Java_ai_vinext_ViNextBridge_nativeVerifyArtifact(
     free(bytes);
     return ok;
 }
+
+/* ---------------------------------------------------------------------------
+ * v9.0 OMNI-BRIDGE: clipboard / notification NUM-3 + SOMA-PULSE decode.
+ * Returns a JSON descriptor, or null when the input is neither wire format.
+ * {"kind":"num3","domain":..,"concept":..,"structure":..,"param":..,
+ *  "tokens_est":..,"tier":..} | {"kind":"soma",...fields...} | null
+ * ------------------------------------------------------------------------ */
+static jstring ph_clip_to_jstring(JNIEnv *env, const char *text, int notification) {
+    ph_clip_info_t info;
+    int rc = notification ? ph_notification_decode(text, &info)
+                          : ph_clipboard_decode(text, &info);
+    if (rc != 0) return NULL;
+    char out[512];
+    int n;
+    if (info.kind == PH_CLIP_NUM3) {
+        n = snprintf(out, sizeof(out),
+                     "{\"kind\":\"num3\",\"domain\":%d,\"concept\":%d,"
+                     "\"structure\":%d,\"param\":%d,\"tokens_est\":%llu,\"tier\":%d}",
+                     info.domain, info.concept, info.structure, info.param,
+                     (unsigned long long)info.tokens_est, info.tier);
+    } else if (info.kind == PH_CLIP_SOMA) {
+        n = snprintf(out, sizeof(out),
+                     "{\"kind\":\"soma\",\"soph\":%d,\"temp_centi\":%d,"
+                     "\"energy_permille\":%d,\"heart_bpm\":%d,\"pressure_mmhg\":%d,"
+                     "\"frag_permille\":%d,\"battery_permille\":%d}",
+                     info.soph, info.temp_centi, info.energy_permille, info.heart_bpm,
+                     info.pressure_mmhg, info.frag_permille, info.battery_permille);
+    } else {
+        return NULL;
+    }
+    if (n < 0 || (size_t)n >= sizeof(out)) return NULL;
+    return (*env)->NewStringUTF(env, out);
+}
+
+JNIEXPORT jstring JNICALL
+Java_ai_vinext_ViNextBridge_nativeDecodeClipboard(JNIEnv *env, jclass cls, jstring jtext) {
+    (void)cls;
+    if (!jtext) return NULL;
+    const char *text = (*env)->GetStringUTFChars(env, jtext, NULL);
+    if (!text) return NULL;
+    jstring out = ph_clip_to_jstring(env, text, 0);
+    (*env)->ReleaseStringUTFChars(env, jtext, text);
+    return out;
+}
+
+JNIEXPORT jstring JNICALL
+Java_ai_vinext_ViNextBridge_nativeDecodeNotification(JNIEnv *env, jclass cls, jstring jtext) {
+    (void)cls;
+    if (!jtext) return NULL;
+    const char *text = (*env)->GetStringUTFChars(env, jtext, NULL);
+    if (!text) return NULL;
+    jstring out = ph_clip_to_jstring(env, text, 1);
+    (*env)->ReleaseStringUTFChars(env, jtext, text);
+    return out;
+}

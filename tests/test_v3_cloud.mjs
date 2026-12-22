@@ -50,6 +50,8 @@ async function run() {
   assert.match(df, /proofgrid_node/, 'Dockerfile must build proofgrid_node');
   assert.match(df, /COPY --from=builder.*\/src\/core\/soar_gems\.json/, 'Dockerfile runtime copies core files from builder');
   assert.match(df, /COPY --from=builder.*\/src\/hf_space\/daemon\.mjs/, 'Dockerfile runtime copies daemon.mjs from builder');
+  assert.match(df, /COPY --from=builder.*\/src\/mcp/, 'Dockerfile runtime copies mcp/ bridge (daemon.mjs imports ../mcp/server.mjs)');
+  assert.match(df, /\/ctx\/mcp/, 'Dockerfile builder stage ships mcp/ from a full-repo context');
 
   const rm = fs.readFileSync(path.join(ROOT, 'hf_space/README.md'), 'utf8');
   const fmMatch = rm.match(/^---\n([\s\S]*?)\n---/);

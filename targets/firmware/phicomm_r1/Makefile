@@ -22,7 +22,8 @@ SRCS := r1_daemon.c r1_config.c r1_audio.c \
         ../../../ai_train/hdc.c ../../../ai_train/hdc_memory.c \
         ../../../ai_train/kolmogorov_pager.c ../../../ai_train/seal_bitnet.c \
         ../../../compression/bitnet.c ../../../compression/entropy.c \
-        ../../../core/mem_defrag.c ../../../grammar/layout_flex.c \
+        ../../../core/mem_defrag.c ../../../core/omni_num.c \
+        ../../../core/soma_interoception.c ../../../grammar/layout_flex.c \
         ../../../graphics_physics/ntc.c ../../../graphics_physics/pino.c \
         ../../../graphics_physics/sdf.c \
         ../../../security/mfotl_media.c ../../../security/sha3.c \

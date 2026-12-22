@@ -42,7 +42,7 @@ async function testPackaging() {
   await execFileAsync(path.join(BUILD, 'vinext_pack'), packArgs, { cwd: ROOT });
 
   const mf = JSON.parse(fs.readFileSync(path.join(DIST, 'build-manifest.json'), 'utf8'));
-  assert.equal(mf.version, '8.0.0-vinext');
+  assert.equal(mf.version, '9.0.0-vinext');
   assert.ok(mf.artifacts.length >= 4);
 
   /* 1a. APE polyglot binary */
@@ -67,7 +67,7 @@ async function testPackaging() {
     const { stdout, stderr } = await execFileAsync(cmd, args);
     assert.equal(stderr.trim(), '', `unexpected stderr from ${cmd}`);
     const st = JSON.parse(stdout.trim());
-    assert.equal(st.version, '8.0.0');
+    assert.equal(st.version, '9.0.0');
     assert.equal(st.telemetry_default, 'off');
   }
   console.log(`[v3.1] PASS APE polyglot (${buf.length} B, MZ+PE32+ at 0x400, ZIP CRC32 ok, direct/sh/bash exec ok)`);
@@ -97,6 +97,34 @@ async function testPackaging() {
     path.join(ROOT, 'targets', 'mobile', 'ios', 'vinext_ios.c'),
   ]);
   console.log('[v3.1] PASS Mobile Android JNI & iOS C-ABI (0 errors, 0 warnings)');
+
+  /* v9.0 OMNI-SYNTHESIS: lock the seven pillars into the integration suite */
+  {
+    const skill = fs.readFileSync(path.join(ROOT, '.agents', 'skills', 'vinext-omni', 'SKILL.md'), 'utf8');
+    assert.match(skill, /^---\nname: vinext-omni/m);
+    assert.ok(fs.existsSync(path.join(ROOT, '.agents', 'skills', 'vinext-omni', 'bundle', 'vinext.com')));
+    assert.ok(fs.existsSync(path.join(ROOT, '.claude', 'skills', 'vinext-omni', 'SKILL.md')));
+    assert.ok(fs.existsSync(path.join(ROOT, '.gemini', 'skills', 'vinext-omni', 'SKILL.md')));
+    assert.ok(fs.existsSync(path.join(ROOT, '.github', 'skills', 'vinext-omni', 'SKILL.md')));
+    const phantomHdr = fs.readFileSync(path.join(ROOT, 'targets', 'phantom_launcher.h'), 'utf8');
+    assert.ok(phantomHdr.includes('ph_clipboard_decode') && phantomHdr.includes('ph_notification_decode'));
+    const uiStudio = fs.readFileSync(path.join(ROOT, 'grammar', 'ui_studio.html'), 'utf8');
+    assert.ok(uiStudio.includes('document.modelContext.registerTool'));
+    const quarantine = fs.readFileSync(path.join(ROOT, 'scripts', 'quarantine_lexicon.mjs'), 'utf8');
+    assert.ok(quarantine.includes('SLH-DSA') && quarantine.includes('65536'));
+    const ingestYml = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'ingest-omni-lexicon.yml'), 'utf8');
+    assert.ok(ingestYml.includes('repository_dispatch') && ingestYml.includes('quarantine_lexicon.mjs'));
+    assert.ok(ingestYml.includes('conformal_gate.mjs') && ingestYml.includes('gh pr merge'));
+    const llms = fs.readFileSync(path.join(ROOT, 'llms.txt'), 'utf8');
+    assert.match(llms, /^# ViNext v9\.0 OMNI-SYNTHESIS/m);
+    assert.ok(llms.includes('## v9.0 OMNI-SYNTHESIS Modules'));
+    const bench = fs.readFileSync(path.join(ROOT, 'scripts', 'bench_omni_tokens.mjs'), 'utf8');
+    assert.ok(bench.includes('o200k') && bench.includes('qwen-deepseek'));
+    const agentCard = JSON.parse(fs.readFileSync(path.join(ROOT, 'mcp', 'agent-card.json'), 'utf8'));
+    assert.equal(agentCard.version, '9.0.0');
+    assert.equal(agentCard.protocols.mcp.tools_count, 27);
+    console.log('[v3.1] PASS v9.0 OMNI-SYNTHESIS pillars (skill bundle, clipboard/WebMCP, quarantine+ingest, llms v2, bench, agent card)');
+  }
 
   const artifactTest = path.join(ROOT, 'build', 'test_android_artifact');
   await execFileAsync('gcc', [

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>ViNext Console (MCP App)</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font: 14px/1.5 ui-monospace, monospace; background: #0b0f14; color: #d7e0ea; margin: 0; padding: 16px; }
+  h1 { font-size: 15px; color: #7fd1ff; margin: 0 0 12px; }
+  table { border-collapse: collapse; width: 100%; }
+  td, th { border: 1px solid #243244; padding: 4px 8px; text-align: left; }
+  .ok { color: #7dff9b; } .bad { color: #ff7d7d; }
+  #payload { white-space: pre-wrap; background: #111a24; padding: 8px; border-radius: 6px; }
+</style>
+<h1>ViNext v9.0 OMNI-SYNTHESIS — Console</h1>
+<table id="kv"><tr><th>channel</th><th>value</th></tr></table>
+<pre id="payload">waiting for tool result…</pre>
+<script>
+// MCP App surface: host injects the last tool result carrying _meta["vinext/ui"].
+const post = (e) => {
+  const data = (e && e.data && typeof e.data === 'object') ? e.data : null;
+  if (!data || data.vinext === undefined) return;
+  const kv = document.getElementById('kv');
+  const rows = Array.isArray(data.kv) ? data.kv : Object.entries(data.vinext || {});
+  for (const [k, v] of rows) {
+    const tr = document.createElement('tr');
+    const a = document.createElement('th'); a.textContent = String(k);
+    const b = document.createElement('td');
+    b.textContent = typeof v === 'object' ? JSON.stringify(v) : String(v);
+    if (k === 'omega_binary_ready' || k === 'ok') b.className = v ? 'ok' : 'bad';
+    tr.append(a, b); kv.append(tr);
+  }
+  document.getElementById('payload').textContent = JSON.stringify(data.vinext, null, 2);
+};
+window.addEventListener('message', post);
+document.modelContext?.addEventListener?.('toolresult', post);
+</script>
+</html>

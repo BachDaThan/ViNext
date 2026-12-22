@@ -17,6 +17,7 @@ import { encodeDynamicReport } from './dynamic_receipt.mjs';
 import { distillOmniModule } from './omni_modules.mjs';
 import { proposeOmniTask } from './omni_cortex.mjs';
 import { publishReceiptPair, swarmWorker } from './swarm_git.mjs';
+import { callTool, mcpToolsList, mcpResourcesList, num3Decode, somaPulseDecodeWire } from '../mcp/server.mjs';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -606,12 +607,167 @@ async function runCycle(cycle, paths, seenFps, harness) {
   } catch { /* ignore */ }
 }
 
+/* ---------------------------------------------------------------------------
+ * v9.0 OMNI-BRIDGE: MCP 2026-07-28 Stateless (POST /mcp) + A2A v1.0
+ * (POST /a2a + GET /.well-known/agent.json) on the HF Space port.
+ * Stateless = one JSON-RPC request per HTTP request, no session store.
+ * ------------------------------------------------------------------------ */
+function readBody(req, cap = 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > cap) { reject(new Error('payload too large')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+async function handleMcpStateless(req, res) {
+  let body;
+  try { body = await readBody(req); } catch (e) {
+    res.writeHead(413, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: e.message } }));
+    return;
+  }
+  let msg;
+  try { msg = JSON.parse(body); } catch {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }));
+    return;
+  }
+  const reply = (obj) => {
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'MCP-Protocol-Version': '2026-07-28',
+      'Cache-Control': obj.id === undefined ? 'no-store' : 'no-store',
+    });
+    res.end(JSON.stringify(obj));
+  };
+  // notifications (no id): accepted, no body content
+  if (msg.id === undefined && msg.method && msg.method.startsWith('notifications/')) {
+    res.writeHead(202, { 'MCP-Protocol-Version': '2026-07-28' });
+    res.end();
+    return;
+  }
+  try {
+    if (msg.method === 'initialize') {
+      return reply({ jsonrpc: '2.0', id: msg.id, result: {
+        protocolVersion: '2026-07-28',
+        capabilities: { tools: {}, resources: {} },
+        serverInfo: { name: 'vinext-hf-bridge', version: '9.0.0' },
+        instructions: 'ViNext v9.0 OMNI-SYNTHESIS stateless MCP bridge. Stable surfaces are cache-pinned.',
+        _meta: { cacheControl: { type: 'persistent' } },
+      } });
+    }
+    if (msg.method === 'ping') return reply({ jsonrpc: '2.0', id: msg.id, result: {} });
+    if (msg.method === 'tools/list') {
+      const result = { tools: mcpToolsList(), _meta: { cacheControl: { type: 'persistent' } } };
+      return reply({ jsonrpc: '2.0', id: msg.id, result });
+    }
+    if (msg.method === 'resources/list') {
+      const result = { resources: mcpResourcesList().map(({ uri, name, mimeType }) => ({ uri, name, mimeType })),
+                       _meta: { cacheControl: { type: 'persistent' } } };
+      return reply({ jsonrpc: '2.0', id: msg.id, result });
+    }
+    if (msg.method === 'tools/call') {
+      const text = callTool(msg.params?.name, msg.params?.arguments || {});
+      const result = { content: [{ type: 'text', text }] };
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) result.structuredContent = parsed;
+      } catch { /* text-only */ }
+      return reply({ jsonrpc: '2.0', id: msg.id, result });
+    }
+    reply({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } });
+  } catch (err) {
+    reply({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: err.message } });
+  }
+}
+
+async function handleA2a(req, res) {
+  let body;
+  try { body = await readBody(req); } catch (e) {
+    res.writeHead(413, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: e.message } }));
+    return;
+  }
+  let msg;
+  try { msg = JSON.parse(body); } catch {
+    res.writeHead(400, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }));
+    return;
+  }
+  const err = (code, message) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id ?? null, error: { code, message } }));
+  };
+  if (msg.method !== 'message/send') return err(-32601, `A2A v1.0 supports message/send, got: ${msg.method}`);
+  try {
+    const parts = msg.params?.message?.parts || [];
+    const text = parts.filter((p) => p.type === 'text').map((p) => p.text).join('\n').trim();
+    let replyText;
+    if (text.startsWith('num3:')) {
+      const d = num3Decode(text.slice(5).trim());
+      replyText = JSON.stringify({ kind: 'num3-decode', ...d });
+    } else if (text.startsWith('pulse:')) {
+      const r = somaPulseDecodeWire(text.slice(6).trim());
+      replyText = JSON.stringify({ kind: 'soma-pulse-decode', ...r });
+    } else if (text.startsWith('status')) {
+      replyText = JSON.stringify({ kind: 'status', state: status.state, cycle: status.cycle,
+        uptime_sec: Math.floor((Date.now() - startedAt) / 1000) });
+    } else {
+      replyText = JSON.stringify({
+        kind: 'agent-card',
+        agent: 'INFINITE-GENESIS',
+        version: '9.0.0',
+        hint: "prefix 'num3:<wire>' to decode NUM-3, 'pulse:<wire>' for SOMA-PULSE, 'status' for daemon state",
+        echo: text.slice(0, 512),
+      });
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json', 'A2A-Protocol-Version': '1.0' });
+    res.end(JSON.stringify({
+      jsonrpc: '2.0', id: msg.id ?? null,
+      result: {
+        kind: 'message',
+        messageId: crypto.randomUUID(),
+        role: 'agent',
+        parts: [{ type: 'text', text: replyText }],
+        metadata: { protocol: 'a2a/1.0', bridge: 'vinext-omni' },
+      },
+    }));
+  } catch (e) {
+    err(-32000, e.message);
+  }
+}
+
 function startServer() {
   const srv = http.createServer((req, res) => {
     const urlPath = (req.url || '/').split('?')[0];
+    if (req.method === 'POST') {
+      if (urlPath === '/mcp') return handleMcpStateless(req, res);
+      if (urlPath === '/a2a') return handleA2a(req, res);
+      res.writeHead(405, { 'Content-Type': 'text/plain' });
+      res.end('Method Not Allowed');
+      return;
+    }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { 'Content-Type': 'text/plain' });
       res.end('Method Not Allowed');
+      return;
+    }
+    if (urlPath === '/.well-known/agent.json') {
+      try {
+        const card = fs.readFileSync(path.resolve(HERE, '..', 'mcp', 'agent-card.json'));
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=60' });
+        res.end(card);
+      } catch {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'agent card unavailable' }));
+      }
       return;
     }
     if (urlPath === '/health') {

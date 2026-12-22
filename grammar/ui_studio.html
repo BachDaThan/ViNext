@@ -360,6 +360,88 @@ setBackend('webgl');
 initState();
 loadWasm();
 requestAnimationFrame(tick);
+
+/* ---------------------------------------------------------------------------
+ * W3C WebMCP surface (v9.0 OMNI-BRIDGE): expose studio actions as host-callable
+ * tools via document.modelContext.registerTool (falls back to navigator.* for
+ * earlier drafts of the API). Registration is a no-op outside a WebMCP host.
+ * ------------------------------------------------------------------------ */
+(() => {
+  const mc = (typeof document !== 'undefined' && document.modelContext)
+    || (typeof navigator !== 'undefined' && navigator.modelContext);
+  if (!mc || typeof mc.registerTool !== 'function') {
+    console.info('[webmcp] no modelContext host — tools not registered');
+    return;
+  }
+  const json = (obj) => ({ ok: true, ...obj });
+  const tools = [
+    {
+      name: 'vinext_ui_scene_state',
+      description: 'Read the live UI-Studio state: SDF node count, language, render backend, camera.',
+      inputSchema: { type: 'object', properties: {} },
+      execute: async () => json({
+        nodes: (state.ast && state.ast.nodes || []).length,
+        language: state.lang,
+        backend,
+        camera: { yaw: Number(cam.yaw.toFixed(3)), pitch: Number(cam.pitch.toFixed(3)), dist: Number(cam.dist.toFixed(3)) },
+        code_bytes: (state.code || '').length,
+      }),
+    },
+    {
+      name: 'vinext_ui_set_camera',
+      description: 'Move the 3D SDF camera (yaw/pitch in radians, dist > 0).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          yaw: { type: 'number' }, pitch: { type: 'number' }, dist: { type: 'number' },
+        },
+      },
+      execute: async (input = {}) => {
+        if (typeof input.yaw === 'number') cam.yaw = input.yaw;
+        if (typeof input.pitch === 'number') cam.pitch = input.pitch;
+        if (typeof input.dist === 'number' && input.dist > 0) cam.dist = input.dist;
+        cam.auto = false;
+        return json({ camera: { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist } });
+      },
+    },
+    {
+      name: 'vinext_ui_set_language',
+      description: 'Switch the AST source language (vi/en/ja/ko) and re-anchor the code.',
+      inputSchema: {
+        type: 'object',
+        properties: { lang: { type: 'string', enum: ['vi', 'en', 'ja', 'ko'] } },
+        required: ['lang'],
+      },
+      execute: async (input = {}) => {
+        const el = document.getElementById('lang');
+        if (!el || ![...el.options].some((o) => o.value === input.lang)) {
+          return { ok: false, error: 'unsupported language' };
+        }
+        el.value = input.lang;
+        el.dispatchEvent(new Event('change'));
+        return json({ language: input.lang });
+      },
+    },
+    {
+      name: 'vinext_ui_add_sdf_block',
+      description: 'Append a new SDF block to the scene (same action as the + Thêm khối SDF button) and return the updated source.',
+      inputSchema: { type: 'object', properties: {} },
+      execute: async () => {
+        const btn = document.getElementById('btnAddMesh');
+        if (!btn || typeof btn.onclick !== 'function') return { ok: false, error: 'button unavailable' };
+        await btn.onclick();
+        return json({
+          nodes: (state.ast && state.ast.nodes || []).length,
+          source: state.code,
+        });
+      },
+    },
+  ];
+  for (const t of tools) {
+    try { mc.registerTool(t); } catch (e) { console.warn('[webmcp] register failed', t.name, e); }
+  }
+  console.info(`[webmcp] registered ${tools.length} tools on ${document.modelContext ? 'document' : 'navigator'}.modelContext`);
+})();
 </script>
 </body>
 </html>

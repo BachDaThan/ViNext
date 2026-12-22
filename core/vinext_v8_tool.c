@@ -385,7 +385,7 @@ int main(int argc, char **argv) {
         int c8 = run_matter("torus", 64, 180, 0);
         int c9 = run_fusion(0);
         int passed = c0 + c1 + c2 + c3 + c4 + c5 + c6 + c7 + c8 + c9;
-        printf("{\"version\":\"8.0.0-vinext\",\"passed\":%d,\"total\":10,\"checks\":{"
+        printf("{\"version\":\"9.0.0-vinext\",\"passed\":%d,\"total\":10,\"checks\":{"
                "\"os_kernel\":%d,\"heracles_drv\":%d,\"thermo_ising\":%d,\"photonic_dft6\":%d,"
                "\"photonic_gates\":%d,\"wetware_snn\":%d,\"quantum_vqe_qec0\":%d,"
                "\"quantum_qec2\":%d,\"matter_torus_64\":%d,\"sensor_fusion_vla\":%d}}\n",
