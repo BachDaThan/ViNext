@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 static int g_bad = 0;
 #define CHECK(c, m) do { \
@@ -259,6 +260,59 @@ int main(void) {
             CHECK(cons == 1, "wire carries MFOTL constitution");
             CHECK(warm == (int)SA_HLM_GROUPS, "wire carries all warm nodes");
         }
+    }
+
+    /* ---- Black-Swan #1: truncated store write -> reopen fail-closed -- */
+    hlm_detach(&h);
+    {
+        /* back up the index, then truncate it mid-file */
+        FILE *f = fopen("build/hlm_test.idx", "rb");
+        if (!f) { CHECK(0, "idx backup open"); return 1; }
+        fseek(f, 0, SEEK_END);
+        long sz = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        static uint8_t bak[65536];
+        if (sz <= 0 || sz > (long)sizeof bak) { fclose(f); CHECK(0, "idx size"); return 1; }
+        if (fread(bak, 1, (size_t)sz, f) != (size_t)sz) { fclose(f); CHECK(0, "idx read"); return 1; }
+        fclose(f);
+        f = fopen("build/hlm_test.idx", "r+b");
+        if (!f) { CHECK(0, "idx truncate open"); return 1; }
+        if (ftruncate(fileno(f), sz / 2) != 0) { fclose(f); CHECK(0, "ftruncate"); return 1; }
+        fclose(f);
+        CHECK(hlm_open(&h, "build/hlm_test.bin") == -1,
+              "truncated index: reopen fail-closed");
+        f = fopen("build/hlm_test.idx", "r+b");
+        if (!f) { CHECK(0, "idx restore open"); return 1; }
+        if (fwrite(bak, 1, (size_t)sz, f) != (size_t)sz) { fclose(f); CHECK(0, "idx write"); return 1; }
+        fclose(f);
+        CHECK(hlm_open(&h, "build/hlm_test.bin") == 0, "truncation restore");
+    }
+
+    /* ---- Black-Swan #2: oversized-event flood -> bounded, rejected ---- */
+    {
+        static hlm_state_t hf;
+        remove("build/hlm_flood.bin");
+        remove("build/hlm_flood.idx");
+        remove("build/hlm_flood.slhsig");
+        remove("build/hlm_flood_verbose.txt");
+        CHECK(hlm_init(&hf, "build/hlm_flood", 0) == 0, "flood store init");
+        static char big[HLM_EVENT_MAX + 64];
+        memset(big, 'A', sizeof big);
+        CHECK(hlm_ingest(&hf, big, sizeof big, 1, 1, 0) == -1,
+              "oversized event (>320 B) rejected fail-closed");
+        /* count flood: ingest until the fixed capacity refuses */
+        char line[64];
+        uint32_t accepted = 0, refused = 0;
+        for (uint32_t i = 0; i < HLM_MAX_EVENTS + 8u; i++) {
+            int n = snprintf(line, sizeof line, "flood%u seq", i);
+            if (hlm_ingest(&hf, line, (size_t)n, 10u + i, 10u + i, 1u) == 0)
+                accepted++;
+            else
+                refused++;
+        }
+        CHECK(accepted == HLM_MAX_EVENTS && refused >= 8,
+              "event-count flood stops at fixed capacity (no growth)");
+        hlm_detach(&hf);
     }
 
     /* peak re-checked after full cycle (open resets the watermark) */
