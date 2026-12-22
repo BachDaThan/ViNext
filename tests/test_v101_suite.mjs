@@ -146,7 +146,7 @@ ok('director script writes evolve state', () => {
     { cwd: ROOT, encoding: 'utf8' });
   const st = JSON.parse(fs.readFileSync(
     path.join(ROOT, 'build', 'evolve_block_state.json'), 'utf8'));
-  assert.equal(st.version, '10.3.0-evolve-block');
+  assert.equal(st.version, '10.4.0-evolve-block');
   assert.equal(st.blocks.length, 2);
 });
 

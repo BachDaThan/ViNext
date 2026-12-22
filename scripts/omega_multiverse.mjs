@@ -48,6 +48,7 @@ function buildArena() {
     'ai_train/hdc.c', 'ai_train/hdc_memory.c', 'ai_train/hdc_snapshot.c',
     'security/sha3.c', 'security/pq_sig.c', 'security/mfotl_media.c',
     'core/society.c', 'core/seed_atlas.c', 'core/ast_opt.c',
+    'core/factions.c', 'core/proof_dag.c',
   ];
   const stale = !fs.existsSync(BIN) ||
     src.some((f) => fs.statSync(path.join(ROOT, f)).mtimeMs >
@@ -145,6 +146,49 @@ function main() {
     [path.join(ROOT, 'scripts', 'seed_atlas.mjs'), '--write-ui'],
     { cwd: ROOT, encoding: 'utf8' });
   if (uiRes.status !== 0) fail(`write-ui: ${(uiRes.stderr || '').trim()}`);
+  const facRawPath = path.join(ROOT, 'build', 'v10_factions_raw.json');
+  let facRaw = null;
+  try { facRaw = JSON.parse(fs.readFileSync(facRawPath, 'utf8')).factions; }
+  catch (e) { fail(`factions raw report missing: ${e}`); }
+  const dutyRounds = new Set(
+    (facRaw.chronicle || []).filter((c) => c.kind === 6)
+      .map((c) => c.cycle)).size;
+
+  /* ---- inject FACTIONS_DATA into the Multiverse tab ---- */
+  const uiData = {
+    generated: 'v10.4',
+    names: facRaw.names, members: facRaw.members,
+    treasury: facRaw.treasury, wins: facRaw.wins,
+    territory: facRaw.territory, evidence: facRaw.evidence,
+    coalition: facRaw.coalition_activated,
+    max_share: facRaw.max_share_seen, final_share: facRaw.final_share,
+    tiers: omega.fac_tiers,
+    wars: facRaw.wars, synthesis: facRaw.synthesis,
+    events: facRaw.events, disasters: facRaw.disasters,
+    treaties: facRaw.treaties, chronicle: facRaw.chronicle,
+    territory_map: facRaw.territory_map,
+    counters: {
+      wars: facRaw.wars.length, synthesis: facRaw.synthesis.length,
+      promotions: facRaw.promotions, demotions: facRaw.demotions,
+      duty_rounds: dutyRounds, swans: facRaw.swans,
+      treaties: (facRaw.treaties || []).length,
+      stagnation_taxes: facRaw.stagnation_taxes,
+    },
+  };
+  const FAC_BEGIN = '<!-- FACTIONS_DATA_BEGIN -->';
+  const FAC_END = '<!-- FACTIONS_DATA_END -->';
+  const uiPath = path.join(ROOT, 'grammar', 'ui_studio.html');
+  let html = fs.readFileSync(uiPath, 'utf8');
+  const block = FAC_BEGIN + '\n<script>window.FACTIONS_DATA = ' +
+    JSON.stringify(uiData) + ';</script>\n' + FAC_END;
+  if (html.includes(FAC_BEGIN)) {
+    html = html.replace(
+      new RegExp(FAC_BEGIN + '[\\s\\S]*?' + FAC_END), block);
+  } else {
+    html = html.replace('<!-- SEED_ATLAS_DATA_END -->',
+      '<!-- SEED_ATLAS_DATA_END -->\n' + block);
+  }
+  fs.writeFileSync(uiPath, html);
   const uiHtml = fs.readFileSync(path.join(ROOT, 'grammar', 'ui_studio.html'),
     'utf8');
   const uiChecks = {
@@ -156,6 +200,14 @@ function main() {
     kardashev_tree: uiHtml.includes('kardTree'),
     universe_branches: uiHtml.includes('uniCards'),
     ledger: uiHtml.includes('ledgerCards'),
+    factions_tab: uiHtml.includes('btnFactions') &&
+                  uiHtml.includes('Red Queen'),
+    factions_data: uiHtml.includes('FACTIONS_DATA_BEGIN') &&
+                   uiHtml.includes('window.FACTIONS_DATA'),
+    fac_panels: uiHtml.includes('facCards') &&
+                uiHtml.includes('tierTower') &&
+                uiHtml.includes('synthList') &&
+                uiHtml.includes('chronicleList'),
   };
   const uiOk = Object.values(uiChecks).every(Boolean);
 
@@ -200,8 +252,8 @@ function main() {
     ast_rules: omega.ao_rules_fired,
     ast_ok: omega.ao_rules_fired >= 8,
     bpe: bpeRes,
-    bpe_ok: bpeRes.o200k.savings >= 85 && bpeRes.cl100k.savings >= 85,
-    bpe_floor_pct: 85,
+    bpe_ok: bpeRes.o200k.savings >= 88 && bpeRes.cl100k.savings >= 88,
+    bpe_floor_pct: 88,
     expr_bpe: exprBpe,
   };
   gateB.ok = gateB.skills_ok && gateB.domains_ok && gateB.ast_ok &&
@@ -245,7 +297,52 @@ function main() {
              gateD.find_ok && gateD.derive_ok && gateD.signature_ok &&
              gateD.ui_ok;
 
-  const allOk = gateA.ok && gateB.ok && gateC.ok && gateD.ok;
+  /* ---- gate (e): v10.4 Red Queen factions / ecology / treaties ---- */
+  const treatyOk = (facRaw.treaties || []).length >= 3 &&
+    (facRaw.treaties || []).every((t) => t.verified === 1 &&
+                                        t.sig_ok === 1);
+  const shares = facRaw.treasury.map((t, i) =>
+    t + facRaw.wins[i] * 50 + 0);
+  const gateE = {
+    wars: facRaw.wars.length, wars_ok: facRaw.wars.length >= 12,
+    synthesis: facRaw.synthesis.length,
+    synthesis_ok: facRaw.synthesis.length >= 16 &&
+      facRaw.synthesis.every((s) => s.name && s.formula &&
+                                     s.faction !== undefined &&
+                                     s.tier !== undefined),
+    promotions: facRaw.promotions,
+    demotions: facRaw.demotions,
+    mobility_ok: facRaw.promotions >= 8 && facRaw.demotions >= 8,
+    duty_rounds: dutyRounds, duty_ok: dutyRounds >= 4,
+    swans: facRaw.swans, swans_ok: facRaw.swans >= 4,
+    disasters_resolved: (facRaw.disasters || []).filter(
+      (d) => d.resolved === 1).length,
+    treaties: (facRaw.treaties || []).length, treaty_ok: treatyOk,
+    coalition: facRaw.coalition_activated,
+    coalition_ok: facRaw.coalition_activated === 1,
+    max_share: facRaw.max_share_seen,
+    final_share: facRaw.final_share,
+    monopoly_ok: facRaw.final_share <= 50,
+    holdout_runs: omega.winner_trials - 240,
+    holdout_ok: omega.winner_trials - 240 >= 80 && omega.winner_hard === 0,
+    drought_peak: facRaw.drought_peak,
+    drought_ok: facRaw.drought_peak > 0 &&
+                facRaw.drought_peak <= 16384,
+    law_repair_peak: facRaw.law_viol_peak,
+    law_repair_ok: facRaw.law_viol_peak >= 1,
+    famine_mhz: facRaw.cpu_famine_mhz,
+    famine_ok: facRaw.cpu_famine_mhz > 0 &&
+               facRaw.cpu_famine_mhz < 900,
+    civitas: omega.civitas_conserved === 1,
+  };
+  gateE.ok = gateE.wars_ok && gateE.synthesis_ok && gateE.mobility_ok &&
+             gateE.duty_ok && gateE.swans_ok && gateE.treaty_ok &&
+             gateE.coalition_ok && gateE.monopoly_ok &&
+             gateE.holdout_ok && gateE.drought_ok &&
+             gateE.law_repair_ok && gateE.famine_ok && gateE.civitas;
+
+  const allOk = gateA.ok && gateB.ok && gateC.ok && gateD.ok &&
+                gateE.ok;
 
   const report = {
     directive: 'v10.3 OMEGA MULTIVERSE & AUTOPOIETIC CIVILIZATION',
@@ -257,7 +354,7 @@ function main() {
             'same gates — skipped_unavailable never counts as pass',
     },
     omega,
-    gates: { a: gateA, b: gateB, c: gateC, d: gateD },
+    gates: { a: gateA, b: gateB, c: gateC, d: gateD, e: gateE },
     multiverse: {
       worlds: ['PRIME', 'RECKLESS', 'STEADY', 'WANDERER'],
       constants: [
@@ -281,8 +378,30 @@ function main() {
   fs.mkdirSync(path.dirname(REPORT), { recursive: true });
   fs.writeFileSync(REPORT, JSON.stringify(report, null, 2) + '\n');
 
+  /* ---- v10.4 factions report: raw chronicle + gates + BPE ---- */
+  const facReport = {
+    directive: 'v10.4 RED QUEEN FACTIONS & MERITOCRATIC STRATIFICATION',
+    generated_at: new Date().toISOString(),
+    provenance: report.provenance,
+    factions: facRaw,
+    bpe: bpeRes,
+    omega_summary: {
+      winner: omega.winner, hard: omega.winner_hard,
+      trials: omega.winner_trials, kardashev: omega.kardashev_level,
+      skills_new: omega.skills_new, sa_bytes: omega.sa_bytes,
+      civitas_conserved: omega.civitas_conserved,
+      arena_peak: omega.arena_peak,
+    },
+    gates: { a: gateA, b: gateB, c: gateC, d: gateD, e: gateE },
+    all_gates_green: allOk,
+  };
+  const FAC_REPORT = path.join(ROOT, 'build', 'v10_factions_report.json');
+  fs.writeFileSync(FAC_REPORT, JSON.stringify(facReport, null, 2) + '\n');
+
+
+
   const line = `[omega] gates a=${gateA.ok} b=${gateB.ok} c=${gateC.ok} ` +
-    `d=${gateD.ok} | bpe o200k=${bpeRes.o200k.savings}% ` +
+    `d=${gateD.ok} e=${gateE.ok} | bpe o200k=${bpeRes.o200k.savings}% ` +
     `cl100k=${bpeRes.cl100k.savings}% | skills=${omega.skills_new} ` +
     `domains=${omega.merged_domains} rules=${omega.ao_rules_fired} ` +
     `kardashev=${omega.kardashev_level} sa=${saBytes}B ` +
@@ -290,7 +409,8 @@ function main() {
   console.log(line);
   if (!allOk) {
     console.error('[omega] GATE FAILURE: ' +
-      JSON.stringify({ a: gateA.ok, b: gateB.ok, c: gateC.ok, d: gateD.ok }));
+      JSON.stringify({ a: gateA.ok, b: gateB.ok, c: gateC.ok,
+                       d: gateD.ok, e: gateE.ok }));
     process.exit(1);
   }
 }

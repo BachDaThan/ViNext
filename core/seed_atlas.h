@@ -98,6 +98,16 @@ int  sea_crystal_parse(const uint8_t *buf, size_t len, sa_header_t *hdr,
  * Returns index or -1. */
 int  sea_crystal_find(const sa_entry_t *entries, uint32_t n, const char *vns);
 
+/* v10.4 faction-territory trailer (32 B): magic "FAR1" + version +
+ * territory[24] doctrine map + FNV checksum. Attached after the144
+ * entries; parse() accepts both lengths and validates the trailer. */
+#define SA_TERR_MAGIC   0x31524146u   /* "FAR1" LE                    */
+#define SA_TERR_BYTES   36u        /* magic4 + ver4 + terr24 + ck4  */
+int  sea_crystal_attach_terr(uint8_t *buf, size_t cap, uint32_t len,
+                             const uint8_t terr[SA_DOMAINS]);
+int  sea_crystal_terr(const uint8_t *buf, size_t len,
+                      uint8_t terr[SA_DOMAINS]);
+
 /* Deterministic legendary-seed generation (shared with the mjs script):
  * seed(d, k) = splitmix64(0x5EEDAT1A5ull ^ (d << 32) ^ (k << 8) ^ d*0x9E37)
  * for domain d in0..23, slot k in0..5. */

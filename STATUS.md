@@ -1,5 +1,23 @@
 # STATUS.md — Bảng đối chiếu trung thực 23 Trụ Cột (`ARCHITECTURE_MASTER.md`)
 
+## v10.4 RED QUEEN FACTIONS & DYNAMIC CIVILIZATION (sandbox-measured,2026-12-21)
+
+Trên nền `d4164f3` (v10.3). **`core/factions.{h,c}`** (mới, ~1.000 dòng): chiếu HDC-2048 của công dân vào **4 phe** `The Ascetics` (tối giản chu kỳ CPU + byte máy), `The Expansionists` (khám phá miền11..255 táo bạo), `The Wardens` (thủ hiến MFOTL/SLH-DSA, đi săn lỗ hổng đối thủ), `The Synthesists` (hòa trộn đối lập) qua ánh xạ territory thuần (hash sm64 của domain index,144 seed crystal phân bố [10,2,5,7]).
+
+| Găng v10.4 | Đo thực tế (sandbox) |
+|---|---|
+| Red Queen Tournaments | **12 war** (mỗi epoch1 war, 6 cặp đảo lượt), cược CIVITAS escrow **100/tay**, **phần thưởng SLH-DSA100 ký** cho winner, lãnh thổ Seed Atlas xác nhận |
+| Synthesis (Thesis+Antithesis→Synthesis) | **19 skill** (k >=16) — mỗi war 1 egraph class merge (`eg_unify`) + AND-OR proof-DAG root (`pd_build`) chứng minh cả13 node, fragment sống sót của cả hai bên; `eg_equiv` kiểm chứng độc lập |
+| Social mobility | **20 thăng /19 giáng** (>=8 từng loại) — T0 mua breakthrough/fix → lên T3/T4, đẩy người kém xuống; field duty **4 vòng/8 người** (>=4) |
+| Stagnation levy | phe không có đột phá **5 epoch** bị khấu **1/5 treasury** chuyển cho phe yếu nhất (zero-sum, unit-test riêng) |
+| Underdog Coalition | kích hoạt khi share >45% (**max56%**), bonus +40% cho3 phe còn lại, kết thúc **final share50% <=50%** |
+| Sinh thái + Black Swan | **4 chỉ số sống**/epoch + **4 thảm họa** đã giải: hạn hán RAM scratch15.360B <=16.384B, bão nhiễu12 ngôn ngữ, đột biến luật **gini_cap** phát hiện + tự sửa (0 vi phạm tích lũy), hạn CPU900→450 MHz |
+| Hiệp ước MFOTL | **4 hiệp ước** (>=3) ký sau Survivor Summit: mốc `ONCE(a=0,b=5000)` verify=1 **AND** ký SLH-DSA verify=1, hóa4 công nghệ thành1 RPN `A A T ^` +4 lexicon `.vn` |
+| Cổng (a)-(e) | **`e=true`**: holdout480x hard0, BPE o200k **89,04%**/cl100k **89,16% ≥88%**, crystal **3.520 B** + trailer FAR1 (24 byte territory, cksum), tab **Red Queen** + `FACTIONS_DATA` trong `grammar/ui_studio.html` |
+| Test | `tests/test_v104_factions.c` (projection/stratification/levy/trailer/fac_run) + `tests/test_v104_suite.mjs` (tái kiểm độc lập) vào `make test`/`make asan` |
+
+**Phân tách sandbox/CI-Release:** đo tại đây = `node scripts/omega_multiverse.mjs` RC=0 (a-e true), `make test`/`make asan`, bootstrap, digital twin. APK/PE/Windows như v10.3 — không đổi. `skipped_unavailable` không tính pass.
+
 ## v10.3 OMEGA MULTIVERSE & AUTOPOIETIC CIVILIZATION (sandbox-measured,2026-12-22)
 
 | Hạng mục | Số đo thật (sandbox) | Trạng thái |

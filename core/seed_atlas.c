@@ -114,7 +114,12 @@ int sea_crystal_parse(const uint8_t *buf, size_t len, sa_header_t *hdr,
     if (h.magic != SA_MAGIC) return 0;
     if (h.domains != SA_DOMAINS) return 0;
     if (h.count == 0 || h.count > SA_SEEDS) return 0;
-    if (len != SA_HEADER_BYTES + (size_t)h.count * SA_ENTRY_BYTES) return 0;
+    size_t base = SA_HEADER_BYTES + (size_t)h.count * SA_ENTRY_BYTES;
+    if (len != base && len != base + SA_TERR_BYTES) return 0;
+    if (len == base + SA_TERR_BYTES) {
+        uint8_t t[SA_DOMAINS];
+        if (!sea_crystal_terr(buf, len, t)) return 0;
+    }
     if (h.count > max_entries) return 0;
     const uint8_t *p = buf + SA_HEADER_BYTES;
     for (uint32_t i = 0; i < h.count; i++) {
@@ -144,4 +149,41 @@ int sea_crystal_find(const sa_entry_t *entries, uint32_t n, const char *vns) {
         if (c < 0) lo = mid + 1; else hi = mid;
     }
     return -1;
+}
+
+/* ---- v10.4 faction-territory trailer ------------------------------ */
+
+static uint32_t terr_fnv(const uint8_t *p, size_t n) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 16777619u; }
+    return h;
+}
+
+int sea_crystal_attach_terr(uint8_t *buf, size_t cap, uint32_t len,
+                            const uint8_t terr[SA_DOMAINS]) {
+    if (!buf || !terr || len < SA_HEADER_BYTES) return 0;
+    if ((size_t)len + SA_TERR_BYTES > cap ||
+        (size_t)len + SA_TERR_BYTES > SA_FILE_MAX) return 0;
+    uint8_t *t = buf + len;
+    uint32_t mag = SA_TERR_MAGIC, ver = 1u;
+    memcpy(t, &mag, 4);
+    memcpy(t + 4, &ver, 4);
+    memcpy(t + 8, terr, SA_DOMAINS);
+    uint32_t ck = terr_fnv(t, 8 + SA_DOMAINS);
+    memcpy(t + 8 + SA_DOMAINS, &ck, 4);
+    return (int)((uint32_t)len + SA_TERR_BYTES);
+}
+
+int sea_crystal_terr(const uint8_t *buf, size_t len,
+                     uint8_t terr[SA_DOMAINS]) {
+    if (!buf || len < SA_HEADER_BYTES + SA_TERR_BYTES) return 0;
+    size_t t0 = len - SA_TERR_BYTES;
+    uint32_t mag = 0, ver = 0, ck = 0;
+    memcpy(&mag, buf + t0, 4);
+    memcpy(&ver, buf + t0 + 4, 4);
+    memcpy(&ck, buf + t0 + 8 + SA_DOMAINS, 4);
+    if (mag != SA_TERR_MAGIC || ver != 1u) return 0;
+    if (ck != terr_fnv(buf + t0, 8 + SA_DOMAINS)) return 0;
+    if (terr) memcpy(terr, buf + t0 + 8, SA_DOMAINS);
+    return 1;
 }
