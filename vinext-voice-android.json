@@ -1,0 +1,267 @@
+{
+ "manifest": "vinext-voice-tree",
+ "version": 5,
+ "part": "vinext-voice-android.json",
+ "commit": "867dcefc05672031b46b81644d6edaada7f4f37d",
+ "branch": "main",
+ "self_excluded": [
+  "vinext-voice-android.json",
+  "vinext-voice-python.json"
+ ],
+ "note": "Repo tree android/** minus the two manifest files themselves.",
+ "generated_utc": "2026-12-23T13:58:13+00:00",
+ "file_count": 50,
+ "total_bytes": 324738,
+ "files": [
+  {
+   "path": "android/README.md",
+   "bytes": 6571,
+   "sha256": "cab93aed796034342ddeaba59be29d5c09f274a57091775d92db18eb9a00ef3e"
+  },
+  {
+   "path": "android/app/build.gradle.kts",
+   "bytes": 2993,
+   "sha256": "22e5112d76a553c7b95abdba72bb6e20eecb4496a9b2aec4fe81df13021c727a"
+  },
+  {
+   "path": "android/app/src/espeak/cpp/CMakeLists.txt",
+   "bytes": 1131,
+   "sha256": "451a85d1edbc81e0f14b60c38b12b5f0342fcdfc99a771bea75e375833a8f640"
+  },
+  {
+   "path": "android/app/src/espeak/cpp/espeak_ng_jni.cpp",
+   "bytes": 3470,
+   "sha256": "9ca690071beab1e835909a586761878a5279b0e90697d4122d81200cd69a3aa0"
+  },
+  {
+   "path": "android/app/src/main/AndroidManifest.xml",
+   "bytes": 1483,
+   "sha256": "5d98bdca3019de53a33be72cab3a22a3329d6571dbb262cdac77b38161916b66"
+  },
+  {
+   "path": "android/app/src/main/assets/g2p/vi_syllables.json.gz",
+   "bytes": 88572,
+   "sha256": "d6b7ecf243e3c1bb1640f5e9734914eeb10cd2e8a79cfc02370ebea646444677"
+  },
+  {
+   "path": "android/app/src/main/assets/pronunciation.json",
+   "bytes": 1788,
+   "sha256": "3424db9a42088d2904d717d1e47fae5beab7432ea7693ef1a58b6fb248484375"
+  },
+  {
+   "path": "android/app/src/main/assets/voices/registry.json",
+   "bytes": 32751,
+   "sha256": "6620beb4d5ff6b9f1f2048648535ce0b82fabbb5a7f6e604ddcf96df522b39c9"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/Chunker.kt",
+   "bytes": 8558,
+   "sha256": "a0c6d42127f83d1b44e80ff809f86dbbd832c43f5906aec2c6da920ed9627c5b"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/EngineCatalog.kt",
+   "bytes": 6500,
+   "sha256": "3a72dbae13d9791bc500654c01347683c2deaf992d372b9f0a3e7ff84a91a450"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/EngineMode.kt",
+   "bytes": 2082,
+   "sha256": "c84f6a1efd9f9de17e1afb9cbc157b30d8010c6282488dab03bd7627d699a7ac"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/LanguageSegmenter.kt",
+   "bytes": 6620,
+   "sha256": "27860fc9c1c768e3e09822a270c3769395de6466ef136b0bfc11c493bcbcf9a6"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/MainActivity.kt",
+   "bytes": 13019,
+   "sha256": "6ca455d3b622f786b070c2adc5aca4a7c077cfad70b313cd6a39889d44cd68e1"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/ModelStore.kt",
+   "bytes": 11151,
+   "sha256": "b814119582e56cee3b6e9abbd2f32acf39a6b1f0c0f2e8dfe26bbb484ea25232"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/OrtBackend.kt",
+   "bytes": 3308,
+   "sha256": "21d753933b5eb7ed519eea7ddae27824ed490f42deb72dbe2a2e8b2857c02a13"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/Pronunciation.kt",
+   "bytes": 2413,
+   "sha256": "af457fd1808b45ca13b5f825e6165ba56aec69bbc72fa512d46058188717761a"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/Router.kt",
+   "bytes": 6115,
+   "sha256": "743ce37606d5acdf0ba78ced236f52ed671bd53c29b89afc7d7fa0f207645546"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/StreamingCoordinator.kt",
+   "bytes": 6455,
+   "sha256": "e2d6f6f90c2963d3c3090ff259d71fc6a09249c1dfb9c342c7a5f8d424b1b7ee"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/UtteranceBuffer.kt",
+   "bytes": 2999,
+   "sha256": "e08c345fa3f2c9727bf4568299773b446034eca01f0d3f2aba983a03087455b9"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/VinextVoiceService.kt",
+   "bytes": 12637,
+   "sha256": "f2514371754614a6a9b44de557231636de5246bee7b274dc30de67c1ccff30ca"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/VoiceRegistry.kt",
+   "bytes": 4310,
+   "sha256": "4ed8dcb4f07306b8f9f945f3b441814dcb7a939c89be56539f966815f33ba887"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/g2p/EspeakNgG2p.kt",
+   "bytes": 2291,
+   "sha256": "a21ea9804602fc72cc3b08d593de386f6fcea5ae0ccb526c748c36cfa53c7c3d"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/g2p/G2p.kt",
+   "bytes": 531,
+   "sha256": "c562a77242841336df83c47a51ee8a2c47329d2d34806bce25af3ba92ad2fbd1"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/g2p/G2pFactory.kt",
+   "bytes": 832,
+   "sha256": "1aa0d98e5726aaa390c2de8d80b9a32b9aeadacc86d524596eaedfaf07162f35"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/g2p/SyllableTableG2p.kt",
+   "bytes": 4409,
+   "sha256": "f280771c3c36253d7337db6a8ebcc784d7ab01f61cc2bf43228a543eb68bde58"
+  },
+  {
+   "path": "android/app/src/main/java/com/vinext/voice/synth/Synthesizer.kt",
+   "bytes": 1234,
+   "sha256": "fa92c82806ccad748b320c59ee2661a7eb4868adc824efbb47b360fc18fa5ac0"
+  },
+  {
+   "path": "android/app/src/main/res/layout/activity_main.xml",
+   "bytes": 5350,
+   "sha256": "6dfd527ec40ee195442263a505782dffba8ce8c32856a7eb9b548505efecafd0"
+  },
+  {
+   "path": "android/app/src/main/res/values/strings.xml",
+   "bytes": 2160,
+   "sha256": "714114773a451ca7534d2d4ea98888a1823421c6d2995a1fe4d3502e4f638610"
+  },
+  {
+   "path": "android/app/src/test/java/com/vinext/voice/ChunkerVectorsTest.kt",
+   "bytes": 1815,
+   "sha256": "d3e7955178bd9b3bfb7f6278bc4ea660a82c2e36e2bc84e58efc17db79c4def6"
+  },
+  {
+   "path": "android/app/src/test/java/com/vinext/voice/EmojiVectorsTest.kt",
+   "bytes": 2038,
+   "sha256": "104ac0f71f3c13b2544d460216eb8bf937167722d47a4536e60f6feaf5976773"
+  },
+  {
+   "path": "android/app/src/test/java/com/vinext/voice/G2pVectorsTest.kt",
+   "bytes": 2400,
+   "sha256": "523d1b9f20b7989c70432a98666c4e07affebf035b3b2ea2a59d50da0e2c9b48"
+  },
+  {
+   "path": "android/app/src/test/java/com/vinext/voice/LangSegVectorsTest.kt",
+   "bytes": 1863,
+   "sha256": "f5d3bb6adff748da4f3dd69576923833695d191aaaabcd413027d6dfd73e85fb"
+  },
+  {
+   "path": "android/app/src/test/java/com/vinext/voice/ModelStoreTest.kt",
+   "bytes": 9298,
+   "sha256": "3e8dcb5dbb65653c5e560f14ad55567adb64640eab2b217d0015595ae71cf191"
+  },
+  {
+   "path": "android/app/src/test/java/com/vinext/voice/NormalizerPhase31Test.kt",
+   "bytes": 1918,
+   "sha256": "b4bd7867ea0d02e6c7c9850f0cd9693f6a2b2eb706efbdcdc31f2deb09c8ea0c"
+  },
+  {
+   "path": "android/app/src/test/java/com/vinext/voice/OmegaStreamingTest.kt",
+   "bytes": 7240,
+   "sha256": "3e0986f6e24b54a9c6da4259317ed7bcb9096e704ea415ea8007f20497a6fd82"
+  },
+  {
+   "path": "android/app/src/test/java/com/vinext/voice/OrtBackendTest.kt",
+   "bytes": 1911,
+   "sha256": "dd41b654b04b60c56b8bdf98f357b484b0fda6cd4ece91018c0e1db9c642b340"
+  },
+  {
+   "path": "android/app/src/test/java/com/vinext/voice/PronunciationVectorsTest.kt",
+   "bytes": 2537,
+   "sha256": "c909a1ee352725e6a9cffc555cbd0999b48386040f9bbc8779261fbd9d0a0222"
+  },
+  {
+   "path": "android/app/src/test/java/com/vinext/voice/RouterVectorsTest.kt",
+   "bytes": 3367,
+   "sha256": "b151a546c5df93925f1199b1c1ae1430e43ad2f22492967ab9a13608e64b0eb4"
+  },
+  {
+   "path": "android/app/src/test/java/com/vinext/voice/TestIo.kt",
+   "bytes": 1606,
+   "sha256": "ab53090e74cdd9c449b235cf60c7a738a214ee72d925dda6af248d37c042b339"
+  },
+  {
+   "path": "android/app/src/test/java/com/vinext/voice/VoiceRegistryTest.kt",
+   "bytes": 2258,
+   "sha256": "5cdd51cbaa167c1dbc90180a939f4abe5c2a987422c6035f05c45c7b2394d6b2"
+  },
+  {
+   "path": "android/app/src/test/resources/vectors/chunk_vectors.json",
+   "bytes": 8912,
+   "sha256": "64fed589de447c2d43ffdf62e2ec2dbf1770877ceac21fe4b292fc3602f4a0ef"
+  },
+  {
+   "path": "android/app/src/test/resources/vectors/emoji_vectors.json",
+   "bytes": 1099,
+   "sha256": "3f15217e89d8672a9ab3e14105657f83d0e9db00749fb03556e25beb825f08aa"
+  },
+  {
+   "path": "android/app/src/test/resources/vectors/g2p_vectors.json",
+   "bytes": 6443,
+   "sha256": "fbf22f1e1ed9e85a7f662b350f359dab57339455990e18f268e50fe4ec5a240e"
+  },
+  {
+   "path": "android/app/src/test/resources/vectors/langseg_vectors.json",
+   "bytes": 1186,
+   "sha256": "a8478dd04886faa5683bf7f2b073ed8527adac630ef67bccb2fb5cfca57ee402"
+  },
+  {
+   "path": "android/app/src/test/resources/vectors/normalizer_vectors.json",
+   "bytes": 3391,
+   "sha256": "1fb7395787e771b7f007787d0d4f5e649fec02a1ea661f4bd290c7bbfa8c9aa6"
+  },
+  {
+   "path": "android/app/src/test/resources/vectors/pronunciation_vectors.json",
+   "bytes": 20348,
+   "sha256": "eeb63396f41494f1808e8f0858edb530b263703fae0eb2bc00572913f0152cd1"
+  },
+  {
+   "path": "android/app/src/test/resources/vectors/router_vectors.json",
+   "bytes": 2420,
+   "sha256": "972c5b96f9379c83cd43917103281c2af5b28622c565e1c8f5e776834f86d9e1"
+  },
+  {
+   "path": "android/build.gradle.kts",
+   "bytes": 294,
+   "sha256": "1a992fa0762d4bb130b3c3b2b4cda5523708ea472613232ad90a5f53a21e0f81"
+  },
+  {
+   "path": "android/gradle.properties",
+   "bytes": 109,
+   "sha256": "e6b436ff6a08da8b8c05e0e2fc1a7f40f41701bb506cd80fc2ddfd7b6e3b3b2b"
+  },
+  {
+   "path": "android/settings.gradle.kts",
+   "bytes": 552,
+   "sha256": "87975bcd29fe1373701770bbbcde390fddd3a3cf8b2c10d14b5e587104ac5294"
+  }
+ ]
+}

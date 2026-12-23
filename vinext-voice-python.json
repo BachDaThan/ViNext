@@ -1,0 +1,222 @@
+{
+ "manifest": "vinext-voice-tree",
+ "version": 5,
+ "part": "vinext-voice-python.json",
+ "commit": "867dcefc05672031b46b81644d6edaada7f4f37d",
+ "branch": "main",
+ "self_excluded": [
+  "vinext-voice-android.json",
+  "vinext-voice-python.json"
+ ],
+ "note": "Repo tree minus android/ and minus the two manifest files themselves.",
+ "generated_utc": "2026-12-23T13:58:13+00:00",
+ "file_count": 41,
+ "total_bytes": 439149,
+ "files": [
+  {
+   "path": ".github/workflows/android.yml",
+   "bytes": 1737,
+   "sha256": "f4af89e323fce5b71c8cd1d824c5490d9a8d6969bafce47dd6bbc882f0f95e7a"
+  },
+  {
+   "path": ".gitignore",
+   "bytes": 479,
+   "sha256": "897ec34633ab008fad8e16e65ddf3f926eb3ce018c1d930f1ad4bf703bb5c48a"
+  },
+  {
+   "path": "LICENSE",
+   "bytes": 1067,
+   "sha256": "e001b10de134852b12383f120b59c11b80315d39cc494883d7afde5ce0f7dc72"
+  },
+  {
+   "path": "LICENSES.md",
+   "bytes": 7580,
+   "sha256": "49b54ea1befd8c59e0d9a3dedabf846b5c60b83f7ff4fd615f3a1a5b91c6625e"
+  },
+  {
+   "path": "NOTICE",
+   "bytes": 991,
+   "sha256": "3f239750783d81292534abb0d4b98d302fae58c17469fe82caf353934226dd54"
+  },
+  {
+   "path": "README.md",
+   "bytes": 6649,
+   "sha256": "162a81315190897b33fe87685c04574f5912118c6cac0bc91b6adeae89972eab"
+  },
+  {
+   "path": "docs/ANDROID_TTS.md",
+   "bytes": 9632,
+   "sha256": "0eeb16430c3aec368caa7329332581a4fde9d2c8066a3848c1aad1921b93356b"
+  },
+  {
+   "path": "docs/ANIME.md",
+   "bytes": 4988,
+   "sha256": "46ad5be66268002e308d14e5b8437d857a452df89e64f288fa2898c39f666f65"
+  },
+  {
+   "path": "docs/ROUTER.md",
+   "bytes": 7200,
+   "sha256": "8836f6b5a43f23df739878056207dceab28c66dfa42fa30cb52e05bcc74ae9a0"
+  },
+  {
+   "path": "docs/VOICE_FX.md",
+   "bytes": 3764,
+   "sha256": "8bf8212c904bcfbc6aecc023747b8eef22ab32a25a62b7bbadabe4d3083ce5b2"
+  },
+  {
+   "path": "requirements.txt",
+   "bytes": 223,
+   "sha256": "aa3defb26d1934e35e4ba88848bf425a45cff4304b3c87c7db2de23fc0758857"
+  },
+  {
+   "path": "router/router.py",
+   "bytes": 11360,
+   "sha256": "d6674effff4f0e2bf4fa1a6d8ca66e2f96eefebcb53da992b48db131cbe78a0d"
+  },
+  {
+   "path": "scripts/audio_qc.py",
+   "bytes": 7908,
+   "sha256": "7823168b691152317ea44afc815f29a664a4476c024b0c133c48746c01c3d4e4"
+  },
+  {
+   "path": "scripts/check_kotlin_structure.py",
+   "bytes": 4243,
+   "sha256": "b49ec790f755b9426e5ddc9c106cdfae15c06d11f46bed5745dfbff9666e3e84"
+  },
+  {
+   "path": "scripts/data/vi_rimes.json",
+   "bytes": 33274,
+   "sha256": "96d3dd6b9b64471854db74bf547e0207773618eb21fbebde6045fdc0685d2001"
+  },
+  {
+   "path": "scripts/download_models.py",
+   "bytes": 5444,
+   "sha256": "85dc18e00172d9048e77256bf97d25180d749cfa8d3ec894cb0f7ed68c52a721"
+  },
+  {
+   "path": "scripts/gen_android_assets.py",
+   "bytes": 28514,
+   "sha256": "52f2297009ae0aa0645415c9f30f038843f3e2c455ecfbd03ee4baf8ccadb015"
+  },
+  {
+   "path": "scripts/gen_packs.py",
+   "bytes": 12928,
+   "sha256": "21f30838ebf2102cbf4da4168731b739eb8a5636cd06f0cdcbc0b4417124edfa"
+  },
+  {
+   "path": "scripts/gen_registry.py",
+   "bytes": 13182,
+   "sha256": "2d0915f066afa12dafc92646ed80862b38ac2496b4db027d826bf3e749881ff4"
+  },
+  {
+   "path": "scripts/synth_anime.py",
+   "bytes": 10974,
+   "sha256": "f6e0bd0397704322d671c0f02fba4f66b7fe602cc865de2e57ff44704abb0845"
+  },
+  {
+   "path": "scripts/synth_multi.py",
+   "bytes": 6085,
+   "sha256": "91e97fb9c273940b98276e0397bc0ae8242b22d9896b71cae815e8cf599e49f8"
+  },
+  {
+   "path": "scripts/synth_vi.py",
+   "bytes": 7276,
+   "sha256": "03c095ad0a1b97cf4839aa6d708221f7e68025c60ad782a784517e7735dbade1"
+  },
+  {
+   "path": "scripts/vi_text.py",
+   "bytes": 21384,
+   "sha256": "663f8f38cac5d2ee2d0746b65f2662ba2e9ec787974c66f6575a8c77ea040a0b"
+  },
+  {
+   "path": "scripts/voice_convert.py",
+   "bytes": 6811,
+   "sha256": "8749c547ccde3bfd20ab40757a31a13b8550c4337538163fb26ac0568c4ad1c9"
+  },
+  {
+   "path": "scripts/voice_fx.py",
+   "bytes": 14244,
+   "sha256": "07f52cae11007b7fe09739a95609ae08a9a429e08020bd48343b1a981a4150c3"
+  },
+  {
+   "path": "tests/test_edge_suite.py",
+   "bytes": 9492,
+   "sha256": "570fef8706013b59622ee0d3dba55a34521f3c5db7340b3022cfb8fcb530f6c8"
+  },
+  {
+   "path": "tests/test_emoji_preprocess.py",
+   "bytes": 5312,
+   "sha256": "51cb89049cd29a6b04be73f47a69c6f2da776bb1eb17863353874e866a702e0f"
+  },
+  {
+   "path": "tests/test_registry.py",
+   "bytes": 8070,
+   "sha256": "a736ee62dcba22ff3302793fe7e9b196b3fb84df2520720ad97cc46274d15671"
+  },
+  {
+   "path": "tests/test_router.py",
+   "bytes": 7449,
+   "sha256": "f3afacc47cfcd6a9207313f6ea8f9cbfa3f508533bc0d3e122a9f6927d4899c1"
+  },
+  {
+   "path": "tests/test_vi_text.py",
+   "bytes": 4635,
+   "sha256": "9efbd8e12d27a749b991fd8672ba621bf5a43d20ec82a3de382445cb6fe703db"
+  },
+  {
+   "path": "tests/test_voice_fx.py",
+   "bytes": 9589,
+   "sha256": "5ccda5a83861d50584b2960386879f768ea352fd5e473ab77efb122f247fb6b7"
+  },
+  {
+   "path": "tests/test_voice_packs.py",
+   "bytes": 8272,
+   "sha256": "51cfea56e2e910a1af762bc0e669d7b796fcca17b1d7a236f589deee1654434b"
+  },
+  {
+   "path": "voices/packs/pack_1.json",
+   "bytes": 18988,
+   "sha256": "837ea2e2138d2e61298cb080a7477d9332203dc61a5537cb86a5cd706b99d0ab"
+  },
+  {
+   "path": "voices/packs/pack_2.json",
+   "bytes": 18290,
+   "sha256": "247c5e41e0d8735a6932b5f258824c36b85533816365bf506c08108712dee204"
+  },
+  {
+   "path": "voices/packs/pack_3.json",
+   "bytes": 19150,
+   "sha256": "f9b04eb502c348ba9e3c8636aca33fb00efeb655d8031bf33d1f50224493ca08"
+  },
+  {
+   "path": "voices/packs/pack_4.json",
+   "bytes": 12347,
+   "sha256": "314abda085b1e0aa9cff00fbd1ea8ff5776e6293b1fbfbc775e69ffd5cb9db30"
+  },
+  {
+   "path": "voices/packs/pack_5.json",
+   "bytes": 12711,
+   "sha256": "329e0f0779b3bdc045007b1c65b2b937ffff1d1c93da78660c8370397554e82f"
+  },
+  {
+   "path": "voices/packs/pack_6.json",
+   "bytes": 36808,
+   "sha256": "004652fd3557bfbbd3927ccac260d8379f488cbbe721f6a7c740c188f08dee3b"
+  },
+  {
+   "path": "voices/pronunciation_dict.json",
+   "bytes": 1788,
+   "sha256": "3424db9a42088d2904d717d1e47fae5beab7432ea7693ef1a58b6fb248484375"
+  },
+  {
+   "path": "voices/ref_kokoro_voices.json",
+   "bytes": 5560,
+   "sha256": "79098e62cde5c4c8199a17260ac6302d7aeee52b79f0e64cee64a3b6034e487c"
+  },
+  {
+   "path": "voices/registry.json",
+   "bytes": 32751,
+   "sha256": "6620beb4d5ff6b9f1f2048648535ce0b82fabbb5a7f6e604ddcf96df522b39c9"
+  }
+ ]
+}
