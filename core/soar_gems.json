@@ -17,17 +17,17 @@
   },
   "anti_bloat": {"tokens_before": 120, "tokens_after": 23, "rules_extracted": 8, "saved": 97, "roundtrip_verified": true},
   "anti_bloat_distillation": {
-    "tokens_before": 167,
-    "tokens_after": 166,
+    "tokens_before": 175,
+    "tokens_after": 174,
     "rules_extracted": 1,
     "max_depth": 1,
     "saved": 1,
     "roundtrip_verified": true,
     "macros": ["G0=(shl2 r1,r0; add r0,r1)"]
   },
-  "novelty_stats": {"steps": 25000, "unique_behaviors": 6448, "archive_size": 48},
+  "novelty_stats": {"steps": 25000, "unique_behaviors": 6981, "archive_size": 48},
   "novelty_archive": [
-    {"fingerprint": "49b8d7f563ae4204", "alg_class": "bitset_filter", "alg_flags": 835, "ops": 2, "novelty_score": 86.07, "collision_pct": 62, "program": "and r1, r0; mov r0, r1"},
+    {"fingerprint": "49b8d7f563ae4204", "alg_class": "bitset_filter", "alg_flags": 835, "ops": 2, "novelty_score": 86.07, "collision_pct": 62, "program": "mov r3, r1; and r0, r3"},
     {"fingerprint": "362749ed06f56c0e", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 2, "novelty_score": 85.93, "collision_pct": 96, "program": "and r0, r3; add r0, r3"},
     {"fingerprint": "a834bfc4b1e1f9e1", "alg_class": "bitset_filter", "alg_flags": 841, "ops": 2, "novelty_score": 85.64, "collision_pct": 96, "program": "and r1, r3; and r0, r1"},
     {"fingerprint": "7d0174f6a793fc33", "alg_class": "bitset_filter", "alg_flags": 584, "ops": 2, "novelty_score": 85.50, "collision_pct": 96, "program": "sub r2, r1; and r0, r3"},
@@ -94,5 +94,5 @@
   ],
   "cascade_bounds": {"checked":3,"elided":2,"hoisted_invariants":1},
   "expevolve": {"sketches_verified":14,"hdc_persisted":0},
-  "blake3": "2cfbbf96113b3d62900a5f141aa4907d8b8dd05ea23da6545c8b9f5825d00fa5"
+  "blake3": "2b5bc270cf353b5f1b69672d8c45fc9371f6cd0de777b7eb692a78c8f5213225"
 }
