@@ -240,7 +240,7 @@ jobs:
           - \`vinext-phantom-launcher.apk\` (signed and apksigner-verified; four ABIs; Android versionCode ${ANDROID_VERSION_CODE}; signer: ${APK_SIGNING_NOTE}, certificate SHA-256: ${ANDROID_CERT_SHA256})
           - \`genesis_compiler-linux-x64\` (Stage 1==2==3 SHA-256 verified self-hosted compiler)
           - \`vinext-web-tv-pwa.zip\`, \`vinext-phantom-launcher-android-src.zip\`, \`vinext-phantom-launcher-ios-swiftpm.zip\`, \`vinext-r1-armhf\`
-          - \`vinext-living-app-ota.zip\` + FIPS 205 SLH-DSA-SHAKE-128f signed \`genesis_compiler.vndelta\\`
+          - \`vinext-living-app-ota.zip\` + FIPS 205 SLH-DSA-SHAKE-128f signed \`genesis_compiler.vndelta\`
 
           **v9.1 VINEXT-OMNI-CAPSULE (offline packaging & sandbox):**
           - \`vinext-omni-capsule.com\` (APE polyglot, real MinGW PE32+ relocated + POSIX ELF + ZIP tail: Kolmogorov-HDC lexicon + root_pk + SLH root sig + \`vinext_omni.component.wasm\` + \`sdf_engine.wasm\`)
