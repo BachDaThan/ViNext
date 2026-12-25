@@ -1,0 +1,140 @@
+name: Android signing bootstrap (manual)
+
+# Manual bootstrap only. GH_PAT must be a fine-grained token with Actions write
+# permission on this repository. This workflow never checks out repository code
+# before using that token and never prints keystore or password values.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type BOOTSTRAP to authorize creating a new signing key
+        required: true
+        type: string
+      build:
+        description: Dispatch release-omega.yml after configuring signing
+        required: true
+        default: true
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: android-signing-bootstrap-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    name: Create Android release signing identity
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Create key and configure repository signing inputs
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          REPO: ${{ github.repository }}
+          CONFIRM: ${{ inputs.confirm }}
+          TRIGGER_RELEASE: ${{ inputs.build }}
+          EXPECTED_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          umask 077
+
+          if [[ "${EXPECTED_REF:-}" != "refs/heads/main" ]]; then
+            echo "Run this workflow from main; refusing a branch bootstrap." >&2
+            exit 2
+          fi
+          if [[ "${CONFIRM:-}" != "BOOTSTRAP" ]]; then
+            echo "Type BOOTSTRAP in the workflow confirmation field." >&2
+            exit 2
+          fi
+          if [[ -z "${GH_TOKEN:-}" || -z "${REPO:-}" ]]; then
+            echo "GH_PAT or repository identity is missing." >&2
+            exit 2
+          fi
+
+          repo="$REPO"
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+
+          # Never replace an existing release identity or certificate pin.
+          existing_secrets=$(gh api --paginate "repos/$repo/actions/secrets?per_page=100" --jq '.secrets[].name')
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if grep -Fqx -- "$name" <<<"$existing_secrets"; then
+              echo "Refusing to overwrite existing repository secret: $name" >&2
+              exit 2
+            fi
+          done
+          existing_variable=$(gh api --paginate "repos/$repo/actions/variables?per_page=100" --jq '.variables[] | select(.name == "ANDROID_RELEASE_CERT_SHA256") | .name')
+          if [[ -n "$existing_variable" ]]; then
+            echo "Refusing to overwrite existing ANDROID_RELEASE_CERT_SHA256 variable." >&2
+            exit 2
+          fi
+
+          # PKCS12 requires the store and key passwords to match for this flow.
+          store_password=$(openssl rand -hex 32)
+          key_password="$store_password"
+          alias="vinext-release"
+          echo "::add-mask::$store_password"
+
+          keytool -genkeypair \
+            -keystore "$tmp/release.p12" \
+            -storetype PKCS12 \
+            -alias "$alias" \
+            -keyalg RSA \
+            -keysize 3072 \
+            -validity 10000 \
+            -dname "CN=ViNext Android Release, OU=ViNext, O=ViNext, C=VN" \
+            -storepass "$store_password" \
+            -keypass "$key_password"
+          keytool -list \
+            -keystore "$tmp/release.p12" \
+            -storepass "$store_password" >/dev/null
+
+          base64 -w0 "$tmp/release.p12" > "$tmp/keystore.b64"
+          printf '%s' "$store_password" > "$tmp/store.pass"
+          printf '%s' "$key_password" > "$tmp/key.pass"
+          printf '%s' "$alias" > "$tmp/alias"
+
+          certificate_sha256=$(
+            keytool -list -v \
+              -keystore "$tmp/release.p12" \
+              -storepass "$store_password" \
+              -alias "$alias" |
+              awk '/SHA256:/ { print $2; exit }' |
+              tr -d ':' |
+              tr '[:upper:]' '[:lower:]'
+          )
+          if [[ ! "$certificate_sha256" =~ ^[[:xdigit:]]{64}$ ]]; then
+            echo "Could not determine a valid certificate SHA-256 fingerprint." >&2
+            exit 1
+          fi
+
+          # gh secret set reads each value from stdin; no value is logged here.
+          gh secret set ANDROID_KEYSTORE_BASE64 --repo "$repo" < "$tmp/keystore.b64"
+          gh secret set ANDROID_KEYSTORE_PASSWORD --repo "$repo" < "$tmp/store.pass"
+          gh secret set ANDROID_KEY_ALIAS --repo "$repo" < "$tmp/alias"
+          gh secret set ANDROID_KEY_PASSWORD --repo "$repo" < "$tmp/key.pass"
+
+          # The installed gh version may not provide `gh variable`; use the API.
+          gh api --method POST "repos/$repo/actions/variables" \
+            -f name=ANDROID_RELEASE_CERT_SHA256 \
+            -f value="$certificate_sha256" >/dev/null
+
+          echo "Android signing inputs configured successfully."
+          echo "ANDROID_RELEASE_CERT_SHA256=$certificate_sha256"
+
+          if [[ "$TRIGGER_RELEASE" == "true" ]]; then
+            if ! gh workflow run release-omega.yml --repo "$repo" --ref main; then
+              echo "Signing inputs were configured, but release dispatch failed. Dispatch release-omega.yml manually." >&2
+              exit 1
+            fi
+            echo "release-omega.yml dispatched on main; check Actions for the APK build result."
+          else
+            echo "Signing inputs configured; release build was not dispatched."
+          fi
