@@ -16,7 +16,7 @@
 #define GENESIS_VERSION "0.8.0-vinext"
 #define ELF_VADDR       0x400000ULL
 #define HDR_SIZE        176
-#define DEFAULT_BSS     851968  /* 832 KB (< 1 MB total footprint with text) */
+#define DEFAULT_BSS     915520  /* 832 KB + compact semantic metadata arena */
 #define TINY_BSS        65536   /* 64 KB for embedded/tiny programs */
 
 #define MAX_SRC         131072
@@ -32,6 +32,18 @@
 #define MAX_STRUCTS     64
 #define MAX_FIELDS      256
 #define MAX_IMPORTS     32
+#define MAX_PARAMS      8
+#define MAX_CALL_DEPTH  16
+#define MAX_DEFERRED_CALLS 256
+
+/* Negative type IDs are builtin/legacy types; nonnegative IDs are struct IDs. */
+#define TY_UNKNOWN (-1)
+#define TY_VOID    (-2)
+#define TY_BOOL    (-3)
+#define TY_I64     (-4)
+#define TY_U8      (-5)
+#define TY_I8      (-6)
+#define TY_ANY     (-7)
 
 enum {
     TOK_EOF = 0, TOK_INT, TOK_STR, TOK_IDENT,
@@ -111,9 +123,21 @@ static uint8_t  namebuf[MAX_NAMEBUF];
 static int64_t  namebuf_len;
 
 static int64_t  fn_noff[MAX_SYMS], fn_nlen[MAX_SYMS], fn_lbl[MAX_SYMS], fn_defined[MAX_SYMS], fn_rtype[MAX_SYMS];
-static int64_t  fn_ls[MAX_SYMS], fn_le[MAX_SYMS];
+static int64_t fn_ls[MAX_SYMS], fn_le[MAX_SYMS];
 static uint8_t  fn_used[MAX_SYMS];
 static int64_t  fn_cnt;
+static int64_t  fn_param_start[MAX_SYMS], fn_nparams[MAX_SYMS];
+static int64_t  param_types[MAX_SYMS * MAX_PARAMS];
+static int64_t  param_count;
+
+static int64_t  deferred_fn[MAX_DEFERRED_CALLS];
+static int64_t  deferred_nargs[MAX_DEFERRED_CALLS];
+static int64_t  deferred_types[MAX_DEFERRED_CALLS * MAX_PARAMS];
+static int64_t  deferred_count;
+static int64_t  arg_type_stack[MAX_CALL_DEPTH * MAX_PARAMS];
+static int64_t  last_call_types[MAX_PARAMS];
+static int64_t  arg_depth;
+static int64_t  cur_fn_index, cur_return_type, cur_has_return, cur_has_return_value;
 
 static int64_t  gl_noff[MAX_SYMS], gl_nlen[MAX_SYMS], gl_stype[MAX_SYMS];
 static int64_t  gl_cnt;
@@ -180,6 +204,14 @@ static int span_eq_cstr(int64_t off, int64_t len, const char *s) {
         i++;
     }
     return i == len && s[i] == 0;
+}
+
+static int bool_literal_span(int64_t off, int64_t len) {
+    return span_eq_cstr(off, len, "true") || span_eq_cstr(off, len, "false") ||
+           span_eq_cstr(off, len, "sai") || span_eq_cstr(off, len, "\xc4\x91\xc3\xbang") ||
+           span_eq_cstr(off, len, "\xe7\x9c\x9f") || span_eq_cstr(off, len, "\xe5\x81\xbd") ||
+           span_eq_cstr(off, len, "\xec\xb0\xb8") ||
+           span_eq_cstr(off, len, "\xea\xb1\xb0\xec\xa7\x93");
 }
 
 static int name_eq_span(int64_t noff, int64_t nlen, int64_t soff, int64_t slen) {
@@ -437,7 +469,9 @@ static int64_t find_or_add_fn(int64_t off, int64_t len) {
     fn_nlen[i] = len;
     fn_lbl[i] = new_lbl();
     fn_defined[i] = 0;
-    fn_rtype[i] = -1;
+    fn_rtype[i] = TY_UNKNOWN;
+    fn_nparams[i] = -1;
+    fn_param_start[i] = 0;
     return i;
 }
 
@@ -489,6 +523,33 @@ static int64_t find_struct(int64_t off, int64_t len) {
     return -1;
 }
 
+static int type_is_numeric(int64_t t) {
+    return t == TY_I64 || t == TY_U8 || t == TY_I8 || t == TY_BOOL ||
+           t == TY_ANY || t == TY_UNKNOWN;
+}
+
+static int type_compatible(int64_t expected, int64_t actual) {
+    if (expected == TY_ANY || actual == TY_ANY ||
+        expected == TY_UNKNOWN || actual == TY_UNKNOWN) return 1;
+    if (expected == actual) return 1;
+    if (type_is_numeric(expected) && type_is_numeric(actual)) return 1;
+    /* ViNext structs and strings are raw 64-bit pointer values in the current
+     * backend.  Preserve that explicit raw-pointer escape hatch, but do not
+     * confuse two different struct types. */
+    if (expected == TY_I64 && actual >= 0) return 1;
+    if (actual == TY_I64 && expected >= 0) return 1;
+    return 0;
+}
+
+static void require_type(int64_t expected, int64_t actual, const char *message) {
+    if (!type_compatible(expected, actual)) die(message);
+}
+
+static int64_t param_type(int64_t fn, int64_t index) {
+    if (fn < 0 || fn >= fn_cnt || index < 0 || index >= fn_nparams[fn]) return TY_UNKNOWN;
+    return param_types[fn_param_start[fn] + index];
+}
+
 static int64_t find_field(int64_t si, int64_t off, int64_t len) {
     if (si >= 0) {
         int64_t fs = st_fstart[si], fc = st_fcnt[si];
@@ -506,9 +567,20 @@ static int64_t find_field(int64_t si, int64_t off, int64_t len) {
 
 static int64_t parse_type_name(void) {
     if (cur_kind != TOK_IDENT) die("expected type name");
-    int64_t si = find_struct(cur_off, cur_len);
+    int64_t st = TY_UNKNOWN;
+    if (span_eq_cstr(cur_off, cur_len, "i64")) st = TY_I64;
+    else if (span_eq_cstr(cur_off, cur_len, "bool")) st = TY_BOOL;
+    else if (span_eq_cstr(cur_off, cur_len, "u8")) st = TY_U8;
+    else if (span_eq_cstr(cur_off, cur_len, "i8")) st = TY_I8;
+    else if (span_eq_cstr(cur_off, cur_len, "void")) st = TY_VOID;
+    else {
+        st = find_struct(cur_off, cur_len);
+        if (st < 0) die("unknown type name");
+    }
     next_tok();
     if (cur_kind == TOK_LT) {
+        /* Keep the existing raw struct representation for Vec<T>/Map<K,V>.
+         * Generic element-type checking is a separate, later semantic pass. */
         int64_t depth = 1;
         next_tok();
         while (depth > 0 && cur_kind != TOK_EOF) {
@@ -516,8 +588,9 @@ static int64_t parse_type_name(void) {
             else if (cur_kind == TOK_GT) depth--;
             next_tok();
         }
+        if (depth != 0) die("unterminated generic type");
     }
-    return si;
+    return st;
 }
 
 static int64_t skip_type_ann(void) {
@@ -533,26 +606,67 @@ static void parse_stmt(void);
 
 static int64_t parse_args(void) {
     int64_t n = 0;
+    if (arg_depth >= MAX_CALL_DEPTH) die("call nesting too deep");
+    int64_t row = arg_depth++;
     expect(TOK_LPAREN);
     while (cur_kind != TOK_RPAREN && cur_kind != TOK_EOF) {
+        if (n >= MAX_PARAMS) die("too many call arguments");
         parse_expr();
+        arg_type_stack[row * MAX_PARAMS + n] = last_stype;
         n++;
         if (cur_kind == TOK_COMMA) next_tok();
         else break;
     }
     expect(TOK_RPAREN);
+    for (int64_t i = 0; i < n; i++) last_call_types[i] = arg_type_stack[row * MAX_PARAMS + i];
+    arg_depth--;
     return n;
 }
 
+static void check_call_now(int64_t fi, int64_t nargs) {
+    if (fi < 0 || fi >= fn_cnt || fn_nparams[fi] < 0) die("undefined function signature");
+    if (nargs != fn_nparams[fi]) die("function argument count mismatch");
+    for (int64_t i = 0; i < nargs; i++) {
+        require_type(param_type(fi, i), last_call_types[i], "function argument type mismatch");
+    }
+}
+
+static void record_or_check_call(int64_t fi, int64_t nargs) {
+    if (fn_nparams[fi] >= 0) {
+        check_call_now(fi, nargs);
+        return;
+    }
+    if (deferred_count >= MAX_DEFERRED_CALLS) die("too many forward calls");
+    int64_t at = deferred_count++;
+    deferred_fn[at] = fi;
+    deferred_nargs[at] = nargs;
+    for (int64_t i = 0; i < nargs; i++) deferred_types[at * MAX_PARAMS + i] = last_call_types[i];
+}
+
+static void validate_deferred_calls(void) {
+    for (int64_t at = 0; at < deferred_count; at++) {
+        int64_t fi = deferred_fn[at];
+        if (fi < 0 || fi >= fn_cnt || fn_nparams[fi] < 0) die("undefined function");
+        int64_t nargs = deferred_nargs[at];
+        if (nargs != fn_nparams[fi]) die("function argument count mismatch");
+        for (int64_t i = 0; i < nargs; i++) {
+            require_type(param_type(fi, i), deferred_types[at * MAX_PARAMS + i],
+                         "function argument type mismatch");
+        }
+    }
+}
+
 static void parse_primary(void) {
-    last_stype = -1;
+    last_stype = TY_UNKNOWN;
     if (cur_kind == TOK_INT) {
         emit_lir(LIR_CONST, cur_val);
+        last_stype = bool_literal_span(cur_off, cur_len) ? TY_BOOL : TY_I64;
         next_tok();
         return;
     }
     if (cur_kind == TOK_STR) {
         emit_lir(LIR_STR, cur_val);
+        last_stype = TY_I64; /* string literals are raw pointers in this backend */
         next_tok();
         return;
     }
@@ -577,45 +691,79 @@ static void parse_primary(void) {
             next_tok();
             expect(TOK_RPAREN);
             emit_lir(LIR_CONST, sz);
+            last_stype = TY_I64;
             return;
         }
         if (cur_kind == TOK_LPAREN) {
             int64_t nargs = parse_args();
-            last_stype = -1;
-            if (span_eq_cstr(off, len, "load8")) { emit_lir(LIR_LOAD8, 0); return; }
-            if (span_eq_cstr(off, len, "store8")) { emit_lir(LIR_STORE8, 0); return; }
-            if (span_eq_cstr(off, len, "load64")) { emit_lir(LIR_LOAD64, 0); return; }
-            if (span_eq_cstr(off, len, "store64")) { emit_lir(LIR_STORE64, 0); return; }
-            if (span_eq_cstr(off, len, "heap_base")) { emit_lir(LIR_HEAP_BASE, 0); return; }
-            if (span_eq_cstr(off, len, "argc")) { emit_lir(LIR_ARGC, 0); return; }
-            if (span_eq_cstr(off, len, "argv")) { emit_lir(LIR_ARGV, 0); return; }
+            if (span_eq_cstr(off, len, "load8")) {
+                if (nargs != 1) die("load8 expects one argument");
+                emit_lir(LIR_LOAD8, 0); last_stype = TY_U8; return;
+            }
+            if (span_eq_cstr(off, len, "store8")) {
+                if (nargs != 2) die("store8 expects two arguments");
+                emit_lir(LIR_STORE8, 0); last_stype = TY_VOID; return;
+            }
+            if (span_eq_cstr(off, len, "load64")) {
+                if (nargs != 1) die("load64 expects one argument");
+                emit_lir(LIR_LOAD64, 0); last_stype = TY_I64; return;
+            }
+            if (span_eq_cstr(off, len, "store64")) {
+                if (nargs != 2) die("store64 expects two arguments");
+                emit_lir(LIR_STORE64, 0); last_stype = TY_VOID; return;
+            }
+            if (span_eq_cstr(off, len, "heap_base")) {
+                if (nargs != 0) die("heap_base expects no arguments");
+                emit_lir(LIR_HEAP_BASE, 0); last_stype = TY_I64; return;
+            }
+            if (span_eq_cstr(off, len, "argc")) {
+                if (nargs != 0) die("argc expects no arguments");
+                emit_lir(LIR_ARGC, 0); last_stype = TY_I64; return;
+            }
+            if (span_eq_cstr(off, len, "argv")) {
+                if (nargs != 0) die("argv expects no arguments");
+                emit_lir(LIR_ARGV, 0); last_stype = TY_I64; return;
+            }
             if (span_eq_cstr(off, len, "print_int") || span_eq_cstr(off, len, "in_so")) {
-                emit_lir(LIR_PRINT_INT, 0); return;
+                if (nargs != 1) die("print_int expects one argument");
+                emit_lir(LIR_PRINT_INT, 0); last_stype = TY_VOID; return;
             }
             if (span_eq_cstr(off, len, "print_str") || span_eq_cstr(off, len, "in_chuoi")) {
-                emit_lir(LIR_PRINT_STR, 0); return;
+                if (nargs != 1) die("print_str expects one argument");
+                emit_lir(LIR_PRINT_STR, 0); last_stype = TY_VOID; return;
             }
             if (span_eq_cstr(off, len, "syscall0") || span_eq_cstr(off, len, "syscall1") ||
                 span_eq_cstr(off, len, "syscall2") || span_eq_cstr(off, len, "syscall3") ||
                 span_eq_cstr(off, len, "syscall4") || span_eq_cstr(off, len, "syscall5") ||
                 span_eq_cstr(off, len, "syscall6")) {
+                int64_t expected = span_eq_cstr(off, len, "syscall0") ? 0 :
+                                   span_eq_cstr(off, len, "syscall1") ? 1 :
+                                   span_eq_cstr(off, len, "syscall2") ? 2 :
+                                   span_eq_cstr(off, len, "syscall3") ? 3 :
+                                   span_eq_cstr(off, len, "syscall4") ? 4 :
+                                   span_eq_cstr(off, len, "syscall5") ? 5 : 6;
+                /* syscallN includes the syscall number plus N arguments. */
+                if (nargs != expected + 1) die("syscall argument count mismatch");
                 emit_lir(LIR_SYSCALL, nargs);
+                last_stype = TY_I64;
                 return;
             }
             if (span_eq_cstr(off, len, "call_abi")) {
                 if (nargs < 1 || nargs > 7) die("call_abi expects 1..7 args");
                 emit_lir(LIR_CALL_ABI, nargs);
+                last_stype = TY_I64;
                 return;
             }
             if (span_eq_cstr(off, len, "heal_raise")) {
-                emit_lir(LIR_HEAL_RAISE, 0);
-                return;
+                if (nargs != 1) die("heal_raise expects one argument");
+                emit_lir(LIR_HEAL_RAISE, 0); last_stype = TY_I64; return;
             }
             if (span_eq_cstr(off, len, "fault_code")) {
-                emit_lir(LIR_FAULT_CODE, 0);
-                return;
+                if (nargs != 0) die("fault_code expects no arguments");
+                emit_lir(LIR_FAULT_CODE, 0); last_stype = TY_I64; return;
             }
             int64_t fi = find_or_add_fn(off, len);
+            record_or_check_call(fi, nargs);
             emit_lir(LIR_CALL, fi | (nargs << 20));
             last_stype = fn_rtype[fi];
             return;
@@ -628,6 +776,7 @@ static void parse_primary(void) {
                 int64_t fi = find_field(si, cur_off, cur_len);
                 next_tok();
                 emit_lir(LIR_CONST, fd_off[fi]);
+                last_stype = TY_I64;
                 return;
             }
         }
@@ -640,6 +789,7 @@ static void parse_primary(void) {
         int64_t ci = find_const(off, len);
         if (ci >= 0) {
             emit_lir(LIR_CONST, cn_val[ci]);
+            last_stype = TY_I64;
             return;
         }
         int64_t gi = find_global(off, len);
@@ -664,7 +814,7 @@ static void parse_postfix(void) {
             emit_lir(LIR_MUL, 0);
             emit_lir(LIR_ADD, 0);
             emit_lir(LIR_LOAD64, 0);
-            last_stype = -1;
+            last_stype = TY_I64; /* raw array elements in the current backend */
         } else {
             int64_t st = last_stype;
             next_tok();
@@ -680,9 +830,28 @@ static void parse_postfix(void) {
 }
 
 static void parse_unary(void) {
-    if (cur_kind == TOK_MINUS) { next_tok(); parse_unary(); emit_lir(LIR_NEG, 0); last_stype = -1; return; }
-    if (cur_kind == TOK_BANG)  { next_tok(); parse_unary(); emit_lir(LIR_NOT, 0); last_stype = -1; return; }
-    if (cur_kind == TOK_TILDE) { next_tok(); parse_unary(); emit_lir(LIR_BNOT, 0); last_stype = -1; return; }
+    if (cur_kind == TOK_MINUS) {
+        next_tok();
+        parse_unary();
+        if (!type_is_numeric(last_stype)) die("unary minus requires a numeric type");
+        emit_lir(LIR_NEG, 0);
+        return;
+    }
+    if (cur_kind == TOK_BANG) {
+        next_tok();
+        parse_unary();
+        if (!type_is_numeric(last_stype)) die("logical not requires a scalar");
+        emit_lir(LIR_NOT, 0);
+        last_stype = TY_BOOL;
+        return;
+    }
+    if (cur_kind == TOK_TILDE) {
+        next_tok();
+        parse_unary();
+        if (!type_is_numeric(last_stype)) die("bitwise not requires a numeric type");
+        emit_lir(LIR_BNOT, 0);
+        return;
+    }
     parse_postfix();
 }
 
@@ -780,6 +949,13 @@ static void parse_or(void) {
 
 static void parse_expr(void) { parse_or(); }
 
+static int64_t local_type_by_slot(int64_t slot, int64_t is_param) {
+    for (int64_t i = loc_cnt - 1; i >= 0; i--) {
+        if (loc_is_param[i] == is_param && loc_slot[i] == slot) return loc_stype[i];
+    }
+    return TY_UNKNOWN;
+}
+
 static void parse_block(void) {
     expect(TOK_LBRACE);
     while (cur_kind != TOK_RBRACE && cur_kind != TOK_EOF) parse_stmt();
@@ -796,10 +972,18 @@ static void parse_assign_or_expr(void) {
         uint8_t lop = lir_op[lir_len - 1];
         int64_t larg = lir_arg[lir_len - 1];
         if ((lop == LIR_LOAD_LOCAL || lop == LIR_LOAD_PARAM || lop == LIR_LOAD_GLOBAL) && lir_len == start + 1) {
+            int64_t target_type = lop == LIR_LOAD_GLOBAL ? gl_stype[larg] :
+                                  local_type_by_slot(larg, lop == LIR_LOAD_PARAM);
             if (op == TOK_EQ) lir_len--;
             parse_expr();
-            if (op == TOK_PLUSEQ) emit_lir(LIR_ADD, 0);
-            else if (op == TOK_MINUSEQ) emit_lir(LIR_SUB, 0);
+            if (op == TOK_EQ) require_type(target_type, last_stype, "assignment type mismatch");
+            else {
+                if (!type_is_numeric(target_type) || !type_is_numeric(last_stype))
+                    die("compound assignment requires numeric types");
+                if (op == TOK_PLUSEQ) emit_lir(LIR_ADD, 0);
+                else emit_lir(LIR_SUB, 0);
+                last_stype = target_type;
+            }
             if (lop == LIR_LOAD_LOCAL) emit_lir(LIR_STORE_LOCAL, larg);
             else if (lop == LIR_LOAD_PARAM) emit_lir(LIR_STORE_PARAM, larg);
             else emit_lir(LIR_STORE_GLOBAL, larg);
@@ -828,18 +1012,20 @@ static void parse_let_no_semi(void) {
     int64_t off = cur_off, len = cur_len;
     next_tok();
     int64_t st = skip_type_ann();
+    int64_t explicit_type = st >= 0 || st == TY_BOOL || st == TY_I64 || st == TY_U8 ||
+                            st == TY_I8 || st == TY_VOID;
     int64_t idx = loc_cnt;
     int64_t slot = add_local(off, len, 0);
     if (cur_kind == TOK_EQ) {
         next_tok();
         parse_expr();
-        if (st < 0) st = last_stype;
-        if (lir_len > 0) {
-            uint8_t eo = lir_op[lir_len - 1];
-            if (eo != LIR_CALL && eo != LIR_LOAD_LOCAL && eo != LIR_LOAD_PARAM && eo != LIR_LOAD_GLOBAL && eo != LIR_LOAD64) st = -1;
-        }
+        if (!explicit_type) st = last_stype;
+        else require_type(st, last_stype, "initializer type mismatch");
+        if (st == TY_VOID || st == TY_UNKNOWN) die("cannot infer a value type");
         emit_lir(LIR_STORE_LOCAL, slot);
     } else {
+        if (!explicit_type) st = TY_I64;
+        if (st == TY_VOID) die("void variable declaration");
         emit_lir(LIR_CONST, 0);
         emit_lir(LIR_STORE_LOCAL, slot);
     }
@@ -936,10 +1122,24 @@ static void parse_stmt(void) {
     }
     if (cur_kind == TOK_RETURN) {
         next_tok();
+        int64_t returned_type = TY_VOID;
         if (cur_kind == TOK_SEMI) {
             emit_lir(LIR_CONST, 0);
         } else {
             parse_expr();
+            returned_type = last_stype;
+        }
+        if (cur_fn_index >= 0) {
+            int64_t declared = fn_rtype[cur_fn_index];
+            if (declared != TY_UNKNOWN) require_type(declared, returned_type, "return type mismatch");
+            if (!cur_has_return) {
+                cur_has_return = 1;
+                cur_has_return_value = returned_type != TY_VOID;
+                cur_return_type = returned_type;
+            } else {
+                if (cur_has_return_value != (returned_type != TY_VOID) ||
+                    !type_compatible(cur_return_type, returned_type)) die("inconsistent return types");
+            }
         }
         for (int64_t td = 0; td < try_depth; td++) emit_lir(LIR_TRY_END, 0);
         emit_lir(LIR_RET, 0);
@@ -1089,6 +1289,8 @@ static void parse_top_loop(void) {
             int64_t off = cur_off, len = cur_len;
             next_tok();
             int64_t gst = skip_type_ann();
+            if (gst == TY_UNKNOWN) gst = TY_I64;
+            if (gst == TY_VOID) die("void global");
             if (gl_cnt >= MAX_SYMS) die("too many globals");
             gl_noff[gl_cnt] = intern_span(off, len);
             gl_nlen[gl_cnt] = len;
@@ -1099,20 +1301,34 @@ static void parse_top_loop(void) {
             next_tok();
             if (cur_kind != TOK_IDENT) die("expected function name");
             int64_t fi = find_or_add_fn(cur_off, cur_len);
+            if (fn_defined[fi]) die("duplicate function definition");
             fn_defined[fi] = 1;
             next_tok();
             loc_cnt = 0; cur_nparams = 0; cur_nlocals = 0; try_depth = 0;
+            fn_param_start[fi] = param_count;
+            cur_fn_index = fi;
+            cur_return_type = TY_UNKNOWN;
+            cur_has_return = 0;
+            cur_has_return_value = 0;
+            fn_rtype[fi] = TY_UNKNOWN;
             expect(TOK_LPAREN);
             while (cur_kind != TOK_RPAREN && cur_kind != TOK_EOF) {
                 if (cur_kind != TOK_IDENT) die("expected param name");
+                if (cur_nparams >= MAX_PARAMS || param_count >= MAX_SYMS * MAX_PARAMS)
+                    die("too many function parameters");
                 int64_t lidx = loc_cnt;
                 add_local(cur_off, cur_len, 1);
                 next_tok();
-                loc_stype[lidx] = skip_type_ann();
+                int64_t pst = skip_type_ann();
+                if (pst == TY_UNKNOWN) pst = TY_ANY;
+                if (pst == TY_VOID) die("void parameter");
+                loc_stype[lidx] = pst;
+                param_types[param_count++] = pst;
                 if (cur_kind == TOK_COMMA) next_tok();
                 else break;
             }
             expect(TOK_RPAREN);
+            fn_nparams[fi] = cur_nparams;
             if (cur_kind == TOK_ARROW) {
                 next_tok();
                 fn_rtype[fi] = parse_type_name();
@@ -1120,6 +1336,11 @@ static void parse_top_loop(void) {
             emit_lir(LIR_LABEL, fn_lbl[fi]);
             int64_t bidx = emit_lir(LIR_FUNC_BEGIN, 0);
             parse_block();
+            if (fn_rtype[fi] == TY_UNKNOWN) {
+                fn_rtype[fi] = cur_has_return_value ?
+                    (cur_return_type == TY_UNKNOWN ? TY_ANY : cur_return_type) : TY_VOID;
+            }
+            cur_fn_index = -1;
             lir_arg[bidx] = (cur_nparams << 16) | cur_nlocals;
             emit_lir(LIR_FUNC_END, 0);
         } else {
@@ -2309,8 +2530,10 @@ int main(int argc, char **argv) {
     if (wire_flag) preprocess_vwire();
     src_top = src_len + 1;
     lex_line = 1;
+    cur_fn_index = -1;
 
     parse_program();
+    validate_deferred_calls();
     optimize_lir();
     if (emit_lir_flag) {
         for (int64_t i = 0; i < lir_len; i++) {

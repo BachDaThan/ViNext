@@ -10,6 +10,14 @@ add_library(vinext SHARED
     vinext_jni.c
     ${VINEXT_ROOT}/targets/tts_formant.c
     ${VINEXT_ROOT}/targets/audio_codec.c
+    ${VINEXT_ROOT}/targets/voice_sdk/vxs_common.c
+    ${VINEXT_ROOT}/targets/voice_sdk/vxs_narrative.c
+    ${VINEXT_ROOT}/targets/voice_sdk/vxs_text.c
+    ${VINEXT_ROOT}/targets/voice_sdk/vxs_governor.c
+    ${VINEXT_ROOT}/targets/voice_sdk/vxs_codec.c
+    ${VINEXT_ROOT}/targets/voice_sdk/vxs_fx.c
+    ${VINEXT_ROOT}/targets/voice_sdk/vxs_stft.c
+    ${VINEXT_ROOT}/targets/voice_sdk/vxs_jni.c
     ${VINEXT_ROOT}/targets/emit_backends.c
     ${VINEXT_ROOT}/targets/net_url.c
     ${VINEXT_ROOT}/targets/net_tls.c
@@ -39,7 +47,7 @@ add_library(vinext SHARED
     ${VINEXT_ROOT}/graphics_physics/pino.c
 )
 target_include_directories(vinext PRIVATE ${VINEXT_ROOT})
-target_compile_options(vinext PRIVATE -O2 -Wall -Wextra)
+target_compile_options(vinext PRIVATE -O2 -Wall -Wextra -DVXS_JNI)
 # NDK r26 and older default to 4 KB ELF LOAD alignment. Keep native libraries
 # loadable on Android devices with 16 KB system pages.
 target_link_options(vinext PRIVATE "-Wl,-z,max-page-size=16384")

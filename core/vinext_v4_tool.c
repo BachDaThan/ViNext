@@ -352,16 +352,19 @@ int main(int argc, char **argv) {
         vericode_report_t r;
         vericode_status_t st = vericode_verify_source(src, &r);
         free(src);
-        const char *sn = st == VC_PROVED ? "proved" : (st == VC_REFUTED ? "refuted" : "guarded");
-        printf("{\"status\":\"%s\",\"vars\":%d,\"requires\":%d,\"ensures\":%d,\"proved\":%d,\"guards\":%d,\"intent\":",
-               sn, r.vars_count, r.requires_count, r.ensures_count, r.ensures_proved, r.guards_emitted);
+        const char *sn = st == VC_PROVED ? "proved" : (st == VC_REFUTED ? "refuted" :
+                         (st == VC_ERROR ? "error" : "guarded"));
+        printf("{\"status\":\"%s\",\"vars\":%d,\"requires\":%d,\"ensures\":%d,\"proved\":%d,\"guards\":%d,\"parse_errors\":%d,\"error\":",
+               sn, r.vars_count, r.requires_count, r.ensures_count, r.ensures_proved, r.guards_emitted, r.parse_errors);
+        print_json_escaped(r.error);
+        fputs(",\"intent\":", stdout);
         print_json_escaped(r.intent);
         fputs(",\"counterexample\":", stdout);
         print_json_escaped(r.counterexample);
         fputs(",\"synth_code\":", stdout);
         print_json_escaped(r.synth_code);
         puts("}");
-        return st == VC_REFUTED ? 1 : 0;
+        return st == VC_REFUTED ? 1 : (st == VC_ERROR ? 2 : 0);
     }
 
     if (strcmp(cmd, "cov") == 0 && argc >= 4) {

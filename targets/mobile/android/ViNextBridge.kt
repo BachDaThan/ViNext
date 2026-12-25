@@ -77,6 +77,15 @@ object ViNextBridge {
     external fun nativeGovernorUpdate(deviceTempC: Float, batteryTempC: Float,
                                       ambientTempC: Float, sunlightLux: Float,
                                       batteryPercent: Float, steps: Int): IntArray?
+
+    /** v10.6 voice-SDK governor. Create once, update with a reusable four-int
+     * result array [threads, cooldownMs, throttled, floatBits], then destroy. */
+    external fun nativeVoiceThermalCreate(targetTempC: Double): Long
+    external fun nativeVoiceThermalUpdate(handle: Long, batteryTempC: Double,
+                                          batteryPercent: Double, dtSeconds: Double,
+                                          result: IntArray): Int
+    external fun nativeVoiceThermalDestroy(handle: Long)
+
     /** VAD controls feed actual 16 kHz microphone PCM to ph_audio_vad_process. */
     external fun nativeVadReset(rmsThreshold: Int, silenceFrames: Int, wakeHangoverFrames: Int): Int
     /** Returns [state, sleeping, below frames, above frames, sleep transitions, wake transitions]. */
