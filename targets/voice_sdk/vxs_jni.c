@@ -4,6 +4,8 @@
 #include <jni.h>
 #include <stdatomic.h>
 
+#include "vxs_gate.h"
+
 /* Four allocation-free JNI sessions.  A handle contains a slot and a generation;
  * a stale handle cannot acquire a slot that has since been reused.  State
  * transitions also serialize update/destroy without exposing a native pointer. */
@@ -15,6 +17,13 @@
 static vxs_thermal_governor_t jni_governors[VXS_JNI_GOVERNOR_SLOTS];
 static _Atomic uint8_t jni_state[VXS_JNI_GOVERNOR_SLOTS];
 static uint32_t jni_generation[VXS_JNI_GOVERNOR_SLOTS];
+static vxs_gate_stats_t jni_gate_stats;
+
+/* v11.0: every extern "C" entry funnels through the single pointer/bounds gate
+ * before touching shared state; a rejection is fail-closed (no partial state). */
+static int jni_gate(const void *p, size_t bytes, size_t min) {
+    return vxs_gate_enter(p, bytes, min, VXS_JNI_GOVERNOR_SLOTS, &jni_gate_stats);
+}
 
 static jlong make_handle(size_t slot) {
     uint64_t generation = jni_generation[slot];
@@ -43,8 +52,9 @@ static int acquire_active(jlong handle, size_t *slot_out) {
 
 JNIEXPORT jlong JNICALL Java_ai_vinext_ViNextBridge_nativeVoiceThermalCreate(
     JNIEnv *env, jclass cls, jdouble target_temp_c) {
-    (void)env;
     (void)cls;
+    /* v11.0 single gate: reject a null JNIEnv before any shared state is touched. */
+    if (jni_gate(env, sizeof(*env), 1) != 0) return 0;
     for (size_t i = 0; i < VXS_JNI_GOVERNOR_SLOTS; i++) {
         uint8_t expected = VXS_JNI_FREE;
         if (!atomic_compare_exchange_strong(&jni_state[i], &expected, VXS_JNI_BUSY)) continue;
@@ -59,8 +69,8 @@ JNIEXPORT jlong JNICALL Java_ai_vinext_ViNextBridge_nativeVoiceThermalCreate(
 
 JNIEXPORT void JNICALL Java_ai_vinext_ViNextBridge_nativeVoiceThermalDestroy(
     JNIEnv *env, jclass cls, jlong handle) {
-    (void)env;
     (void)cls;
+    if (jni_gate(env, sizeof(*env), 1) != 0) return;
     size_t slot = 0;
     if (acquire_active(handle, &slot) != 0) return;
     memset(&jni_governors[slot], 0, sizeof(jni_governors[slot]));
@@ -73,7 +83,11 @@ JNIEXPORT jint JNICALL Java_ai_vinext_ViNextBridge_nativeVoiceThermalUpdate(
     vxs_thermal_decision_t decision;
     size_t slot = 0;
     (void)cls;
-    if (!env || acquire_active(handle, &slot) != 0) return -1;
+    /* v11.0 single gate: JNIEnv plus the result array (4 x jint bounds). */
+    if (!env || jni_gate(env, sizeof(*env), 1) != 0) return -1;
+    if (result && jni_gate(result, sizeof(jint) * 4, sizeof(jint) * 4) != 0)
+        return -1;
+    if (acquire_active(handle, &slot) != 0) return -1;
     if (vxs_thermal_update(&jni_governors[slot], battery_temp_c, battery_pct,
                            dt_sec, &decision) != 0) {
         atomic_store_explicit(&jni_state[slot], VXS_JNI_ACTIVE, memory_order_release);

@@ -50,6 +50,9 @@ enum {
     TOK_FN, TOK_LET, TOK_GLOBAL, TOK_CONST,
     TOK_IF, TOK_ELSE, TOK_WHILE, TOK_FOR, TOK_RETURN, TOK_BREAK, TOK_CONTINUE,
     TOK_REQUIRE, TOK_STRUCT, TOK_IMPORT, TOK_TRY, TOK_RECOVER,
+    /* v11.0 language keywords */
+    TOK_DEFER, TOK_COMPTIME, TOK_AT, TOK_NOWRAP, TOK_INBOUNDS,
+    TOK_READ_VIEW, TOK_ARCHETYPE, TOK_STREAM,
     TOK_LPAREN, TOK_RPAREN, TOK_LBRACE, TOK_RBRACE, TOK_LBRACKET, TOK_RBRACKET,
     TOK_COMMA, TOK_SEMI, TOK_COLON, TOK_DOT, TOK_ARROW,
     TOK_PLUS, TOK_MINUS, TOK_STAR, TOK_SLASH, TOK_PERCENT,
@@ -78,7 +81,11 @@ enum {
     LIR_PRINT_INT, LIR_PRINT_STR,
     LIR_REQUIRE_CHK,
     LIR_CALL_ABI,
-    LIR_TRY_BEGIN, LIR_TRY_END, LIR_HEAL_RAISE, LIR_FAULT_CODE
+    LIR_TRY_BEGIN, LIR_TRY_END, LIR_HEAL_RAISE, LIR_FAULT_CODE,
+    /* v11.0 IR: defer runs a call fragment at block exit; the nowrap /
+     * inbounds flags are proof-gated metadata carried on an expression. */
+    LIR_DEFER_BEGIN, LIR_DEFER_END,
+    LIR_FLAG_NOWRAP, LIR_FLAG_INBOUNDS
 };
 
 enum {
@@ -133,6 +140,22 @@ static int64_t  param_count;
 static int64_t  deferred_fn[MAX_DEFERRED_CALLS];
 static int64_t  deferred_nargs[MAX_DEFERRED_CALLS];
 static int64_t  deferred_types[MAX_DEFERRED_CALLS * MAX_PARAMS];
+
+/* v11.0: deferred call fragments.  `defer f(args)` records the LIR slice
+ * emitted for the call and replays it at the end of the enclosing block. */
+#define MAX_DEFER_LIR 512
+static int64_t  defer_lir_start[MAX_DEFER_LIR];
+static int64_t  defer_lir_end[MAX_DEFER_LIR];
+static int64_t  defer_lir_count;
+
+/* v11.0: per-function annotation metadata (@require/@ensure/@zero_alloc/
+ * @pure/@specialize/@budget).  @require emits a runtime check; the rest are
+ * recorded as real metadata (interned spans) consumed by downstream tools. */
+#define MAX_FN_ANN 16
+static uint8_t  fn_ann_kind[MAX_SYMS][MAX_FN_ANN];   /* 1=require 2=ensure 3=zero_alloc 4=pure 5=specialize 6=budget */
+static int64_t  fn_ann_off[MAX_SYMS][MAX_FN_ANN];
+static int64_t  fn_ann_len[MAX_SYMS][MAX_FN_ANN];
+static int64_t  fn_ann_cnt[MAX_SYMS];
 static int64_t  deferred_count;
 static int64_t  arg_type_stack[MAX_CALL_DEPTH * MAX_PARAMS];
 static int64_t  last_call_types[MAX_PARAMS];
@@ -247,6 +270,19 @@ static int64_t kw_lookup(int64_t off, int64_t len, int64_t *val_out) {
     if (span_eq_cstr(off, len, "import")) return TOK_IMPORT;
     if (span_eq_cstr(off, len, "try")) return TOK_TRY;
     if (span_eq_cstr(off, len, "recover")) return TOK_RECOVER;
+    /* v11.0 keywords */
+    if (span_eq_cstr(off, len, "defer") || span_eq_cstr(off, len, "lam_ung"))
+        return TOK_DEFER;
+    if (span_eq_cstr(off, len, "comptime") || span_eq_cstr(off, len, "thoi_gian_lam"))
+        return TOK_COMPTIME;
+    if (span_eq_cstr(off, len, "nowrap") || span_eq_cstr(off, len, "khong_tron"))
+        return TOK_NOWRAP;
+    if (span_eq_cstr(off, len, "inbounds") || span_eq_cstr(off, len, "trong_phan_tu"))
+        return TOK_INBOUNDS;
+    if (span_eq_cstr(off, len, "read_view") || span_eq_cstr(off, len, "xem_tam"))
+        return TOK_READ_VIEW;
+    if (span_eq_cstr(off, len, "archetype")) return TOK_ARCHETYPE;
+    if (span_eq_cstr(off, len, "stream")) return TOK_STREAM;
     if (span_eq_cstr(off, len, "and")) return TOK_ANDAND;
     if (span_eq_cstr(off, len, "or")) return TOK_OROR;
     if (span_eq_cstr(off, len, "true")) { *val_out = 1; return TOK_INT; }
@@ -428,6 +464,20 @@ static void scan_one(int64_t *tk, int64_t *tv, int64_t *to, int64_t *tl) {
     }
     if (c == '&') { if (n == '&') { lex_pos++; *tk = TOK_ANDAND; } else *tk = TOK_AMP; return; }
     if (c == '|') { if (n == '|') { lex_pos++; *tk = TOK_OROR; } else *tk = TOK_PIPE; return; }
+    if (c == '@') {
+        /* v11.0 annotation: @tag on function signatures (@require, @ensure,
+         * @zero_alloc, @pure, @specialize, @budget).  The tag text is
+         * captured so the parser can validate and record it.  Note: the
+         * shared `lex_pos++` above already advanced past '@', so lex_pos
+         * points at the first tag character here. */
+        if (lex_pos >= src_len || !is_ident_start(src[lex_pos]))
+            die("expected annotation name after @");
+        int64_t st = lex_pos;
+        while (lex_pos < src_len && is_ident_cont(src[lex_pos])) lex_pos++;
+        *to = st; *tl = lex_pos - st;
+        *tk = TOK_AT;
+        return;
+    }
     die("unexpected character");
 }
 
@@ -573,6 +623,8 @@ static int64_t parse_type_name(void) {
     else if (span_eq_cstr(cur_off, cur_len, "u8")) st = TY_U8;
     else if (span_eq_cstr(cur_off, cur_len, "i8")) st = TY_I8;
     else if (span_eq_cstr(cur_off, cur_len, "void")) st = TY_VOID;
+    else if (span_eq_cstr(cur_off, cur_len, "read_view")) st = TY_I64; /* v11.0: temp borrow, pointer-sized */
+    else if (span_eq_cstr(cur_off, cur_len, "stream")) st = TY_I64;   /* v11.0: stream<T,lookahead> handle */
     else {
         st = find_struct(cur_off, cur_len);
         if (st < 0) die("unknown type name");
@@ -603,6 +655,7 @@ static int64_t skip_type_ann(void) {
 
 static void parse_expr(void);
 static void parse_stmt(void);
+static void optimize_lir(void);
 
 static int64_t parse_args(void) {
     int64_t n = 0;
@@ -958,8 +1011,86 @@ static int64_t local_type_by_slot(int64_t slot, int64_t is_param) {
 
 static void parse_block(void) {
     expect(TOK_LBRACE);
+    int64_t defer_mark = defer_lir_count;
     while (cur_kind != TOK_RBRACE && cur_kind != TOK_EOF) parse_stmt();
     expect(TOK_RBRACE);
+    /* v11.0 defer: replay recorded call fragments at block exit, in reverse
+     * registration order (stack semantics), like Go's defer. */
+    while (defer_lir_count > defer_mark) {
+        int64_t idx = --defer_lir_count;
+        int64_t s = defer_lir_start[idx], e = defer_lir_end[idx];
+        for (int64_t i = e - 1; i >= s; i--) emit_lir(lir_op[i], lir_arg[i]);
+    }
+}
+
+/* v11.0: record a function annotation.  kind: 1=require 2=ensure
+ * 3=zero_alloc 4=pure 5=specialize 6=budget.  Text is the interned predicate
+ * or argument span (may be empty for flag-only annotations). */
+static void record_annotation(int64_t fi, uint8_t kind, int64_t off, int64_t len) {
+    if (fn_ann_cnt[fi] >= MAX_FN_ANN) die("too many function annotations");
+    int64_t k = fn_ann_cnt[fi]++;
+    fn_ann_kind[fi][k] = kind;
+    fn_ann_off[fi][k] = off;
+    fn_ann_len[fi][k] = len;
+}
+
+/* Capture raw annotation text from the current lex_pos up to the next
+ * ` @tag`, `{`, `;`, `)` or newline without consuming tokens.  Used for
+ * metadata-only annotations (@ensure, @specialize, @budget). */
+static void capture_ann_text(int64_t *off_out, int64_t *len_out) {
+    int64_t st = lex_pos;
+    while (lex_pos < src_len) {
+        uint8_t c = src[lex_pos];
+        if (c == '@' || c == '{' || c == ';' || c == '}' || c == ')' || c == '\n') break;
+        lex_pos++;
+    }
+    int64_t len = lex_pos - st;
+    while (len > 0 && (src[st + len - 1] == ' ' || src[st + len - 1] == '\t')) len--;
+    *off_out = st;
+    *len_out = len;
+}
+
+/* v11.0 comptime: constant-fold a straight-line LIR slice in place.  The
+ * slice must not contain labels or jumps (expression context).  Repeats
+ * until no further CONST op CONST reductions apply. */
+static void comptime_fold(int64_t start, int64_t end) {
+    int64_t w = start;
+    int changed = 1;
+    while (changed) {
+        changed = 0;
+        int64_t i = start;
+        w = start;
+        while (i < end) {
+            if (i + 2 < end && lir_op[i] == LIR_CONST && lir_op[i + 1] == LIR_CONST) {
+                uint8_t op = lir_op[i + 2];
+                int64_t a = lir_arg[i], b = lir_arg[i + 1], r = 0;
+                int ok = 1;
+                if (op == LIR_ADD) r = (int64_t)((uint64_t)a + (uint64_t)b);
+                else if (op == LIR_SUB) r = (int64_t)((uint64_t)a - (uint64_t)b);
+                else if (op == LIR_MUL) r = (int64_t)((uint64_t)a * (uint64_t)b);
+                else if (op == LIR_DIV && b != 0 && !(a == INT64_MIN && b == -1)) r = a / b;
+                else if (op == LIR_MOD && b != 0 && !(a == INT64_MIN && b == -1)) r = a % b;
+                else if (op == LIR_AND) r = a & b;
+                else if (op == LIR_OR) r = a | b;
+                else if (op == LIR_XOR) r = a ^ b;
+                else if (op == LIR_SHL && b >= 0 && b < 64) r = (int64_t)((uint64_t)a << b);
+                else if (op == LIR_SHR && b >= 0 && b < 64)
+                    r = (a < 0) ? (int64_t)(~((~(uint64_t)a) >> b)) : (int64_t)((uint64_t)a >> b);
+                else ok = 0;
+                if (ok) {
+                    lir_op[w] = LIR_CONST; lir_arg[w] = r; w++;
+                    i += 3; changed = 1; continue;
+                }
+            }
+            if (i + 1 < end && lir_op[i] == LIR_CONST && lir_op[i + 1] == LIR_NEG) {
+                lir_op[w] = LIR_CONST; lir_arg[w] = (int64_t)(0ULL - (uint64_t)lir_arg[i]);
+                w++; i += 2; changed = 1; continue;
+            }
+            lir_op[w] = lir_op[i]; lir_arg[w] = lir_arg[i]; w++; i++;
+        }
+        end = w;
+    }
+    lir_len = end;
 }
 
 static void parse_assign_or_expr(void) {
@@ -1019,6 +1150,14 @@ static void parse_let_no_semi(void) {
     if (cur_kind == TOK_EQ) {
         next_tok();
         parse_expr();
+        /* v11.0 nowrap / inbounds postfix flags on the initializer. */
+        if (cur_kind == TOK_NOWRAP) {
+            next_tok();
+            emit_lir(LIR_FLAG_NOWRAP, 0);
+        } else if (cur_kind == TOK_INBOUNDS) {
+            next_tok();
+            emit_lir(LIR_FLAG_INBOUNDS, 0);
+        }
         if (!explicit_type) st = last_stype;
         else require_type(st, last_stype, "initializer type mismatch");
         if (st == TY_VOID || st == TY_UNKNOWN) die("cannot infer a value type");
@@ -1168,7 +1307,45 @@ static void parse_stmt(void) {
         expect(TOK_SEMI);
         return;
     }
+    if (cur_kind == TOK_DEFER) {
+        /* v11.0 defer: record the call's LIR slice; parse_block replays it
+         * at block exit (reverse order, stack semantics). */
+        next_tok();
+        int64_t mark = lir_len;
+        parse_expr();
+        if (lir_len <= mark) die("defer expects a call expression");
+        if (defer_lir_count >= MAX_DEFER_LIR) die("too many deferred calls");
+        defer_lir_start[defer_lir_count] = mark;
+        defer_lir_end[defer_lir_count] = lir_len;
+        defer_lir_count++;
+        emit_lir(LIR_DROP, 0);
+        expect(TOK_SEMI);
+        return;
+    }
+    if (cur_kind == TOK_COMPTIME) {
+        /* v11.0 comptime: evaluate the expression at compile time.  A
+         * local constant fold over the emitted slice (straight-line, no
+         * labels); a non-foldable expression fails closed. */
+        next_tok();
+        int64_t mark = lir_len;
+        parse_expr();
+        if (lir_len <= mark) die("comptime expects an expression");
+        comptime_fold(mark, lir_len);
+        if (lir_len != mark + 1 || lir_op[lir_len - 1] != LIR_CONST)
+            die("comptime expression must fold to a constant");
+        emit_lir(LIR_DROP, 0);
+        expect(TOK_SEMI);
+        return;
+    }
     parse_assign_or_expr();
+    /* v11.0 nowrap / inbounds: proof-gated IR flags on an expression. */
+    if (cur_kind == TOK_NOWRAP) {
+        next_tok();
+        emit_lir(LIR_FLAG_NOWRAP, 0);
+    } else if (cur_kind == TOK_INBOUNDS) {
+        next_tok();
+        emit_lir(LIR_FLAG_INBOUNDS, 0);
+    }
     expect(TOK_SEMI);
 }
 
@@ -1241,7 +1418,10 @@ static void parse_top_loop(void) {
             next_tok();
             expect(TOK_SEMI);
             handle_import(rel);
-        } else if (cur_kind == TOK_STRUCT) {
+        } else if (cur_kind == TOK_STRUCT || cur_kind == TOK_ARCHETYPE) {
+            /* v11.0 archetype: SoA layout declaration, same field model as
+             * struct; recorded with the archetype keyword for cache-pinned
+             * allocation downstream. */
             next_tok();
             if (cur_kind != TOK_IDENT) die("expected struct name");
             if (st_cnt >= MAX_STRUCTS) die("too many structs");
@@ -1332,6 +1512,54 @@ static void parse_top_loop(void) {
             if (cur_kind == TOK_ARROW) {
                 next_tok();
                 fn_rtype[fi] = parse_type_name();
+            }
+            /* v11.0 annotations on the signature: @require/@ensure/@zero_alloc/
+             * @pure/@specialize/@budget.  @require emits a runtime check; the
+             * others are recorded as metadata for downstream verification. */
+            while (cur_kind == TOK_AT) {
+                int64_t tag_off = cur_off, tag_len = cur_len;
+                next_tok();
+                uint8_t kind = 0;
+                if (span_eq_cstr(tag_off, tag_len, "require") ||
+                    span_eq_cstr(tag_off, tag_len, "yeu_cau")) kind = 1;
+                else if (span_eq_cstr(tag_off, tag_len, "ensure") ||
+                         span_eq_cstr(tag_off, tag_len, "dam_bao")) kind = 2;
+                else if (span_eq_cstr(tag_off, tag_len, "zero_alloc") ||
+                         span_eq_cstr(tag_off, tag_len, "khong_cap_phat")) kind = 3;
+                else if (span_eq_cstr(tag_off, tag_len, "pure") ||
+                         span_eq_cstr(tag_off, tag_len, "thuan_khiet")) kind = 4;
+                else if (span_eq_cstr(tag_off, tag_len, "specialize")) kind = 5;
+                else if (span_eq_cstr(tag_off, tag_len, "budget")) kind = 6;
+                else die("unknown function annotation");
+                if (kind == 1) {
+                    /* @require <pred>: emit a runtime check at entry. */
+                    if (cur_kind == TOK_LPAREN) {
+                        next_tok();
+                        parse_expr();
+                        expect(TOK_RPAREN);
+                    } else {
+                        parse_expr();
+                    }
+                    emit_lir(LIR_REQUIRE_CHK, 0);
+                    record_annotation(fi, kind, 0, 0);
+                } else if (kind == 2) {
+                    /* @ensure <pred>: metadata for SMT verification. */
+                    int64_t off, len;
+                    capture_ann_text(&off, &len);
+                    next_tok(); /* refresh: cur_kind now the token after the predicate */
+                    record_annotation(fi, kind, off, len);
+                } else {
+                    int64_t off = 0, len = 0;
+                    if (cur_kind == TOK_LPAREN) {
+                        next_tok();
+                        capture_ann_text(&off, &len);
+                        while (cur_kind != TOK_RPAREN && cur_kind != TOK_EOF) next_tok();
+                        expect(TOK_RPAREN);
+                    }
+                    /* flag-only annotations: cur_kind already points at the
+                     * token after the tag (e.g. `{`); no refresh needed. */
+                    record_annotation(fi, kind, off, len);
+                }
             }
             emit_lir(LIR_LABEL, fn_lbl[fi]);
             int64_t bidx = emit_lir(LIR_FUNC_BEGIN, 0);
@@ -2160,6 +2388,14 @@ static void compile_to_elf(const char *out_path, uint64_t bss_size) {
             if (d < 0) epush_r(r);
             break;
         }
+        /* v11.0: nowrap/inbounds are proof-gated metadata flags carried on an
+         * expression; they emit no machine code.  defer replays recorded
+         * LIR slices at block exit (no dedicated op reaches codegen). */
+        case LIR_FLAG_NOWRAP:
+        case LIR_FLAG_INBOUNDS:
+        case LIR_DEFER_BEGIN:
+        case LIR_DEFER_END:
+            break;
         default: die("unknown LIR op");
         }
     }
@@ -2248,7 +2484,8 @@ static const char *lir_name(uint8_t op) {
         "NEG","NOT","BNOT","EQ","NE","LT","LE","GT","GE",
         "LABEL","JMP","JZ","JNZ","CALL","RET","DROP","DUP",
         "SYSCALL","HEAP_BASE","ARGC","ARGV","PRINT_INT","PRINT_STR","REQ_CHK",
-        "CALL_ABI","TRY_BEGIN","TRY_END","HEAL_RAISE","FAULT_CODE"
+        "CALL_ABI","TRY_BEGIN","TRY_END","HEAL_RAISE","FAULT_CODE",
+        "DEFER_B","DEFER_E","NOWRAP","INBOUNDS"
     };
     return op < sizeof(names)/sizeof(names[0]) ? names[op] : "?";
 }

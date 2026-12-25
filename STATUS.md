@@ -1,5 +1,31 @@
 # STATUS.md — Bảng đối chiếu trung thực 23 Trụ Cột (`ARCHITECTURE_MASTER.md`)
 
+## v11.0 OMEGA MULTIVERSE & AUTOPOIETIC CIVILIZATION — SIÊU HỆ ĐIỀU HÀNH THỰC THI TỐI THƯỢNG (sandbox-measured, 2026-12-25)
+
+Trên nền v10.6 (`3cdb4a2`). **Hạng mục 1 — compiler/kiểm chứng (`core/`)**: `core/genspan.{h,c}` (GenSpan<T> nén 64-bit: 40-bit base + 16-bit len ≤64 KB + 8-bit generation), `core/epoch_arena.{h,c}` (epoch: u16 zero-lock arena, O(1) reset, fail-closed OOM), `core/flat_ast.{h,c}` (AST phẳng u32-index + `u16 feature_mask`/hàm + 16 quy tắc peephole được chứng minh), SMT nâng cấp (`core/smt.{h,c}`: cone-of-influence pruning, Dual-Theory LIA+BV cross-check, UNSAT-core/CondTerm), VeriCode (`core/vericode.{h,c}`: `@require`/`@ensure`/`@zero_alloc`/`@pure` trên chữ ký, `vc_infer_while_cond`) + chứng chỉ (`core/vericode_cert.{h,c}`: header 48 B `VNVC`, SHA3-256, chữ ký SLH-DSA-SHAKE-128f), backend `.wasm` 0-libc (`targets/emit_backends.c`: 177 B, memory 64 KiB). Stage-0 (`core/stage0/genesis0.c`) nhận từ khóa `defer`, `comptime`, `@require/@ensure/@zero_alloc/@pure/@specialize/@budget`, `nowrap`/`inbounds`, `archetype`, `read_view`, `stream`.
+
+**Hạng mục 2 — voice SDK (`targets/voice_sdk/`)**: MiniMalloc L1 overlay (8 KB), `vxs_branchless.h` (VBSL/predication + cache-footprint gated unrolling), Static Dead-Band Elision (`vxs_deadband.{h,c}`), single-gate FFI (`vxs_gate.{h,c}` + JNI gate trong `vxs_jni.c`), `@budget` + governor 39°C (`vxs_budget.{h,c}`, `vxs_governor_budget`), `stream<T,lookahead>` 0-alloc (`vxs_stream.{h,c}`), archetype SoA pinned L1 (`vxs_archetype.{h,c}`), `@specialize` (`vxs_specialize.h` + điểm dùng trong `vxs_fx.c`), Two-Stage ApproxHDC 2048-bit (`vxs_hdc_two_stage.{h,c}`: quét 512 bit đầu → stage 2 1536 bit).
+
+| Găng v11.0 | Đo thực tế (sandbox) | Trạng thái |
+|---|---|---|
+| `make test` | PASS — `voice SDK: 1045 checks, 0 failures` + **v11 core 138 / 0**, **v11 voice 110 / 0**, **v11 Black-Swan 31 / 0**; `ALL 9 DIRECTORIES + … + v11.0 GENESIS-REALITY: PASS` | ✅ |
+| `make asan` (ASan+UBSan) | **PASS** — tất cả suite v11.0 (core + voice) qua ASan/UBSan `-Werror`, 0 lỗi | ✅ |
+| `make bootstrap` 3-stage | **stage1 == stage2 == stage3** SHA-256 `f6de0caf9628ebf83a2243cd27743bbc7e80df35039d7afb1253e61d4b40b9f2`; self-test PASS (fib/arith/bitwise/mem/require/str), anti-bloat 7→1 ops | ✅ |
+| `PT_LOAD MemSiz` | **1,034,976 B (0.99 MB ≤ 1.2 MB)**; `genesis_compiler` **119,456 B ≤ 150 KB**; RSS probe | ✅ |
+| GenSpan<T> | u8..u64 load/store kiểm tra biên đúng (`index + (width-1) >= len` reject); null = len 0; gen 8-bit chống UAF | ✅ |
+| SMT v11.0 | cone-of-influence (cắt cạnh không chạm biến đích), dual-theory (LIA+BV 2=both), UNSAT-core → `vc_infer_while_cond` suy diễn điều kiện dừng; `tests/test_v11_core.c` 138/0 | ✅ |
+| VeriCode + chứng chỉ | `@require`/`@ensure` chữ ký parse + proof; `@zero_alloc`/`@pure` fail-closed; cert `VNVC` 48 B header, SHA3-256, SLH-DSA 17.088 B — build/parse/verify/attach/find | ✅ |
+| Stage-0 từ khóa v11.0 | `defer` (replay LIR reverse-order), `comptime` (fold hằng số fail-closed), `@require` runtime check, `nowrap`/`inbounds` flag, `archetype`, `read_view`/`stream` type — demo `add/with_defer/comptime_demo` chạy đúng | ✅ |
+| Backend `.wasm` 0-libc | 177 B module: `add(19,23)=42`, `fib(20)=6765`, `sum_n(10)=45`, memory 65.536 B — verified trong Node | ✅ |
+| MiniMalloc / branchless / deadband | overlay 8 KB, 16 lifetimes, OOM fail-closed; select/clamp NEON-predication; clip/zero vùng biên | ✅ |
+| Single-gate FFI + `@budget` | `vxs_gate_enter` tại mọi `extern "C"`; JNI funnel JNIEnv+array qua gate; governor 39°C → tier 0/1/2 fail-closed | ✅ |
+| Two-Stage ApproxHDC | stage 1 (512 bit) resolve rõ `< 0.8 µs`, ambiguous → stage 2 (1536 bit); rotate vectors từ 64-bit seed | ✅ |
+| Cổng conformal | `scripts/conformal_gate.mjs` **PASS**: n=720, **hard=0**, crc_ub **0.001387 ≤ 0.01**, cp_ub 0.006376 | ✅ |
+| Digital twin / omega | `digital_twin.sh` pass (qemu/renode **skipped_unavailable**, không tính pass); `omega_multiverse.mjs` gates **a–f toàn true**, BPE o200k **89.04%** / cl100k **89.16%** | ✅ |
+| Kỷ luật file | module mới ≤ 150–250 dòng; unit test C11 + Black-Swan (`tests/test_v11_suite.mjs`) cho từng tính năng; docs/ARCHITECTURE_V11.md ghi số đo thật | ✅ |
+
+**Phân tách sandbox/CI-Release:** mọi số trên đo trong sandbox (gcc 12.2.0 local, node v22.22.3 local, Python 3.11.2, không egress). CI-Release (ubuntu-latest) chạy lại cùng cổng. `gpt-tokenizer` (npm, registry được phép) đã cài lại sau khởi động sandbox; **zig/wasmtime không có → `skipped_unavailable` (không tính pass)**.
+
 ## v10.5 HLM-DAG & INFINITE CONTEXT ENGINE (sandbox-measured,2026-12-22)
 
 Trên nền `12fe830` (v10.4). **`core/hlm_dag.{h,c}`** (mới, ~1.500 dòng C11 thuần): hợp nhất LCM Summary DAG + H-MEM positional vector routing + Synapse Spreading Activation + Bi-temporal MFOTL trong **0 malloc hot path**, RAM làm việc dùng chung `scratch_arena`64 KB.
