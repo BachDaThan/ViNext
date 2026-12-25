@@ -70,6 +70,7 @@ static const char *const PHANTOM_SHARED_FILES[] = {
     "targets/voice_sdk/vxs_gate.c", "targets/voice_sdk/vxs_budget.c",
     "targets/voice_sdk/vxs_stream.c", "targets/voice_sdk/vxs_archetype.c",
     "targets/voice_sdk/vxs_hdc_two_stage.c",
+    "core/genspan.h", "core/genspan.c",
     "targets/net_tls.h", "targets/net_url.c", "targets/net_tls.c", "targets/targets.h", "targets/emit_backends.c",
     "core/mem_defrag.h", "core/mem_defrag.c",
     "core/omni_num.h", "core/omni_num.c",

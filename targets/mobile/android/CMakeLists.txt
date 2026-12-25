@@ -25,6 +25,7 @@ add_library(vinext SHARED
     ${VINEXT_ROOT}/targets/voice_sdk/vxs_stream.c
     ${VINEXT_ROOT}/targets/voice_sdk/vxs_archetype.c
     ${VINEXT_ROOT}/targets/voice_sdk/vxs_hdc_two_stage.c
+    ${VINEXT_ROOT}/core/genspan.c
     ${VINEXT_ROOT}/targets/emit_backends.c
     ${VINEXT_ROOT}/targets/net_url.c
     ${VINEXT_ROOT}/targets/net_tls.c

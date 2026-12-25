@@ -23,7 +23,7 @@ SDK_SOURCES=(
   targets/voice_sdk/vxs_archetype.c
   targets/voice_sdk/vxs_hdc_two_stage.c
 )
-DEPS=(ai_train/hdc.c security/sha3.c security/pq_sig.c)
+DEPS=(core/genspan.c ai_train/hdc.c security/sha3.c security/pq_sig.c)
 COMMON=(-std=c11 -O2 -Wall -Wextra -Werror -fPIC -I.)
 
 if [[ ${1:-} != --android ]]; then
