@@ -10,6 +10,8 @@ typedef int8_t   jbyte;
 typedef int16_t  jshort;
 typedef int32_t  jint;
 typedef int32_t  jsize;
+typedef int64_t  jlong;
+typedef double   jdouble;
 typedef float    jfloat;
 typedef void    *jobject;
 typedef jobject  jclass;

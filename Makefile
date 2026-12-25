@@ -19,6 +19,12 @@ SEC_LIB  := security/sha3.c security/mlkem512.c security/pq_sig.c security/caps_
             security/mfotl_media.c security/crash_telemetry.c
 TGT_LIB  := targets/emit_backends.c targets/robotics_rt.c targets/proofgrid.c
 
+VOICE_SDK_SRC := targets/voice_sdk/vxs_common.c targets/voice_sdk/vxs_narrative.c \
+                 targets/voice_sdk/vxs_text.c targets/voice_sdk/vxs_governor.c \
+                 targets/voice_sdk/vxs_codec.c targets/voice_sdk/vxs_fx.c \
+                 targets/voice_sdk/vxs_stft.c
+VOICE_SDK_DEPS := ai_train/hdc.c security/sha3.c security/pq_sig.c
+
 V2_LIB   := targets/net_url.c targets/net_tls.c targets/json_gemini.c targets/audio_codec.c \
             targets/tts_formant.c targets/emit_backends.c \
             ai_train/hdc.c ai_train/hdc_memory.c
@@ -76,7 +82,8 @@ all: $(BUILD)/genesis_stage0 $(BUILD)/genesis_compiler $(BUILD)/evolve_engine $(
      $(BUILD)/vinext_pack $(BUILD)/world_sim $(BUILD)/test_arm_twin \
      $(BUILD)/test_core $(BUILD)/test_compression $(BUILD)/test_grammar $(BUILD)/test_gp \
      $(BUILD)/test_ai $(BUILD)/test_security $(BUILD)/test_targets $(BUILD)/test_v2_stack \
-     $(BUILD)/test_phantom_reality $(BUILD)/test_windows_launcher_wav
+     $(BUILD)/test_phantom_reality $(BUILD)/test_windows_launcher_wav \
+     $(BUILD)/libvinext_voice_sdk.so $(BUILD)/test_voice_sdk
 
 os-images: | $(BUILD)
 	$(MAKE) -s -C core/os_kernel all
@@ -181,6 +188,17 @@ $(BUILD)/vinext_windows_launcher_host.o: targets/vinext_windows_launcher.c targe
 
 $(BUILD)/test_windows_launcher_wav: tests/test_windows_launcher_wav.c $(BUILD)/vinext_windows_launcher_host.o targets/tts_formant.c targets/tts_formant.h targets/audio_codec.h | $(BUILD)
 	$(CC) $(CFLAGS) tests/test_windows_launcher_wav.c $(BUILD)/vinext_windows_launcher_host.o targets/tts_formant.c -lm -o $@
+
+$(BUILD)/libvinext_voice_sdk.so: $(VOICE_SDK_SRC) $(VOICE_SDK_DEPS) targets/voice_sdk/vinext_voice_sdk.h | $(BUILD)
+	$(CC) $(CFLAGS) -fPIC -shared -Wl,--no-undefined -I. $(VOICE_SDK_SRC) $(VOICE_SDK_DEPS) -lm -o $@
+
+$(BUILD)/test_voice_sdk: tests/test_voice_sdk.c $(VOICE_SDK_SRC) $(VOICE_SDK_DEPS) targets/voice_sdk/vinext_voice_sdk.h | $(BUILD)
+	$(CC) $(CFLAGS) -I. tests/test_voice_sdk.c $(VOICE_SDK_SRC) $(VOICE_SDK_DEPS) -lm -o $@
+
+.PHONY: voice-sdk
+voice-sdk: $(BUILD)/libvinext_voice_sdk.so $(BUILD)/test_voice_sdk
+	./$(BUILD)/test_voice_sdk
+	bash scripts/build_voice_sdk.sh
 
 bootstrap: $(BUILD)/genesis_stage0
 	bash tests/verify_bootstrap.sh
@@ -356,6 +374,8 @@ test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemet
 	$(CC) $(CFLAGS) tests/test_v105_hlm.c core/hlm_dag.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/hdc_snapshot.c security/pq_sig.c security/sha3.c core/scratch_arena.c -lm -o $(BUILD)/test_v105_hlm
 	./$(BUILD)/test_v105_hlm
 	node tests/test_v105_suite.mjs
+	./$(BUILD)/test_voice_sdk
+	test -s $(BUILD)/libvinext_voice_sdk.so
 	@echo "========================================"
 	@echo "ALL 9 DIRECTORIES + v4.0 + v5.0 + v6.0 + v8.0 GENESIS-REALITY: PASS"
 	@echo "========================================"
@@ -409,6 +429,8 @@ asan: | $(BUILD)
 	$(CC) $(ASAN) -pthread $(WS_SRC) -lm -ldl -o $(BUILD)/ws_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/ws_asan --fast --seed 42 --out $(BUILD)/ws_asan.json
 	$(CC) $(ASAN) tests/test_arm_twin.c $(CT_LIB) targets/tts_formant.c targets/audio_codec.c targets/emit_backends.c targets/net_url.c targets/net_tls.c ai_train/hdc.c ai_train/hdc_memory.c -lm -ldl -o $(BUILD)/at_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/at_asan
 	$(CC) $(ASAN) targets/vinext_pack.c targets/ape_packer.c targets/emit_backends.c core/type_effects.c graphics_physics/sdf.c graphics_physics/sdf_wasm.c security/sha3.c -lm -o $(BUILD)/vp_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/vp_asan --all --out $(BUILD)/dist_asan >/dev/null
+	$(CC) $(ASAN) -I. tests/test_voice_sdk.c $(VOICE_SDK_SRC) $(VOICE_SDK_DEPS) -lm -o $(BUILD)/test_voice_sdk_asan
+	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_voice_sdk_asan
 	@echo "ALL ASAN/UBSAN CHECKS PASS"
 
 pack: $(BUILD)/vinext_pack $(BUILD)/vinext_assistant

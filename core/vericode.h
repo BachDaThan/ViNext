@@ -22,7 +22,8 @@
 typedef enum {
     VC_PROVED  = 0,
     VC_GUARDED = 1, /* unproved obligation; runtime require() guard synthesized */
-    VC_REFUTED = 2  /* satisfiable counterexample found violating @ensure */
+    VC_REFUTED = 2, /* satisfiable counterexample found violating @ensure */
+    VC_ERROR   = 3  /* malformed or unsupported input; no proof is claimed */
 } vericode_status_t;
 
 typedef struct {
@@ -32,7 +33,9 @@ typedef struct {
     int               ensures_count;
     int               ensures_proved;
     int               guards_emitted;
+    int               parse_errors;
     char              intent[160];
+    char              error[160];
     char              counterexample[256];
     char              synth_code[1024];
 } vericode_report_t;

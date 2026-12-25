@@ -2,13 +2,20 @@
 #include <string.h>
 
 void sat_init(sat_solver_t *s, int num_vars) {
+    if (!s) return;
     memset(s, 0, sizeof(*s));
+    if (num_vars < 0) num_vars = 0;
     s->num_vars = num_vars > SAT_MAX_VARS ? SAT_MAX_VARS : num_vars;
-    for (int i = 0; i <= s->num_vars; i++) s->model[i] = -1;
+    for (int i = 0; i <= SAT_MAX_VARS; i++) s->model[i] = -1;
 }
 
 int sat_add_clause(sat_solver_t *s, const int *lits, int len) {
-    if (s->num_clauses >= SAT_MAX_CLAUSES || len > SAT_MAX_LITS) return -1;
+    if (!s || s->num_clauses >= SAT_MAX_CLAUSES || len < 0 || len > SAT_MAX_LITS ||
+        (len > 0 && !lits)) return -1;
+    for (int i = 0; i < len; i++) {
+        int64_t v = lits[i] > 0 ? (int64_t)lits[i] : -(int64_t)lits[i];
+        if (lits[i] == 0 || v > s->num_vars) return -1;
+    }
     sat_clause_t *cl = &s->clauses[s->num_clauses++];
     cl->len = len;
     for (int i = 0; i < len; i++) cl->lits[i] = lits[i];
@@ -16,7 +23,9 @@ int sat_add_clause(sat_solver_t *s, const int *lits, int len) {
 }
 
 static int lit_val(const int8_t *a, int lit) {
-    int v = lit > 0 ? lit : -lit;
+    int64_t wide_v = lit > 0 ? (int64_t)lit : -(int64_t)lit;
+    if (wide_v <= 0 || wide_v > SAT_MAX_VARS) return 0; /* validated clauses cannot reach here */
+    int v = (int)wide_v;
     if (a[v] < 0) return -1;
     return lit > 0 ? a[v] : (1 - a[v]);
 }
@@ -66,18 +75,24 @@ static int dpll(sat_solver_t *s, int8_t assign[SAT_MAX_VARS + 1]) {
 
 int sat_solve(sat_solver_t *s) {
     int8_t assign[SAT_MAX_VARS + 1];
-    for (int i = 0; i <= SAT_MAX_VARS; i++) assign[i] = -1;
+    if (!s) return 0;
+    for (int i = 0; i <= SAT_MAX_VARS; i++) {
+        assign[i] = -1;
+        s->model[i] = -1;
+    }
     return dpll(s, assign);
 }
 
 /* Difference logic via Bellman-Ford */
 void dl_init(dl_solver_t *d, int num_vars) {
+    if (!d) return;
     memset(d, 0, sizeof(*d));
+    if (num_vars < 0) num_vars = 0;
     d->num_vars = num_vars >= DL_MAX_VARS ? DL_MAX_VARS - 1 : num_vars;
 }
 
 int dl_add_diff(dl_solver_t *d, int u, int v, int64_t c) {
-    if (d->num_edges >= DL_MAX_EDGES || u < 0 || v < 0 || u > d->num_vars || v > d->num_vars) return -1;
+    if (!d || d->num_edges >= DL_MAX_EDGES || u < 0 || v < 0 || u > d->num_vars || v > d->num_vars) return -1;
     /* x_u - x_v <= c  <=>  edge v -> u of weight c */
     d->edges[d->num_edges++] = (dl_edge_t){ v, u, c };
     return 0;
@@ -85,6 +100,7 @@ int dl_add_diff(dl_solver_t *d, int u, int v, int64_t c) {
 
 int dl_add_le(dl_solver_t *d, int x, int64_t c) { return dl_add_diff(d, x, 0, c); }
 int dl_add_ge(dl_solver_t *d, int x, int64_t c) {
+    if (!d) return -1;
     if (c == INT64_MIN) return 0; /* vacuous lower bound for int64_t */
     return dl_add_diff(d, 0, x, -c);
 }
@@ -96,6 +112,8 @@ static int64_t sat_add_i64(int64_t a, int64_t b, int *ovf) {
 }
 
 int dl_check_sat(dl_solver_t *d) {
+    if (!d || d->num_vars < 0 || d->num_vars >= DL_MAX_VARS ||
+        d->num_edges < 0 || d->num_edges > DL_MAX_EDGES) return 0;
     int n = d->num_vars + 1;
     for (int i = 0; i < n; i++) d->model[i] = 0;
     for (int it = 0; it < n - 1; it++) {
@@ -126,7 +144,8 @@ int dl_check_sat(dl_solver_t *d) {
 
 int dl_prove_diff(const dl_solver_t *d, int u, int v, int64_t c) {
     /* Negation of (x_u - x_v <= c) over integers is (x_v - x_u <= -c - 1) */
-    if (c == INT64_MAX || c == INT64_MIN) return 0; /* conservative: avoid int64 overflow */
+    if (!d || u < 0 || v < 0 || u > d->num_vars || v > d->num_vars ||
+        c == INT64_MAX || c == INT64_MIN) return 0; /* conservative: avoid int64 overflow */
     dl_solver_t copy = *d;
     if (dl_add_diff(&copy, v, u, -(c + 1)) != 0) return 0;
     return dl_check_sat(&copy) == 0 ? 1 : 0;
