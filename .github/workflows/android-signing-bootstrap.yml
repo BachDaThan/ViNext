@@ -1,8 +1,9 @@
 name: Android signing bootstrap (manual)
 
-# Manual bootstrap only. GH_PAT must be a fine-grained token with Actions write
-# permission on this repository. This workflow never checks out repository code
-# before using that token and never prints keystore or password values.
+# Manual bootstrap only. GH_PAT must be a fine-grained token with repository
+# Secrets read/write and Actions read/write permissions. This workflow never
+# checks out repository code before using that token and never prints keystore
+# or password values. GitHub does not expose secret values for verification.
 on:
   workflow_dispatch:
     inputs:
@@ -61,6 +62,17 @@ jobs:
           repo="$REPO"
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
+
+          # Fail before generating a key when GH_PAT cannot read the configuration.
+          # The write calls below additionally require Secrets write and Actions write.
+          if ! gh api "repos/$repo/actions/secrets?per_page=100" >/dev/null; then
+            echo "GH_PAT cannot read repository secrets; grant repository Secrets read/write access." >&2
+            exit 2
+          fi
+          if ! gh api "repos/$repo/actions/variables?per_page=100" >/dev/null; then
+            echo "GH_PAT cannot read repository variables; grant repository Actions read/write access." >&2
+            exit 2
+          fi
 
           # Never replace an existing release identity or certificate pin.
           existing_secrets=$(gh api --paginate "repos/$repo/actions/secrets?per_page=100" --jq '.secrets[].name')
