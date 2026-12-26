@@ -17,15 +17,15 @@
   },
   "anti_bloat": {"tokens_before": 120, "tokens_after": 23, "rules_extracted": 8, "saved": 97, "roundtrip_verified": true},
   "anti_bloat_distillation": {
-    "tokens_before": 176,
-    "tokens_after": 173,
+    "tokens_before": 174,
+    "tokens_after": 171,
     "rules_extracted": 2,
     "max_depth": 1,
     "saved": 3,
     "roundtrip_verified": true,
-    "macros": ["G0=(add r0,r0; xor r0,r3)", "G1=(shl2 r1,r0; add r0,r1)"]
+    "macros": ["G0=(shl2 r1,r0; add r0,r1)", "G1=(sub r0,r2; sub r0,r2)"]
   },
-  "novelty_stats": {"steps": 25000, "unique_behaviors": 7125, "archive_size": 48},
+  "novelty_stats": {"steps": 25000, "unique_behaviors": 6997, "archive_size": 48},
   "novelty_archive": [
     {"fingerprint": "49b8d7f563ae4204", "alg_class": "bitset_filter", "alg_flags": 835, "ops": 2, "novelty_score": 86.07, "collision_pct": 62, "program": "mov r3, r1; and r0, r3"},
     {"fingerprint": "362749ed06f56c0e", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 2, "novelty_score": 85.93, "collision_pct": 96, "program": "and r0, r3; add r0, r3"},
@@ -94,5 +94,5 @@
   ],
   "cascade_bounds": {"checked":3,"elided":2,"hoisted_invariants":1},
   "expevolve": {"sketches_verified":14,"hdc_persisted":0},
-  "blake3": "832233114972a6ea0a2041074cc7326bcdd1c1194308a4c875a1117e08ff9fb5"
+  "blake3": "0e685a4c5c1f03a5ce613875f08fd8bb90a9d7ecc5203cd6600e8b48024326dc"
 }
