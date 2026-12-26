@@ -6,6 +6,8 @@
 
 /* Pillar 16a: Real WebAssembly binary (.wasm) emitter (verified via Node.js WebAssembly) */
 size_t emit_wasm_add_mul_fib(uint8_t *out, size_t cap);
+/* v11.0: 0-libc module with memory, exporting add/fib/sum_n */
+size_t emit_wasm_kernel_v11(uint8_t *out, size_t cap);
 
 /* Pillar 16b: Portable C11 emitter */
 int    emit_c_kernel(const char *fn_name, char op, char *out, size_t cap);

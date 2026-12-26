@@ -1,4 +1,29 @@
 #include "vxs_internal.h"
+#include "vxs_budget.h"
+
+/* v11.0: couple the @budget(cycles, temp_cap) contract to the PID governor.
+ * The governor's frequency scale maps onto a degraded budget tier:
+ *   scale >= 0.90  -> tier 0 (full accuracy)
+ *   0.50 <= scale < 0.90 -> tier 1 (reduced)
+ *   scale < 0.50   -> tier 2 (critical, fail-closed)
+ * A temperature at or above the budget's cap forces the critical tier. */
+int vxs_governor_budget(vxs_budget_t *budget,
+                        const vxs_thermal_decision_t *decision,
+                        double temp_c) {
+    if (!budget || !decision) return -1;
+    double scale = (double)decision->frequency_scale;
+    uint8_t tier = 0;
+    if (scale < 0.50) tier = 2;
+    else if (scale < 0.90) tier = 1;
+    if (temp_c >= (double)budget->temp_cap_c) tier = 2;
+    budget->degraded = tier;
+    budget->fail_closed = tier == 2 ? 1u : 0u;
+    /* The scaled frequency budget is consumed proportionally to the tier. */
+    budget->remaining = budget->budget_cycles * (uint64_t)(0.25 * scale + 0.125);
+    if (budget->remaining > budget->budget_cycles)
+        budget->remaining = budget->budget_cycles;
+    return tier == 2 ? -1 : 0;
+}
 
 static vxs_thermal_decision_t conservative_decision(void) {
     vxs_thermal_decision_t d;
