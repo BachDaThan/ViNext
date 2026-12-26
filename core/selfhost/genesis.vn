@@ -23,6 +23,8 @@ const MAX_IMPORTS = 32;
 const MAX_PARAMS = 8;
 const MAX_CALL_DEPTH = 16;
 const MAX_DEFERRED_CALLS = 256;
+const MAX_DEFER_LIR = 512;
+const MAX_FN_ANN = 16;
 
 // Negative type IDs are builtin/legacy types; nonnegative IDs are struct IDs.
 const TY_UNKNOWN = -1;
@@ -49,6 +51,10 @@ const TOK_TILDE = 31; const TOK_BANG = 32; const TOK_SHL = 33; const TOK_SHR = 3
 const TOK_EQ = 35; const TOK_EQEQ = 36; const TOK_NEQ = 37; const TOK_LT = 38;
 const TOK_LE = 39; const TOK_GT = 40; const TOK_GE = 41; const TOK_ANDAND = 42;
 const TOK_OROR = 43; const TOK_PLUSEQ = 44; const TOK_MINUSEQ = 45;
+// v11.0 language keywords
+const TOK_DEFER = 54; const TOK_COMPTIME = 55; const TOK_AT = 56;
+const TOK_NOWRAP = 57; const TOK_INBOUNDS = 58; const TOK_READ_VIEW = 59;
+const TOK_ARCHETYPE = 60; const TOK_STREAM = 61;
 
 // Omni-LIR Opcodes
 const LIR_NOP = 0; const LIR_FUNC_BEGIN = 1; const LIR_FUNC_END = 2;
@@ -68,6 +74,9 @@ const LIR_SYSCALL = 42; const LIR_HEAP_BASE = 43; const LIR_ARGC = 44; const LIR
 const LIR_PRINT_INT = 46; const LIR_PRINT_STR = 47; const LIR_REQUIRE_CHK = 48;
 const LIR_CALL_ABI = 49; const LIR_TRY_BEGIN = 50; const LIR_TRY_END = 51;
 const LIR_HEAL_RAISE = 52; const LIR_FAULT_CODE = 53;
+// v11.0 IR: defer replay + proof-gated nowrap/inbounds metadata flags
+const LIR_DEFER_BEGIN = 54; const LIR_DEFER_END = 55;
+const LIR_FLAG_NOWRAP = 56; const LIR_FLAG_INBOUNDS = 57;
 
 // Relocation kinds
 const FIX_REL32_LBL = 1;
@@ -101,6 +110,8 @@ global fn_noff; global fn_nlen; global fn_lbl; global fn_def; global fn_rtype;
 global fn_ls; global fn_le; global fn_used; global fn_cnt;
 global fn_param_start; global fn_nparams; global param_types; global param_count;
 global deferred_fn; global deferred_nargs; global deferred_types; global deferred_count;
+global defer_lir_start; global defer_lir_end; global defer_lir_cnt;
+global fn_ann_kind; global fn_ann_cnt;
 global arg_type_stack; global last_call_types; global arg_depth;
 global cur_fn_index; global cur_return_type; global cur_has_return; global cur_has_return_value;
 global gl_noff; global gl_nlen; global gl_stype; global gl_cnt;
@@ -143,6 +154,10 @@ fn init_arena() {
     deferred_fn = p; p += MAX_DEFERRED_CALLS * 8;
     deferred_nargs = p; p += MAX_DEFERRED_CALLS * 8;
     deferred_types = p; p += MAX_DEFERRED_CALLS * MAX_PARAMS * 8;
+    defer_lir_start = p; p += MAX_DEFER_LIR * 8;
+    defer_lir_end = p; p += MAX_DEFER_LIR * 8;
+    fn_ann_kind = p; p += MAX_SYMS * MAX_FN_ANN;
+    fn_ann_cnt = p; p += MAX_SYMS * 8;
     arg_type_stack = p; p += MAX_CALL_DEPTH * MAX_PARAMS * 8;
     last_call_types = p; p += MAX_PARAMS * 8;
     fn_ls = p; p += MAX_SYMS * 8;
@@ -296,6 +311,14 @@ fn kw_lookup(off, len) {
     if (span_eq(off, len, "require")) { return TOK_REQUIRE; }
     if (span_eq(off, len, "struct")) { return TOK_STRUCT; }
     if (span_eq(off, len, "import")) { return TOK_IMPORT; }
+    // v11.0 keywords
+    if (span_eq(off, len, "defer") || span_eq(off, len, "lam_ung")) { return TOK_DEFER; }
+    if (span_eq(off, len, "comptime") || span_eq(off, len, "thoi_gian_lam")) { return TOK_COMPTIME; }
+    if (span_eq(off, len, "nowrap") || span_eq(off, len, "khong_tron")) { return TOK_NOWRAP; }
+    if (span_eq(off, len, "inbounds") || span_eq(off, len, "trong_phan_tu")) { return TOK_INBOUNDS; }
+    if (span_eq(off, len, "read_view") || span_eq(off, len, "xem_tam")) { return TOK_READ_VIEW; }
+    if (span_eq(off, len, "archetype")) { return TOK_ARCHETYPE; }
+    if (span_eq(off, len, "stream")) { return TOK_STREAM; }
     if (span_eq(off, len, "true")) { kw_val = 1; return TOK_INT; }
     if (span_eq(off, len, "false") || span_eq(off, len, "null")) { kw_val = 0; return TOK_INT; }
     // V-Wire 1-token BPE & HERACLES
@@ -485,6 +508,16 @@ fn scan_one() {
     }
     if (c == '&') { if (n == '&') { lex_pos += 1; sc_kind = TOK_ANDAND; } else { sc_kind = TOK_AMP; } return; }
     if (c == '|') { if (n == '|') { lex_pos += 1; sc_kind = TOK_OROR; } else { sc_kind = TOK_PIPE; } return; }
+    // v11.0 annotation: @tag. The shared lex_pos += 1 above already advanced
+    // past '@', so lex_pos points at the first tag character here.
+    if (c == '@') {
+        if (lex_pos >= src_len || !is_ident_start(load8(src + lex_pos))) { die("expected annotation name after @"); }
+        let st = lex_pos;
+        while (lex_pos < src_len && is_ident_cont(load8(src + lex_pos))) { lex_pos += 1; }
+        sc_off = st; sc_len = lex_pos - st;
+        sc_kind = TOK_AT;
+        return;
+    }
     die("unexpected char");
 }
 
@@ -1024,10 +1057,84 @@ fn parse_or() {
 
 fn parse_expr() { parse_or(); }
 
+// v11.0 comptime: constant-fold a straight-line LIR slice in place (no labels
+// in expression context). Repeats until no further CONST op CONST reductions.
+fn comptime_fold(start, end) {
+    let changed = 1;
+    while (changed > 0) {
+        changed = 0;
+        let w = start;
+        let i = start;
+        while (i < end) {
+            if (i + 2 < end && load8(lir_op + i) == LIR_CONST && load8(lir_op + i + 1) == LIR_CONST) {
+                let op = load8(lir_op + i + 2);
+                let a = load64(lir_arg + i * 8);
+                let b = load64(lir_arg + (i + 1) * 8);
+                let r = 0;
+                let ok = 1;
+                if (op == LIR_ADD) { r = (load64(lir_arg + i * 8) + b); }
+                else if (op == LIR_SUB) { r = (a - b); }
+                else if (op == LIR_MUL) { r = (a * b); }
+                else if (op == LIR_DIV) {
+                    if (b != 0 && !(a == -9223372036854775808 && b == -1)) { r = a / b; } else { ok = 0; }
+                }
+                else if (op == LIR_MOD) {
+                    if (b != 0 && !(a == -9223372036854775808 && b == -1)) { r = a % b; } else { ok = 0; }
+                }
+                else if (op == LIR_AND) { r = (a & b); }
+                else if (op == LIR_OR) { r = (a | b); }
+                else if (op == LIR_XOR) { r = (a ^ b); }
+                else if (op == LIR_SHL) {
+                    if (b >= 0 && b < 64) { r = (a << b); } else { ok = 0; }
+                }
+                else if (op == LIR_SHR) {
+                    if (b >= 0 && b < 64) { r = (a >> b); } else { ok = 0; }
+                }
+                else { ok = 0; }
+                if (ok > 0) {
+                    store8(lir_op + w, LIR_CONST);
+                    store64(lir_arg + w * 8, r);
+                    w += 1;
+                    i += 3;
+                    changed = 1;
+                    continue;
+                }
+            }
+            if (i + 1 < end && load8(lir_op + i) == LIR_CONST && load8(lir_op + i + 1) == LIR_NEG) {
+                store8(lir_op + w, LIR_CONST);
+                store64(lir_arg + w * 8, -load64(lir_arg + i * 8));
+                w += 1;
+                i += 2;
+                changed = 1;
+                continue;
+            }
+            store8(lir_op + w, load8(lir_op + i));
+            store64(lir_arg + w * 8, load64(lir_arg + i * 8));
+            w += 1;
+            i += 1;
+        }
+        end = w;
+    }
+    lir_len = end;
+}
+
 fn parse_block() {
     expect(TOK_LBRACE);
+    let defer_mark = defer_lir_cnt;
     while (cur_kind != TOK_RBRACE && cur_kind != TOK_EOF) { parse_stmt(); }
     expect(TOK_RBRACE);
+    // v11.0 defer: replay recorded call fragments at block exit (stack order)
+    while (defer_lir_cnt > defer_mark) {
+        defer_lir_cnt -= 1;
+        let idx = defer_lir_cnt;
+        let s = load64(defer_lir_start + idx * 8);
+        let e = load64(defer_lir_end + idx * 8);
+        let i = e - 1;
+        while (i >= s) {
+            emit_lir(load8(lir_op + i), load64(lir_arg + i * 8));
+            i -= 1;
+        }
+    }
 }
 
 fn local_type_by_slot(slot, is_param) {
@@ -1097,6 +1204,14 @@ fn parse_let_no_semi() {
     if (cur_kind == TOK_EQ) {
         next_tok();
         parse_expr();
+        // v11.0 nowrap / inbounds postfix flags on the initializer
+        if (cur_kind == TOK_NOWRAP) {
+            next_tok();
+            emit_lir(LIR_FLAG_NOWRAP, 0);
+        } else if (cur_kind == TOK_INBOUNDS) {
+            next_tok();
+            emit_lir(LIR_FLAG_INBOUNDS, 0);
+        }
         if (!explicit_type) { st = last_stype; }
         else { require_type(st, last_stype, "initializer type mismatch"); }
         if (st == TY_VOID || st == TY_UNKNOWN) { die("cannot infer a value type"); }
@@ -1244,7 +1359,43 @@ fn parse_stmt() {
         expect(TOK_SEMI);
         return;
     }
+    if (cur_kind == TOK_DEFER) {
+        // v11.0 defer: record the call's LIR slice; parse_block replays it
+        next_tok();
+        let mark = lir_len;
+        parse_expr();
+        if (lir_len <= mark) { die("defer expects a call expression"); }
+        if (defer_lir_cnt >= MAX_DEFER_LIR) { die("too many deferred calls"); }
+        store64(defer_lir_start + defer_lir_cnt * 8, mark);
+        store64(defer_lir_end + defer_lir_cnt * 8, lir_len);
+        defer_lir_cnt += 1;
+        emit_lir(LIR_DROP, 0);
+        expect(TOK_SEMI);
+        return;
+    }
+    if (cur_kind == TOK_COMPTIME) {
+        // v11.0 comptime: fold the expression slice locally; non-foldable fails closed
+        next_tok();
+        let mark = lir_len;
+        parse_expr();
+        if (lir_len <= mark) { die("comptime expects an expression"); }
+        comptime_fold(mark, lir_len);
+        if (lir_len != mark + 1 || load8(lir_op + lir_len - 1) != LIR_CONST) {
+            die("comptime expression must fold to a constant");
+        }
+        emit_lir(LIR_DROP, 0);
+        expect(TOK_SEMI);
+        return;
+    }
     parse_assign_or_expr();
+    // v11.0 nowrap / inbounds: proof-gated IR flags on an expression
+    if (cur_kind == TOK_NOWRAP) {
+        next_tok();
+        emit_lir(LIR_FLAG_NOWRAP, 0);
+    } else if (cur_kind == TOK_INBOUNDS) {
+        next_tok();
+        emit_lir(LIR_FLAG_INBOUNDS, 0);
+    }
     expect(TOK_SEMI);
 }
 
@@ -1424,6 +1575,66 @@ fn parse_top_loop() {
             if (cur_kind == TOK_ARROW) {
                 next_tok();
                 store64(fn_rtype + fi * 8, parse_type_name());
+            }
+            // v11.0 signature annotations: @require/@ensure/@zero_alloc/
+            // @pure/@specialize/@budget. @require emits a runtime check;
+            // the others are recorded as metadata.
+            while (cur_kind == TOK_AT) {
+                let tag_off = cur_off; let tag_len = cur_len;
+                next_tok();
+                let kind = 0;
+                if (span_eq(tag_off, tag_len, "require") || span_eq(tag_off, tag_len, "yeu_cau")) { kind = 1; }
+                else if (span_eq(tag_off, tag_len, "ensure") || span_eq(tag_off, tag_len, "dam_bao")) { kind = 2; }
+                else if (span_eq(tag_off, tag_len, "zero_alloc") || span_eq(tag_off, tag_len, "khong_cap_phat")) { kind = 3; }
+                else if (span_eq(tag_off, tag_len, "pure") || span_eq(tag_off, tag_len, "thuan_khiet")) { kind = 4; }
+                else if (span_eq(tag_off, tag_len, "specialize")) { kind = 5; }
+                else if (span_eq(tag_off, tag_len, "budget")) { kind = 6; }
+                else { die("unknown function annotation"); }
+                if (kind == 1) {
+                    if (cur_kind == TOK_LPAREN) {
+                        next_tok();
+                        parse_expr();
+                        expect(TOK_RPAREN);
+                    } else {
+                        parse_expr();
+                    }
+                    emit_lir(LIR_REQUIRE_CHK, 0);
+                } else if (kind == 2) {
+                    // @ensure <pred>: capture text until next '@'/'{'/';'/'\n'
+                    let st = lex_pos;
+                    while (lex_pos < src_len) {
+                        let c = load8(src + lex_pos);
+                        if (c == '@' || c == '{' || c == ';' || c == '}' || c == ')' || c == '\n') { break; }
+                        lex_pos += 1;
+                    }
+                    let alen = lex_pos - st;
+                    while (alen > 0 && (load8(src + st + alen - 1) == ' ' || load8(src + st + alen - 1) == '\t')) { alen -= 1; }
+                    next_tok();
+                    let ak = load64(fn_ann_cnt + fi * 8);
+                    if (ak >= MAX_FN_ANN) { die("too many function annotations"); }
+                    store8(fn_ann_kind + fi * MAX_FN_ANN + ak, kind);
+                    store64(fn_ann_cnt + fi * 8, ak + 1);
+                } else {
+                    let aoff = 0; let alen = 0;
+                    if (cur_kind == TOK_LPAREN) {
+                        next_tok();
+                        let st = lex_pos;
+                        while (lex_pos < src_len) {
+                            let c = load8(src + lex_pos);
+                            if (c == '@' || c == ')' || c == ';' || c == '}' || c == '\n') { break; }
+                            lex_pos += 1;
+                        }
+                        alen = lex_pos - st;
+                        while (alen > 0 && (load8(src + st + alen - 1) == ' ' || load8(src + st + alen - 1) == '\t')) { alen -= 1; }
+                        aoff = st;
+                        while (cur_kind != TOK_RPAREN && cur_kind != TOK_EOF) { next_tok(); }
+                        expect(TOK_RPAREN);
+                    }
+                    let ak = load64(fn_ann_cnt + fi * 8);
+                    if (ak >= MAX_FN_ANN) { die("too many function annotations"); }
+                    store8(fn_ann_kind + fi * MAX_FN_ANN + ak, kind);
+                    store64(fn_ann_cnt + fi * 8, ak + 1);
+                }
             }
             emit_lir(LIR_LABEL, load64(fn_lbl + fi * 8));
             let bidx = emit_lir(LIR_FUNC_BEGIN, 0);
@@ -2108,6 +2319,11 @@ fn compile_to_elf(out_path, bss_size) {
             let r = val_dst();
             e2(0x48, 0xba); add_fix(code_len, 24, FIX_ABS64_BSS); e64(0);
             erex(1, r, 2); e2(0x8b, 0x02 | ((r & 7) << 3));
+        }
+        // v11.0: nowrap/inbounds are proof-gated metadata flags (no code);
+        // defer replays recorded LIR slices at block exit (no dedicated op).
+        else if (op == LIR_FLAG_NOWRAP || op == LIR_FLAG_INBOUNDS ||
+                 op == LIR_DEFER_BEGIN || op == LIR_DEFER_END) {
         }
         i += 1;
     }

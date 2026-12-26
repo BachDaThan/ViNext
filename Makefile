@@ -22,8 +22,20 @@ TGT_LIB  := targets/emit_backends.c targets/robotics_rt.c targets/proofgrid.c
 VOICE_SDK_SRC := targets/voice_sdk/vxs_common.c targets/voice_sdk/vxs_narrative.c \
                  targets/voice_sdk/vxs_text.c targets/voice_sdk/vxs_governor.c \
                  targets/voice_sdk/vxs_codec.c targets/voice_sdk/vxs_fx.c \
-                 targets/voice_sdk/vxs_stft.c
+                 targets/voice_sdk/vxs_stft.c \
+                 targets/voice_sdk/vxs_minimalloc.c targets/voice_sdk/vxs_deadband.c \
+                 targets/voice_sdk/vxs_gate.c targets/voice_sdk/vxs_budget.c \
+                 targets/voice_sdk/vxs_stream.c targets/voice_sdk/vxs_archetype.c \
+                 targets/voice_sdk/vxs_hdc_two_stage.c
 VOICE_SDK_DEPS := ai_train/hdc.c security/sha3.c security/pq_sig.c
+
+# ---- v11.0 verification link sets ----------------------------------------
+V11_CORE_SRC := core/genspan.c core/epoch_arena.c core/flat_ast.c core/smt.c \
+                core/vericode.c core/vericode_cert.c security/sha3.c security/pq_sig.c
+V11_VOICE_SRC := targets/voice_sdk/vxs_minimalloc.c targets/voice_sdk/vxs_deadband.c \
+                 targets/voice_sdk/vxs_gate.c targets/voice_sdk/vxs_budget.c \
+                 targets/voice_sdk/vxs_stream.c targets/voice_sdk/vxs_archetype.c \
+                 targets/voice_sdk/vxs_hdc_two_stage.c targets/emit_backends.c ai_train/hdc.c
 
 V2_LIB   := targets/net_url.c targets/net_tls.c targets/json_gemini.c targets/audio_codec.c \
             targets/tts_formant.c targets/emit_backends.c \
@@ -195,6 +207,12 @@ $(BUILD)/libvinext_voice_sdk.so: $(VOICE_SDK_SRC) $(VOICE_SDK_DEPS) targets/voic
 $(BUILD)/test_voice_sdk: tests/test_voice_sdk.c $(VOICE_SDK_SRC) $(VOICE_SDK_DEPS) targets/voice_sdk/vinext_voice_sdk.h | $(BUILD)
 	$(CC) $(CFLAGS) -I. tests/test_voice_sdk.c $(VOICE_SDK_SRC) $(VOICE_SDK_DEPS) -lm -o $@
 
+$(BUILD)/test_v11_core: tests/test_v11_core.c $(V11_CORE_SRC) | $(BUILD)
+	$(CC) $(CFLAGS) -I. $^ -o $@
+
+$(BUILD)/test_v11_voice: tests/test_v11_voice.c $(V11_VOICE_SRC) | $(BUILD)
+	$(CC) $(CFLAGS) -I. $^ -o $@
+
 .PHONY: voice-sdk
 voice-sdk: $(BUILD)/libvinext_voice_sdk.so $(BUILD)/test_voice_sdk
 	./$(BUILD)/test_voice_sdk
@@ -266,7 +284,7 @@ $(BUILD)/dist/vinext-omni-capsule.com: $(BUILD)/vinext_omni_capsule \
 .PHONY: capsule
 capsule: $(BUILD)/dist/vinext-omni-capsule.com $(BUILD)/offline_delta
 
-test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemetry $(BUILD)/omni_lex $(BUILD)/offline_delta $(BUILD)/vinext_omni_capsule $(BUILD)/dist/vinext-omni-capsule.com
+test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemetry $(BUILD)/omni_lex $(BUILD)/offline_delta $(BUILD)/vinext_omni_capsule $(BUILD)/dist/vinext-omni-capsule.com $(BUILD)/test_v11_core $(BUILD)/test_v11_voice
 	bash tests/test_android_signing_policy.sh
 	./$(BUILD)/test_hil_telemetry
 	$(CC) $(CFLAGS) tests/test_aeon_conformance.c -o $(BUILD)/test_aeon_conformance
@@ -376,8 +394,11 @@ test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemet
 	node tests/test_v105_suite.mjs
 	./$(BUILD)/test_voice_sdk
 	test -s $(BUILD)/libvinext_voice_sdk.so
+	./$(BUILD)/test_v11_core
+	./$(BUILD)/test_v11_voice
+	node tests/test_v11_suite.mjs
 	@echo "========================================"
-	@echo "ALL 9 DIRECTORIES + v4.0 + v5.0 + v6.0 + v8.0 GENESIS-REALITY: PASS"
+	@echo "ALL 9 DIRECTORIES + v4.0 + v5.0 + v6.0 + v8.0 + v11.0 GENESIS-REALITY: PASS"
 	@echo "========================================"
 
 asan: | $(BUILD)
@@ -431,6 +452,8 @@ asan: | $(BUILD)
 	$(CC) $(ASAN) targets/vinext_pack.c targets/ape_packer.c targets/emit_backends.c core/type_effects.c graphics_physics/sdf.c graphics_physics/sdf_wasm.c security/sha3.c -lm -o $(BUILD)/vp_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/vp_asan --all --out $(BUILD)/dist_asan >/dev/null
 	$(CC) $(ASAN) -I. tests/test_voice_sdk.c $(VOICE_SDK_SRC) $(VOICE_SDK_DEPS) -lm -o $(BUILD)/test_voice_sdk_asan
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_voice_sdk_asan
+	$(CC) $(ASAN) -I. tests/test_v11_core.c $(V11_CORE_SRC) -o $(BUILD)/test_v11_core_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v11_core_asan
+	$(CC) $(ASAN) -I. tests/test_v11_voice.c $(V11_VOICE_SRC) -o $(BUILD)/test_v11_voice_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v11_voice_asan
 	@echo "ALL ASAN/UBSAN CHECKS PASS"
 
 pack: $(BUILD)/vinext_pack $(BUILD)/vinext_assistant

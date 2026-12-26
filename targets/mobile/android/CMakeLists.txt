@@ -18,6 +18,14 @@ add_library(vinext SHARED
     ${VINEXT_ROOT}/targets/voice_sdk/vxs_fx.c
     ${VINEXT_ROOT}/targets/voice_sdk/vxs_stft.c
     ${VINEXT_ROOT}/targets/voice_sdk/vxs_jni.c
+    ${VINEXT_ROOT}/targets/voice_sdk/vxs_minimalloc.c
+    ${VINEXT_ROOT}/targets/voice_sdk/vxs_deadband.c
+    ${VINEXT_ROOT}/targets/voice_sdk/vxs_gate.c
+    ${VINEXT_ROOT}/targets/voice_sdk/vxs_budget.c
+    ${VINEXT_ROOT}/targets/voice_sdk/vxs_stream.c
+    ${VINEXT_ROOT}/targets/voice_sdk/vxs_archetype.c
+    ${VINEXT_ROOT}/targets/voice_sdk/vxs_hdc_two_stage.c
+    ${VINEXT_ROOT}/core/genspan.c
     ${VINEXT_ROOT}/targets/emit_backends.c
     ${VINEXT_ROOT}/targets/net_url.c
     ${VINEXT_ROOT}/targets/net_tls.c

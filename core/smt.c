@@ -182,3 +182,173 @@ int dl_prove_loop_bounds(int64_t init, int64_t step, int64_t limit, int strict_l
     }
     return 0;
 }
+
+/* ------------------------------------------------------------------ *
+ * ViNext v11.0: cone-of-influence pruning
+ * ------------------------------------------------------------------ */
+int dl_prune_to_target(const dl_solver_t *d, int u, int v, dl_solver_t *out) {
+    if (!d || !out || u < 0 || v < 0 || u > d->num_vars || v > d->num_vars) return -1;
+    uint8_t reach[DL_MAX_VARS];
+    int stack[DL_MAX_VARS];
+    int sp = 0;
+    memset(reach, 0, sizeof(reach));
+    reach[u] = 1;
+    if (sp < DL_MAX_VARS) stack[sp++] = u;
+    if (v != u && v <= d->num_vars) {
+        reach[v] = 1;
+        if (sp < DL_MAX_VARS) stack[sp++] = v;
+    }
+    while (sp > 0) {
+        int x = stack[--sp];
+        for (int e = 0; e < d->num_edges; e++) {
+            int a = d->edges[e].u, b = d->edges[e].v;
+            if (a == x && b <= d->num_vars && !reach[b]) {
+                reach[b] = 1;
+                if (sp < DL_MAX_VARS) stack[sp++] = b;
+            } else if (b == x && a <= d->num_vars && !reach[a]) {
+                reach[a] = 1;
+                if (sp < DL_MAX_VARS) stack[sp++] = a;
+            }
+        }
+    }
+    dl_init(out, d->num_vars);
+    int kept = 0;
+    for (int e = 0; e < d->num_edges; e++) {
+        int a = d->edges[e].u, b = d->edges[e].v;
+        if (a <= d->num_vars && b <= d->num_vars && reach[a] && reach[b]) {
+            out->edges[out->num_edges++] = d->edges[e];
+            kept++;
+        }
+    }
+    return kept;
+}
+
+/* ------------------------------------------------------------------ *
+ * ViNext v11.0: bit-vector modular equality theory (Z/2^64)
+ * ------------------------------------------------------------------ */
+void bv_init(bv_solver_t *b, int num_vars) {
+    if (!b) return;
+    memset(b, 0, sizeof(*b));
+    if (num_vars < 0) num_vars = 0;
+    b->num_vars = num_vars >= BV_MAX_VARS ? BV_MAX_VARS - 1 : num_vars;
+}
+
+int bv_add_eq(bv_solver_t *b, int u, int v, uint64_t c) {
+    if (!b || b->num_edges >= BV_MAX_EDGES || u < 0 || v < 0 ||
+        u > b->num_vars || v > b->num_vars) return -1;
+    b->edges[b->num_edges].u = u;
+    b->edges[b->num_edges].v = v;
+    b->edges[b->num_edges].c = c;
+    b->num_edges++;
+    return 0;
+}
+
+int bv_check_sat(bv_solver_t *b) {
+    if (!b || b->num_vars < 0 || b->num_vars >= BV_MAX_VARS) return 0;
+    int n = b->num_vars + 1;
+    uint64_t pot[BV_MAX_VARS];
+    uint8_t known[BV_MAX_VARS];
+    int queue[BV_MAX_VARS];
+    memset(known, 0, sizeof(known));
+    for (int s = 0; s < n; s++) {
+        if (known[s]) continue;
+        known[s] = 1;
+        pot[s] = 0;
+        int qh = 0, qt = 0;
+        queue[qt++] = s;
+        while (qh < qt) {
+            int x = queue[qh++];
+            for (int e = 0; e < b->num_edges; e++) {
+                int y;
+                uint64_t cand;
+                if (b->edges[e].u == x) {
+                    y = b->edges[e].v;
+                    cand = pot[x] - b->edges[e].c; /* x_u - x_v = c */
+                } else if (b->edges[e].v == x) {
+                    y = b->edges[e].u;
+                    cand = pot[x] + b->edges[e].c;
+                } else {
+                    continue;
+                }
+                if (known[y]) {
+                    if (pot[y] != cand) return 0; /* non-zero modular cycle */
+                } else {
+                    known[y] = 1;
+                    pot[y] = cand;
+                    if (qt < BV_MAX_VARS) queue[qt++] = y;
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+int bv_from_diff(const dl_solver_t *d, bv_solver_t *out) {
+    if (!d || !out) return -1;
+    bv_init(out, d->num_vars);
+    int added = 0;
+    for (int e = 0; e < d->num_edges; e++) {
+        int64_t c = d->edges[e].c;
+        if (c == INT64_MIN) continue;
+        int lhs = d->edges[e].v; /* x_lhs - x_rhs <= c */
+        int rhs = d->edges[e].u;
+        int found = -1;
+        for (int f = e + 1; f < d->num_edges; f++) {
+            if (d->edges[f].u == lhs && d->edges[f].v == rhs &&
+                d->edges[f].c == -c) { found = f; break; }
+        }
+        if (found >= 0 && bv_add_eq(out, lhs, rhs, (uint64_t)c) == 0) added++;
+    }
+    return added;
+}
+
+dl_dual_t dl_dual_theory_check(const dl_solver_t *d, int u, int v, int64_t c) {
+    dl_dual_t r;
+    r.lia = -1; r.bv = -1; r.verdict = -1;
+    if (!d) return r;
+    r.lia = dl_prove_diff(d, u, v, c);
+    bv_solver_t b;
+    if (bv_from_diff(d, &b) >= 0) r.bv = bv_check_sat(&b);
+    if (r.lia == 1) r.verdict = (r.bv == 1) ? 2 : 1;
+    else if (r.lia == 0) r.verdict = 0;
+    return r;
+}
+
+/* ------------------------------------------------------------------ *
+ * ViNext v11.0: UNSAT-core extraction (deletion filtering)
+ * ------------------------------------------------------------------ */
+int dl_unsat_core(const dl_solver_t *d, int u, int v, int64_t c, dl_unsat_core_t *out) {
+    if (!d || !out || u < 0 || v < 0 || u > d->num_vars || v > d->num_vars ||
+        c == INT64_MAX || c == INT64_MIN) return -1;
+    /* The core is only meaningful when the base system already entails the
+     * query; otherwise there is no unsatisfiability to explain. */
+    if (dl_prove_diff(d, u, v, c) != 1) return 0;
+    int m = d->num_edges;
+    dl_core_edge_t work[DL_MAX_EDGES];
+    uint8_t active[DL_MAX_EDGES];
+    for (int i = 0; i < m; i++) {
+        work[i].u = d->edges[i].v; /* normalize to x_u - x_v <= c */
+        work[i].v = d->edges[i].u;
+        work[i].c = d->edges[i].c;
+        active[i] = 1;
+    }
+    /* Deletion filtering: drop an edge when the query is still entailed. */
+    for (int i = 0; i < m; i++) {
+        if (!active[i]) continue;
+        active[i] = 0;
+        dl_solver_t tmp;
+        dl_init(&tmp, d->num_vars);
+        for (int j = 0; j < m; j++) {
+            if (active[j]) dl_add_diff(&tmp, work[j].u, work[j].v, work[j].c);
+        }
+        if (dl_prove_diff(&tmp, u, v, c) == 1) {
+            continue; /* unnecessary: keep it removed */
+        }
+        active[i] = 1; /* necessary: restore */
+    }
+    out->count = 0;
+    for (int i = 0; i < m && out->count < DL_MAX_CORE; i++) {
+        if (active[i]) out->edges[out->count++] = work[i];
+    }
+    return 1;
+}

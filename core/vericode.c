@@ -364,6 +364,118 @@ static int declaration_line(const char *line) {
     return n > 0 && line[n - 1] == '{';
 }
 
+/* ---- v11.0 attribute + signature-contract helpers ---- */
+
+static int line_has_word(const char *line, const char *word) {
+    size_t wl = strlen(word);
+    if (wl == 0) return 0;
+    const char *p = line;
+    while ((p = strstr(p, word)) != NULL) {
+        int left_ok = (p == line) || !(isalnum((unsigned char)p[-1]) || p[-1] == '_');
+        int right_ok = !(isalnum((unsigned char)p[wl]) || p[wl] == '_');
+        if (left_ok && right_ok) return 1;
+        p += wl;
+    }
+    return 0;
+}
+
+static int is_allocation_call(const char *line) {
+    static const char *words[] = {
+        "malloc", "calloc", "realloc", "heap_alloc", "sa_alloc",
+        "vn_epoch_arena_alloc", "arena_alloc", "alloc(", "cap_alloc"
+    };
+    for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+        if (line_has_word(line, words[i])) return 1;
+    }
+    return 0;
+}
+
+static int name_in_list(const char list[][32], int count, const char *name) {
+    for (int i = 0; i < count; i++) {
+        if (strcmp(list[i], name) == 0) return 1;
+    }
+    return 0;
+}
+
+/* 1 when the line writes to memory outside the function's own locals. */
+static int is_external_store(const char *line, const char locals[][32], int nlocals) {
+    static const char *stores[] = { "store8(", "store16(", "store32(", "store64(" };
+    for (size_t i = 0; i < sizeof(stores) / sizeof(stores[0]); i++) {
+        if (strstr(line, stores[i]) != NULL) return 1;
+    }
+    const char *eq = strchr(line, '=');
+    if (!eq || eq == line) return 0;
+    if (strchr(eq + 1, '=') != NULL) return 0; /* ==, <=, >=, != */
+    if (strncmp(line, "let ", 4) == 0 || strncmp(line, "mut ", 4) == 0) return 0;
+    if (strncmp(line, "return ", 7) == 0 || strncmp(line, "ret ", 4) == 0) return 0;
+    char name[32];
+    size_t n = (size_t)(eq - line);
+    if (n == 0 || n >= sizeof(name)) return 0;
+    memcpy(name, line, n);
+    name[n] = '\0';
+    trim(name);
+    if (!is_ident(name)) return 0;
+    if (name_in_list(locals, nlocals, name)) return 0;
+    return 1;
+}
+
+/* Extract the value of a signature tag, stopping at the next " @tag". */
+static int signature_tag_value(const char *text, const char *tag,
+                               char *out, size_t cap) {
+    size_t tl = strlen(tag);
+    if (strncmp(text, tag, tl) != 0) return 0;
+    const char *p = text + tl;
+    if (*p == ':') p++;
+    while (*p && isspace((unsigned char)*p)) p++;
+    const char *end = p;
+    while (*end) {
+        if (end[0] == '@' && end > p && (end[-1] == ' ' || end[-1] == '\t')) break;
+        end++;
+    }
+    size_t n = (size_t)(end - p);
+    while (n > 0 && (isspace((unsigned char)p[n - 1]) || p[n - 1] == '{' ||
+                     p[n - 1] == '}' || p[n - 1] == ';' || p[n - 1] == ',')) n--;
+    if (n == 0 || n >= cap) return 0;
+    memcpy(out, p, n);
+    out[n] = '\0';
+    return 1;
+}
+
+/* Parse a contract tag that sits on a function signature line.  Returns 1 when
+ * a tag was recognised and processed. */
+static int handle_signature_tag(const char *text, vc_symtab_t *st, dl_solver_t *dl,
+                                vc_pred_t *ensures, char ensure_raw[][128], int *nens,
+                                int *signature_contracts, vericode_report_t *rep,
+                                int line_number) {
+    char val[128];
+    if (signature_tag_value(text, "@require", val, sizeof(val)) ||
+        signature_tag_value(text, "@yeu_cau", val, sizeof(val))) {
+        vc_pred_t pr;
+        rep->requires_count++;
+        (*signature_contracts)++;
+        if (!parse_pred(val, &pr)) {
+            note_error(rep, line_number, "malformed signature @require predicate");
+        } else if (add_pred_to_dl(dl, st, &pr) < 0) {
+            note_error(rep, line_number, "unsupported signature @require encoding");
+        }
+        return 1;
+    }
+    if (signature_tag_value(text, "@ensure", val, sizeof(val)) ||
+        signature_tag_value(text, "@dam_bao", val, sizeof(val))) {
+        vc_pred_t pr;
+        (*signature_contracts)++;
+        if (!parse_pred(val, &pr)) {
+            note_error(rep, line_number, "malformed signature @ensure predicate");
+        } else if (*nens < VC_MAX_ENSURES) {
+            ensures[*nens] = pr;
+            snprintf(ensure_raw[*nens], sizeof(ensure_raw[*nens]), "%s", val);
+            (*nens)++;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 vericode_status_t vericode_verify_source(const char *src, vericode_report_t *rep_out) {
     vericode_report_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -384,6 +496,11 @@ vericode_status_t vericode_verify_source(const char *src, vericode_report_t *rep
     int unsupported = 0;
     int returns = 0;
     int line_number = 0;
+    int fn_brace_depth = 0;
+    int fn_pure = 0;
+    int fn_zero_alloc = 0;
+    char fn_locals[16][32];
+    int fn_nlocals = 0;
 
     size_t spos = 0;
     int hw = snprintf(rep.synth_code, sizeof(rep.synth_code),
@@ -447,13 +564,59 @@ vericode_status_t vericode_verify_source(const char *src, vericode_report_t *rep
             continue;
         }
 
-        if (declaration_line(line)) continue;
+        if (strcmp(line, "}") == 0) {
+            if (fn_brace_depth > 0) fn_brace_depth--;
+            continue;
+        }
+        if (strcmp(line, "{") == 0) {
+            fn_brace_depth++;
+            continue;
+        }
+        if (declaration_line(line)) {
+            /* Function signature: @zero_alloc / @pure attributes and
+             * @require/@ensure contracts written directly on the signature. */
+            const char *q = line;
+            while ((q = strstr(q, "@")) != NULL) {
+                handle_signature_tag(q, &st, &dl, ensures, ensure_raw, &nens,
+                                     &rep.signature_contracts, &rep, line_number);
+                q++;
+            }
+            if (line_has_word(line, "@zero_alloc") || line_has_word(line, "@khong_cap_phat")) {
+                rep.zero_alloc_count++;
+                fn_zero_alloc = 1;
+            }
+            if (line_has_word(line, "@pure") || line_has_word(line, "@thuan_khiet")) {
+                rep.pure_count++;
+                fn_pure = 1;
+            }
+            fn_brace_depth = 1;
+            fn_nlocals = 0;
+            continue;
+        }
+        if (fn_brace_depth > 0) {
+            if (fn_pure && is_external_store(line, fn_locals, fn_nlocals)) {
+                rep.pure_violations++;
+                note_error(&rep, line_number, "@pure function writes to memory outside its locals");
+            }
+            if (fn_zero_alloc && is_allocation_call(line)) {
+                rep.zero_alloc_violations++;
+                note_error(&rep, line_number, "@zero_alloc function calls an allocator");
+            }
+            for (const char *q = line; *q; q++) {
+                if (*q == '{') fn_brace_depth++;
+                else if (*q == '}') fn_brace_depth--;
+            }
+        }
         if (strncmp(line, "let ", 4) == 0 || strncmp(line, "mut ", 4) == 0) {
             const char *body = line + 4;
             char lhs[32];
             vc_linear_t rhs;
             if (!parse_assignment(body, 0, lhs, &rhs) || apply_linear(&dl, &st, lhs, &rhs) != 0) {
                 unsupported = 1;
+            } else if (fn_brace_depth > 0 && fn_nlocals < 16 &&
+                       !name_in_list(fn_locals, fn_nlocals, lhs)) {
+                snprintf(fn_locals[fn_nlocals], sizeof(fn_locals[0]), "%s", lhs);
+                fn_nlocals++;
             }
             continue;
         }
@@ -526,4 +689,70 @@ vericode_status_t vericode_verify_source(const char *src, vericode_report_t *rep
     else rep.status = VC_GUARDED;
     if (rep_out) *rep_out = rep;
     return rep.status;
+}
+
+/* ------------------------------------------------------------------ *
+ * ViNext v11.0: CondTerm rendering + loop-condition inference
+ * ------------------------------------------------------------------ */
+int vc_cond_term_render(const dl_unsat_core_t *core, const char *const *names,
+                        vc_cond_term_t *out) {
+    if (!out) return -1;
+    out->count = 0;
+    out->text[0] = '\0';
+    if (!core) return -1;
+    size_t pos = 0;
+    for (int i = 0; i < core->count && i < VC_MAX_COND_TERMS; i++) {
+        const dl_core_edge_t *e = &core->edges[i];
+        char piece[96];
+        char lu[24] = "v0", lv[24] = "v0";
+        if (e->u > 0 && e->u <= VC_MAX_VARS && names && names[e->u - 1]) {
+            snprintf(lu, sizeof(lu), "%s", names[e->u - 1]);
+        } else if (e->u > 0) {
+            snprintf(lu, sizeof(lu), "v%d", e->u);
+        }
+        if (e->v > 0 && e->v <= VC_MAX_VARS && names && names[e->v - 1]) {
+            snprintf(lv, sizeof(lv), "%s", names[e->v - 1]);
+        } else if (e->v > 0) {
+            snprintf(lv, sizeof(lv), "v%d", e->v);
+        }
+        int w;
+        if (e->v == 0) {
+            w = snprintf(piece, sizeof(piece), "%s <= %lld", lu, (long long)e->c);
+        } else if (e->u == 0) {
+            w = snprintf(piece, sizeof(piece), "%s >= %lld", lv, (long long)-e->c);
+        } else {
+            w = snprintf(piece, sizeof(piece), "%s - %s <= %lld", lu, lv, (long long)e->c);
+        }
+        if (w <= 0 || (size_t)w >= sizeof(piece)) break;
+        if (i > 0) {
+            if (pos + 4u >= sizeof(out->text)) break;
+            memcpy(out->text + pos, " && ", 4u);
+            pos += 4u;
+        }
+        if (pos + (size_t)w >= sizeof(out->text)) break;
+        memcpy(out->text + pos, piece, (size_t)w);
+        pos += (size_t)w;
+        out->text[pos] = '\0';
+        out->count++;
+    }
+    return out->count;
+}
+
+int vc_infer_while_cond(int64_t init, int64_t step, int64_t limit, int strict_lt,
+                        int64_t arr_len, char *out, size_t cap) {
+    if (!out || cap == 0) return -1;
+    int proved = dl_prove_loop_bounds(init, step, limit, strict_lt, arr_len);
+    int w;
+    if (step > 0) {
+        w = snprintf(out, cap, strict_lt ? "i >= 0 && i < %lld" : "i >= 0 && i <= %lld",
+                     (long long)arr_len);
+    } else if (step < 0) {
+        w = snprintf(out, cap, strict_lt ? "i < %lld && i >= 0" : "i <= %lld && i >= 0",
+                     (long long)arr_len);
+    } else {
+        w = snprintf(out, cap, "step != 0");
+    }
+    (void)limit;
+    if (w <= 0 || (size_t)w >= cap) return -1;
+    return proved;
 }
