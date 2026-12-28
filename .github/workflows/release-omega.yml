@@ -251,7 +251,7 @@ jobs:
           - \`vinext-web-tv-pwa.zip\`, \`vinext-phantom-launcher-android-src.zip\`, \`vinext-phantom-launcher-ios-swiftpm.zip\`, \`vinext-r1-armhf\`
           - \`vinext-living-app-ota.zip\` + FIPS 205 SLH-DSA-SHAKE-128f signed \`genesis_compiler.vndelta\`
 
-          **v12.0 OMEGA MULTIVERSE qdice capsule:** `vinext_qdice.wasm` (0-import/0-libc dice core, <30 KB) + `vinext_qdice.h` single header - produced by security/q_entropy_wasm.c + scripts/qdice_header.py, selftested by build/vinext_v12_tool.
+          **v12.0 OMEGA MULTIVERSE qdice capsule:** \`vinext_qdice.wasm\` (0-import/0-libc dice core, <30 KB) + \`vinext_qdice.h\` single header - produced by security/q_entropy_wasm.c + scripts/qdice_header.py, selftested by build/vinext_v12_tool.
           **v9.1 VINEXT-OMNI-CAPSULE (offline packaging & sandbox):**
           - \`vinext-omni-capsule.com\` (APE polyglot, real MinGW PE32+ relocated + POSIX ELF + ZIP tail: Kolmogorov-HDC lexicon + root_pk + SLH root sig + \`vinext_omni.component.wasm\` + \`sdf_engine.wasm\`)
           - \`vinext-omni-capsule-windows-x64.exe\` (native MinGW PE32+ payload, static runtime)
