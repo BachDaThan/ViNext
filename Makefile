@@ -86,7 +86,10 @@ V8_SRC    := core/vinext_v8_tool.c \
              targets/transcendent_hw.c targets/embodied_vla.c targets/evla_snapshot.c ai_train/hdc_snapshot.c \
              targets/proofgrid.c targets/proofgrid_shards.c
 
-.PHONY: all os-images bootstrap test asan evolve pack ui portal mcp clean
+V12_SRC := core/vacuum_sea.c core/hyper_space.c core/world_tree.c core/causal_weaver.c \
+           core/multiverse_law.c security/q_entropy.c security/sha3.c security/pq_sig.c core/smt.c
+
+.PHONY: all os-images bootstrap test asan evolve pack ui portal mcp clean qdice-wasm
 
 all: $(BUILD)/genesis_stage0 $(BUILD)/genesis_compiler $(BUILD)/evolve_engine $(BUILD)/genesis_cli \
      $(BUILD)/vinext_v4_tool $(BUILD)/vinext_omega $(BUILD)/vinext_v8 os-images \
@@ -95,7 +98,7 @@ all: $(BUILD)/genesis_stage0 $(BUILD)/genesis_compiler $(BUILD)/evolve_engine $(
      $(BUILD)/test_core $(BUILD)/test_compression $(BUILD)/test_grammar $(BUILD)/test_gp \
      $(BUILD)/test_ai $(BUILD)/test_security $(BUILD)/test_targets $(BUILD)/test_v2_stack \
      $(BUILD)/test_phantom_reality $(BUILD)/test_windows_launcher_wav \
-     $(BUILD)/libvinext_voice_sdk.so $(BUILD)/test_voice_sdk
+     $(BUILD)/libvinext_voice_sdk.so $(BUILD)/test_voice_sdk $(BUILD)/vinext_v12_tool
 
 os-images: | $(BUILD)
 	$(MAKE) -s -C core/os_kernel all
@@ -284,6 +287,26 @@ $(BUILD)/dist/vinext-omni-capsule.com: $(BUILD)/vinext_omni_capsule \
 .PHONY: capsule
 capsule: $(BUILD)/dist/vinext-omni-capsule.com $(BUILD)/offline_delta
 
+
+# ---- ViNext v12.0 OMEGA MULTIVERSE ----
+$(BUILD)/vinext_v12_tool: core/vinext_v12_tool.c $(V12_SRC) security/q_entropy.h core/vacuum_sea.h \
+                          core/hyper_space.h core/world_tree.h core/causal_weaver.h core/multiverse_law.h | $(BUILD)
+	$(CC) $(CFLAGS) -I. core/vinext_v12_tool.c $(V12_SRC) -lm -o $@
+
+$(BUILD)/qdice_wasm_gen: security/q_entropy_wasm.c | $(BUILD)
+	$(CC) $(CFLAGS) -DQWASM_MAIN $< -o $@
+
+dist/vinext_qdice.wasm: $(BUILD)/qdice_wasm_gen
+	@mkdir -p dist
+	./$(BUILD)/qdice_wasm_gen $@
+
+dist/vinext_qdice.h: dist/vinext_qdice.wasm scripts/qdice_header.py
+	python3 scripts/qdice_header.py dist/vinext_qdice.wasm dist/vinext_qdice.h
+
+qdice-wasm: dist/vinext_qdice.wasm dist/vinext_qdice.h
+	@test $$(wc -c < dist/vinext_qdice.wasm) -lt 30720 || { echo "qdice wasm exceeds 30 KB budget"; exit 1; }
+	@echo "[qdice-wasm] dist/vinext_qdice.wasm ($$(wc -c < dist/vinext_qdice.wasm) B, 0 imports) + dist/vinext_qdice.h ready"
+
 test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemetry $(BUILD)/omni_lex $(BUILD)/offline_delta $(BUILD)/vinext_omni_capsule $(BUILD)/dist/vinext-omni-capsule.com $(BUILD)/test_v11_core $(BUILD)/test_v11_voice
 	bash tests/test_android_signing_policy.sh
 	./$(BUILD)/test_hil_telemetry
@@ -397,8 +420,13 @@ test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemet
 	./$(BUILD)/test_v11_core
 	./$(BUILD)/test_v11_voice
 	node tests/test_v11_suite.mjs
+	$(CC) $(CFLAGS) -I. tests/test_v12_core.c $(V12_SRC) -lm -o $(BUILD)/test_v12_core
+	./$(BUILD)/test_v12_core
+	./$(BUILD)/vinext_v12_tool selftest
+	$(MAKE) --no-print-directory dist/vinext_qdice.wasm dist/vinext_qdice.h
+	node tests/test_v12_suite.mjs $(BUILD)/vinext_v12_tool dist/vinext_qdice.wasm
 	@echo "========================================"
-	@echo "ALL 9 DIRECTORIES + v4.0 + v5.0 + v6.0 + v8.0 + v11.0 GENESIS-REALITY: PASS"
+	@echo "ALL 9 DIRECTORIES + v4.0 + v5.0 + v6.0 + v8.0 + v11.0 + v12.0 OMEGA-MULTIVERSE: PASS"
 	@echo "========================================"
 
 asan: | $(BUILD)
@@ -454,6 +482,7 @@ asan: | $(BUILD)
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_voice_sdk_asan
 	$(CC) $(ASAN) -I. tests/test_v11_core.c $(V11_CORE_SRC) -o $(BUILD)/test_v11_core_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v11_core_asan
 	$(CC) $(ASAN) -I. tests/test_v11_voice.c $(V11_VOICE_SRC) -o $(BUILD)/test_v11_voice_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v11_voice_asan
+	$(CC) $(ASAN) -I. tests/test_v12_core.c $(V12_SRC) -lm -o $(BUILD)/test_v12_core_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v12_core_asan
 	@echo "ALL ASAN/UBSAN CHECKS PASS"
 
 pack: $(BUILD)/vinext_pack $(BUILD)/vinext_assistant

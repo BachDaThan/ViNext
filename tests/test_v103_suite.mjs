@@ -140,11 +140,11 @@ try {
 try {
   const agent = JSON.parse(fs.readFileSync(path.join(ROOT, 'mcp', 'agent.json'),
     'utf8'));
-  assert.equal(agent.version, '10.5.0', 'agent.json version');
+  assert.equal(agent.version, '12.0.0', 'agent.json version (v12.0)');
   const card = JSON.parse(fs.readFileSync(
     path.join(ROOT, 'mcp', 'agent-card.json'), 'utf8'));
-  assert.equal(card.version, '10.5.0', 'agent-card version');
-  assert.equal(card.protocols.mcp.tools_count, 27, 'tools_count stable');
+  assert.equal(card.version, '12.0.0', 'agent-card version (v12.0)');
+  assert.equal(card.protocols.mcp.tools_count, 33, 'tools_count stable (27 pre-v12 + 6 v12)');
   const llms = fs.readFileSync(path.join(ROOT, 'llms.txt'), 'utf8');
   assert.match(llms, /^# ViNext v10\.5 OMNI-SYNTHESIS/m, 'llms H1 v10.5');
   for (const f of ['AGENTS.md', 'STATUS.md', 'README.md']) {
@@ -165,7 +165,7 @@ try {
   const eb = fs.readFileSync(path.join(ROOT, 'scripts', 'evolve_block.mjs'),
     'utf8');
   assert.ok(eb.includes('10.5.0-evolve-block'), 'evolve-block version');
-  ok('[*] docs v10.5 + agent.json10.5.0 SLH-verified + evolve-block bump');
+  ok('[*] docs v12.0 + agent.json12.0.0 SLH-verified + evolve-block bump');
 } catch (e) { bad(`docs: ${e.message}`); }
 
 console.log(`[v103] ${pass} PASS / ${fail} FAIL`);

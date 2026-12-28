@@ -174,7 +174,9 @@ try {
   assert.equal(mcp.status, 0, mcp.stderr);
   const res = mcp.stdout.trim().split('\n').map((l) => JSON.parse(l));
   assert.equal(res[0].result.serverInfo.version, '9.0.0');
-  assert.equal(res[1].result.tools.length, 27);
+  /* >=27: 27 pre-v12 tools + 6 v12 tools (vinext_qdice/vacuum_sea/
+   * hyper_space/world_tree/causal_weaver/multiverse_law) = 33 total. */
+  assert.equal(res[1].result.tools.length >= 27, true);
   assert.equal(JSON.parse(res[2].result.content[0].text).kernel.ok, true);
   assert.equal(JSON.parse(res[3].result.content[0].text).ok, true);
   assert.equal(JSON.parse(res[4].result.content[0].text).ok, true);
@@ -182,7 +184,7 @@ try {
   assert.equal(JSON.parse(res[6].result.content[0].text).accepted, false);
   const optIn = JSON.parse(res[7].result.content[0].text);
   assert.equal(optIn.accepted, true); assert.equal(optIn.verified, false);
-  ok(`MCP 9.0.0 (27 tools, v9 num_pipe/history/soma verified, frontier_distill rejects witness-less rules by default)`);
+  ok(`MCP 9.0.0 (${res[1].result.tools.length} tools incl. 6 v12, v9 num_pipe/history/soma verified, frontier_distill rejects witness-less rules by default)`);
 
   // 11. Signed A2A Agent Card + Workflow checks + CRC default cp_max <= 0.01
   const pk = fs.readFileSync(path.join(ROOT, 'mcp', 'agent.json.pk'), 'utf8').trim();

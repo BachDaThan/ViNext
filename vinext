@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 ensure_build() {
     if [ ! -x "$ROOT/build/genesis_compiler" ] || [ ! -x "$ROOT/build/vinext_assistant" ] || \
        [ ! -x "$ROOT/build/vinext-r1" ] || [ ! -f "$ROOT/build/sdf_engine.wasm" ] || \
-       [ ! -x "$ROOT/build/vinext_v4_tool" ]; then
+       [ ! -x "$ROOT/build/vinext_v4_tool" ] || [ ! -x "$ROOT/build/vinext_v12_tool" ]; then
         make -C "$ROOT" all >/dev/null
     fi
 }
@@ -230,6 +230,10 @@ VNEOF
         ensure_build
         exec "$ROOT/build/vinext_assistant" telemetry-report "$@"
         ;;
+    qdice|vacuum-sea|hyper-space|world-tree|causal-weaver|multiverse-law)
+        ensure_build
+        exec "$ROOT/build/vinext_v12_tool" "$cmd" "$@"
+        ;;
     world-sim)
         [ -x "$ROOT/build/world_sim" ] || make -C "$ROOT" build/world_sim >/dev/null
         exec "$ROOT/build/world_sim" "$@"
@@ -372,6 +376,12 @@ ViNext v9.0 OMNI-SYNTHESIS — Dual-Edition OS, Living App & Universal Substrate
   ./vinext decode --in a.wav --out b.wav Decode & resample audio to 16 kHz mono WAV
   ./vinext firmware-r1 [ARCH=armhf]     Build Phicomm R1 Linux daemon (native or ARM)
   ./vinext firmware-esp32               Build ESP32 firmware (requires ESP-IDF v5.x)
+  ./vinext qdice [--sides N] [--count K]   Self-certifying quantum dice (SP 800-90B gate, SLH-DSA VNM1 receipt) v12.0
+  ./vinext vacuum-sea                     ZX bitset rewriting + 128-qubit MPS sea (8 KiB) v12.0
+  ./vinext hyper-space                    Octonion 8D + CGA R^(4,1) + HDC-2048 NUM-8 (0-float) v12.0
+  ./vinext world-tree                     Persistent CoW Merkle-HDC world branching v12.0
+  ./vinext causal-weaver                  Bi-temporal what-if / do-calculus engine v12.0
+  ./vinext multiverse-law [file.vn]       Per-world law compile + dual SMT + CRC gate + GWP-1.0 v12.0
   ./vinext test                         Run full automated verification suite
 EOF
         ;;
