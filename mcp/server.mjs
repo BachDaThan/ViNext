@@ -612,6 +612,48 @@ const TOOLS = [
       required: ['mode'],
     },
   },
+  {
+    name: 'vinext_qdice',
+    description: 'ViNext v12.0 self-certifying quantum dice: multi-source physical jitter (RDTSC/CNTVCT, monotonic clocks, L1 cache contention) behind a NIST SP 800-90B health gate (RCT/APT/stuck-3rd-derivative, fail-closed on frozen clocks), SHAKE-256 conditioning, Lemire unbiased d2..d1000 faces, anti-reroll hash chain and an SLH-DSA-SHAKE-128f signed VNM1 receipt.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sides: { type: 'integer', minimum: 2, maximum: 1000, description: 'die size' },
+        count: { type: 'integer', minimum: 1, maximum: 64, description: 'faces to roll' },
+        seed48: { type: 'string', description: 'optional 96-hex-char receipt signing seed (derived from fresh entropy when omitted)' },
+      },
+    },
+  },
+  {
+    name: 'vinext_vacuum_sea',
+    description: 'ViNext v12.0 ZX-calculus bitset rewriting (spider fusion, H-cancellation) fused with a bond-4 fixed-point MPS over a 128-qubit sea (8 KiB store): Bell/GHZ correlators, non-adjacent CNOT via swap chains, Ry marginals, sea popcount and truncation accounting.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'vinext_hyper_space',
+    description: 'ViNext v12.0 integer hypercomplex ALU: octonion 8D norm-multiplicative algebra, conformal geometric algebra R^(4,1) (null points, sphere incidence, meet circles, motors), and HDC-2048 NUM-8 hypervectors - all Q16 fixed point, 0 float, 0 malloc.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'vinext_world_tree',
+    description: 'ViNext v12.0 persistent copy-on-write Merkle-HDC DAG (Yggdrasil): O(1) world forks over a shared append-only pool, CoW updates, descendant-cone propagation, full Merkle verification and categorical-lens law checks.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'vinext_causal_weaver',
+    description: 'ViNext v12.0 bi-temporal causality engine: events stamped with q_entropy physical time (valid vs transaction), state_at replays, what-if counterfactuals recomputing only the affected causal cone, and do-interventions.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'vinext_multiverse_law',
+    description: 'ViNext v12.0 per-world law compiler: parses .vn law text (@require/@require_once/@ensure), verifies consistency and entailment with dual-theory SMT (LIA + BV over Z/2^64), applies a conformal-risk (CRC) exchange gate, and seals GWP-1.0 packets with SLH-DSA-SHAKE-128f.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        file: { type: 'string', description: 'Optional repo-relative .vn law file; built-in Alpha world law used when omitted' },
+      },
+    },
+  },
 ];
 
 export function somaPulseEncode(args) {
@@ -690,6 +732,26 @@ export function callTool(name, args = {}) {
   if (name === 'parse_multilingual') return execFileSync(cli, ['parse', String(args.text ?? '')], { encoding: 'utf8', timeout: 2000 }).trim();
   if (name === 'verify_diff_bound') return execFileSync(cli, ['prove-diff', String(args.lo), String(args.hi), String(args.bound)], { encoding: 'utf8', timeout: 2000 }).trim();
   if (name === 'evolve_optimize') return execFileSync(path.join(BIN_DIR, 'evolve_engine'), ['--fast', '--json'], { encoding: 'utf8', timeout: 15000 }).trim();
+  if (['vinext_qdice', 'vinext_vacuum_sea', 'vinext_hyper_space', 'vinext_world_tree', 'vinext_causal_weaver', 'vinext_multiverse_law'].includes(name)) {
+    const v12 = path.join(BIN_DIR, 'vinext_v12_tool');
+    try {
+      if (name === 'vinext_qdice') {
+        const argv = ['qdice', '--sides', String(args.sides ?? 6), '--count', String(args.count ?? 1)];
+        if (args.seed48) argv.push('--seed48', String(args.seed48));
+        return execFileSync(v12, argv, { encoding: 'utf8', timeout: 30000 }).trim();
+      }
+      if (name === 'vinext_vacuum_sea') return execFileSync(v12, ['vacuum-sea'], { encoding: 'utf8', timeout: 15000 }).trim();
+      if (name === 'vinext_hyper_space') return execFileSync(v12, ['hyper-space'], { encoding: 'utf8', timeout: 15000 }).trim();
+      if (name === 'vinext_world_tree') return execFileSync(v12, ['world-tree'], { encoding: 'utf8', timeout: 15000 }).trim();
+      if (name === 'vinext_causal_weaver') return execFileSync(v12, ['causal-weaver'], { encoding: 'utf8', timeout: 15000 }).trim();
+      const argv = ['multiverse-law'];
+      if (args.file) argv.push(safeRepoFile(String(args.file)));
+      return execFileSync(v12, argv, { encoding: 'utf8', timeout: 30000 }).trim();
+    } catch (e) {
+      const detail = String(e.stderr ?? e.stdout ?? e.message ?? e).trim();
+      return JSON.stringify({ ok: false, tool: name, error: detail });
+    }
+  }
   if (name === 'vinext_export_gbnf') return fs.readFileSync(path.join(ROOT, 'grammar', 'vinext.gbnf'), 'utf8');
 
   if (name === 'vinext_ast_slice') {

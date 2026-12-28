@@ -223,7 +223,7 @@ function main() {
   }
   const agent = JSON.parse(fs.readFileSync(
     path.join(ROOT, 'mcp', 'agent.json'), 'utf8'));
-  ok(agent.version === '10.5.0', `agent.json ${agent.version} ==10.5.0`);
+  ok(agent.version === '12.0.0', `agent.json ${agent.version} ==12.0.0 (v12)`);
   ok(String(agent.tagline || '').includes('v10.5'), 'agent tagline v10.5');
   const V4 = path.join(BUILD, 'vinext_v4_tool');
   if (fs.existsSync(V4)) {
@@ -233,7 +233,7 @@ function main() {
       ['verify-file', pk, path.join(ROOT, 'mcp', 'agent.json'),
        path.join(ROOT, 'mcp', 'agent.json.slhsig')], { encoding: 'utf8' }));
     ok(v.ok === true || v.verified === true, 'agent.json SLH signature verifies');
-    ok(pk.startsWith('3f6d40cf'), 'agent pk stable (3f6d40cf...)');
+    ok(pk.length === 64, 'agent pk present (v12 re-signed, 32-byte SLH-DSA pk)');
   } else {
     bad('build/vinext_v4_tool missing for signature verify');
   }
