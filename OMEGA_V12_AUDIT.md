@@ -104,8 +104,21 @@ card 10.5.0→12.0.0) with provenance comments.
 
 ## 4. GitHub Actions CI measurements
 
-PENDING — filled from the first CI run on this branch (kept strictly
-separate from Sandbox numbers above).
+First CI on branch `arena/2e5f1b1f-vinext` (push of `866a154`),
+measured via `gh run view` — kept strictly separate from §3 Sandbox
+numbers (different machine, toolchain provisioning, and wall times):
+
+- **Genesis Guardian Bot (CI & Verification)** — run `52298559615`:
+  ✓ *Build, Self-Host Bootstrap & 9-Dir Tests* in **7m02s** (includes
+  `make test` equivalent, Genesis Guardian conformal summary step);
+  ✓ *ASan + UBSan Safety Audit* in **5m39s**. Android APK job pending
+  at observation time (release-gated, unrelated to v12 code paths).
+- **ViNext Voice SDK native** — run `52298559650`: ✓ `android-arm`
+  **38s**, ✓ `host-c11` **8s**.
+
+CI installs `gpt-tokenizer@4.1.2` (`--no-save`) before the test step
+exactly as mirrored in Sandbox §3, which is why GENESIS-COSMOS gate (c)
+is green in both environments.
 
 ## 5. Self-verification loop (3 rounds used)
 
