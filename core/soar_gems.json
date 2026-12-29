@@ -17,17 +17,17 @@
   },
   "anti_bloat": {"tokens_before": 120, "tokens_after": 23, "rules_extracted": 8, "saved": 97, "roundtrip_verified": true},
   "anti_bloat_distillation": {
-    "tokens_before": 195,
-    "tokens_after": 185,
-    "rules_extracted": 6,
-    "max_depth": 2,
-    "saved": 10,
+    "tokens_before": 172,
+    "tokens_after": 170,
+    "rules_extracted": 2,
+    "max_depth": 1,
+    "saved": 2,
     "roundtrip_verified": true,
-    "macros": ["G0=(or r0,r3; xor r0,r3)", "G1=(xor r2,r1; add r0,r2)", "G2=(shl2 r1,r0; add r0,r1)", "G3=(add r1,r0; sub r2,r1)", "G4=(add r3,r3; G0)", "G5=(shl2 r2,r1; add r0,r2)"]
+    "macros": ["G0=(shl2 r1,r0; add r0,r1)", "G1=(sub r2,r0; mov r0,r2)"]
   },
-  "novelty_stats": {"steps": 25000, "unique_behaviors": 7704, "archive_size": 48},
+  "novelty_stats": {"steps": 25000, "unique_behaviors": 6806, "archive_size": 48},
   "novelty_archive": [
-    {"fingerprint": "49b8d7f563ae4204", "alg_class": "bitset_filter", "alg_flags": 835, "ops": 2, "novelty_score": 86.07, "collision_pct": 62, "program": "and r1, r0; mov r0, r1"},
+    {"fingerprint": "49b8d7f563ae4204", "alg_class": "bitset_filter", "alg_flags": 835, "ops": 2, "novelty_score": 86.07, "collision_pct": 62, "program": "xor r2, r1; and r0, r2"},
     {"fingerprint": "362749ed06f56c0e", "alg_class": "even_symmetric", "alg_flags": 520, "ops": 2, "novelty_score": 85.93, "collision_pct": 96, "program": "and r0, r3; add r0, r3"},
     {"fingerprint": "a834bfc4b1e1f9e1", "alg_class": "bitset_filter", "alg_flags": 841, "ops": 2, "novelty_score": 85.64, "collision_pct": 96, "program": "and r3, r1; and r0, r3"},
     {"fingerprint": "7d0174f6a793fc33", "alg_class": "bitset_filter", "alg_flags": 584, "ops": 2, "novelty_score": 85.50, "collision_pct": 96, "program": "or r1, r0; and r0, r3"},
@@ -94,5 +94,5 @@
   ],
   "cascade_bounds": {"checked":3,"elided":2,"hoisted_invariants":1},
   "expevolve": {"sketches_verified":14,"hdc_persisted":0},
-  "blake3": "2499aa974a2c28ccc4651e6596ff0cb1ddae9ad0b43abef985275d095efe9350"
+  "blake3": "9d27327d68e96ba3675ded551c4f2089146fe1fa9cf5ff74704154c9a07f3a24"
 }
