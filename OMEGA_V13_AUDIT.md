@@ -108,8 +108,19 @@ with the usual treatment (no other test semantics changed).
 
 ## 4. GitHub Actions CI measurements
 
-PENDING — filled from the first CI run on this branch/PR (kept
-strictly separate from §3 Sandbox numbers).
+Measured via `gh run view` on PR #47 (head `dc7baee`) — kept strictly
+separate from §3 Sandbox numbers (different machines/toolchains):
+
+- **Genesis Guardian Bot (CI & Verification)** — run `52459898308`:
+  ✓ *Build, Self-Host Bootstrap & 9-Dir Tests* in **7m10s**;
+  ✓ *ASan + UBSan Safety Audit* in **4m33s**;
+  ✓ *Android Launcher APK (4 ABIs)* in **1m36s**.
+- **ViNext Voice SDK native** — run `52459898205`: ✓ `android-arm`
+  **38s**, ✓ `host-c11` **10s**.
+
+CI installs `gpt-tokenizer@4.1.2 --no-save` before the test step
+exactly as mirrored in Sandbox §3. PR #47 was **not** auto-merged;
+it awaits human review per the v13.0 task instruction.
 
 ## 5. Self-verification loop (3 rounds used)
 
