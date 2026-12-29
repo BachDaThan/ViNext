@@ -89,6 +89,11 @@ V8_SRC    := core/vinext_v8_tool.c \
 V12_SRC := core/vacuum_sea.c core/hyper_space.c core/world_tree.c core/causal_weaver.c \
            core/multiverse_law.c security/q_entropy.c security/sha3.c security/pq_sig.c core/smt.c
 
+V13_SRC := core/vhsr_router.c security/file_guard.c security/chrono_sandbox.c \
+           security/heracles.c core/smocq_cov.c core/egraph.c \
+           ai_train/hdc_memory.c ai_train/hdc.c ai_train/hdc_snapshot.c \
+           security/mfotl_media.c core/scratch_arena.c $(V12_SRC)
+
 .PHONY: all os-images bootstrap test asan evolve pack ui portal mcp clean qdice-wasm
 
 all: $(BUILD)/genesis_stage0 $(BUILD)/genesis_compiler $(BUILD)/evolve_engine $(BUILD)/genesis_cli \
@@ -98,7 +103,7 @@ all: $(BUILD)/genesis_stage0 $(BUILD)/genesis_compiler $(BUILD)/evolve_engine $(
      $(BUILD)/test_core $(BUILD)/test_compression $(BUILD)/test_grammar $(BUILD)/test_gp \
      $(BUILD)/test_ai $(BUILD)/test_security $(BUILD)/test_targets $(BUILD)/test_v2_stack \
      $(BUILD)/test_phantom_reality $(BUILD)/test_windows_launcher_wav \
-     $(BUILD)/libvinext_voice_sdk.so $(BUILD)/test_voice_sdk $(BUILD)/vinext_v12_tool
+     $(BUILD)/libvinext_voice_sdk.so $(BUILD)/test_voice_sdk $(BUILD)/vinext_v12_tool $(BUILD)/vinext_v13_tool
 
 os-images: | $(BUILD)
 	$(MAKE) -s -C core/os_kernel all
@@ -303,6 +308,13 @@ dist/vinext_qdice.wasm: $(BUILD)/qdice_wasm_gen
 dist/vinext_qdice.h: dist/vinext_qdice.wasm scripts/qdice_header.py
 	python3 scripts/qdice_header.py dist/vinext_qdice.wasm dist/vinext_qdice.h
 
+
+# ---- ViNext v13.0 OMEGA AEGIS & HYPER-SUBSTRATE ----
+$(BUILD)/vinext_v13_tool: core/vinext_v13_tool.c core/vhsr_router.c core/vhsr_router.h \
+                          security/file_guard.c security/file_guard.h \
+                          security/chrono_sandbox.c security/chrono_sandbox.h $(V13_SRC) | $(BUILD)
+	$(CC) $(CFLAGS) -I. core/vinext_v13_tool.c $(V13_SRC) -lm -o $@
+
 qdice-wasm: dist/vinext_qdice.wasm dist/vinext_qdice.h
 	@test $$(wc -c < dist/vinext_qdice.wasm) -lt 30720 || { echo "qdice wasm exceeds 30 KB budget"; exit 1; }
 	@echo "[qdice-wasm] dist/vinext_qdice.wasm ($$(wc -c < dist/vinext_qdice.wasm) B, 0 imports) + dist/vinext_qdice.h ready"
@@ -425,8 +437,12 @@ test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemet
 	./$(BUILD)/vinext_v12_tool selftest
 	$(MAKE) --no-print-directory dist/vinext_qdice.wasm dist/vinext_qdice.h
 	node tests/test_v12_suite.mjs $(BUILD)/vinext_v12_tool dist/vinext_qdice.wasm
+	$(CC) $(CFLAGS) -I. tests/test_v13_core.c $(V13_SRC) -lm -o $(BUILD)/test_v13_core
+	./$(BUILD)/test_v13_core
+	./$(BUILD)/vinext_v13_tool selftest
+	node tests/test_v13_suite.mjs $(BUILD)/vinext_v13_tool
 	@echo "========================================"
-	@echo "ALL 9 DIRECTORIES + v4.0 + v5.0 + v6.0 + v8.0 + v11.0 + v12.0 OMEGA-MULTIVERSE: PASS"
+	@echo "ALL 9 DIRECTORIES + v4.0 + v5.0 + v6.0 + v8.0 + v11.0 + v12.0 + v13.0 OMEGA-AEGIS: PASS"
 	@echo "========================================"
 
 asan: | $(BUILD)
@@ -483,6 +499,7 @@ asan: | $(BUILD)
 	$(CC) $(ASAN) -I. tests/test_v11_core.c $(V11_CORE_SRC) -o $(BUILD)/test_v11_core_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v11_core_asan
 	$(CC) $(ASAN) -I. tests/test_v11_voice.c $(V11_VOICE_SRC) -o $(BUILD)/test_v11_voice_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v11_voice_asan
 	$(CC) $(ASAN) -I. tests/test_v12_core.c $(V12_SRC) -lm -o $(BUILD)/test_v12_core_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v12_core_asan
+	$(CC) $(ASAN) -I. tests/test_v13_core.c $(V13_SRC) -lm -o $(BUILD)/test_v13_core_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v13_core_asan
 	@echo "ALL ASAN/UBSAN CHECKS PASS"
 
 pack: $(BUILD)/vinext_pack $(BUILD)/vinext_assistant

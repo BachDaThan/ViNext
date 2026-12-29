@@ -202,8 +202,9 @@ jobs:
 
       - name: "B5 v12.0 qdice capsule (0-import wasm < 30 KB + single header + tool selftest)"
         run: |
-          make -j2 dist/vinext_qdice.wasm dist/vinext_qdice.h build/vinext_v12_tool
+          make -j2 dist/vinext_qdice.wasm dist/vinext_qdice.h build/vinext_v12_tool build/vinext_v13_tool
           ./build/vinext_v12_tool selftest
+          ./build/vinext_v13_tool selftest
           test "$(wc -c < dist/vinext_qdice.wasm)" -lt 30720
           node --input-type=module -e "import fs from 'node:fs'; const b=fs.readFileSync('dist/vinext_qdice.wasm'); if (!WebAssembly.validate(b)) throw new Error('qdice wasm invalid'); const {instance}=await WebAssembly.instantiate(b, {}); if (typeof instance.exports.qdice_roll_stream !== 'function') throw new Error('qdice exports missing'); console.log('qdice wasm OK', b.length, 'bytes, 0 imports');"
           mkdir -p build/release_assets
