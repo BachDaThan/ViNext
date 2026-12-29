@@ -654,6 +654,56 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: 'vinext_route',
+    description: 'ViNext v13.0 VHSR hyper-space router: HDC-2048 routing over all 37 MCP tools - given a natural-language query, returns the Top-3 most similar tools (deferred loading: small models ship only the routed schemas, cutting context pollution >90%).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Natural-language task description' },
+        top: { type: 'integer', minimum: 1, maximum: 10, description: 'hits to return (default 3)' },
+      },
+      required: ['query'],
+    },
+    _meta: { defer_loading: true },
+  },
+  {
+    name: 'vinext_code_mode',
+    description: 'ViNext v13.0 Programmatic Tool Calling: runs a .vn program of sequential tool calls in a <=16 KiB static buffer, vetted first by multiverse-law (dual SMT + CRC alpha<=0.01 gate - a denied program executes nothing), returns the final result with an SLH-DSA VNM1 receipt.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        program: { type: 'string', description: 'Program text: one `call <tool> [args]` step per line' },
+        file: { type: 'string', description: 'Optional repo-relative program file (alternative to program)' },
+      },
+    },
+    _meta: { defer_loading: true },
+  },
+  {
+    name: 'vinext_file_scan',
+    description: 'ViNext v13.0 VAZE offline file guard: magic spoofing, embedded PE/ELF/DEX/script payloads, polyglot detection, sliding Q16 Shannon entropy, MalHDC-2048 fingerprint vs known templates, CAPA-style rules, SHA3-256 + optional SLH-DSA sidecar verification, VI/EN explanation and VNM1 receipt.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Repo-relative file to scan' },
+        seed48: { type: 'string', description: 'Optional 96-hex-char receipt signing seed' },
+      },
+      required: ['path'],
+    },
+    _meta: { defer_loading: true },
+  },
+  {
+    name: 'vinext_chrono_sandbox',
+    description: 'ViNext v13.0 Chrono-Sandbox: time-travel detonation <=64 KiB static state - HERACLES guard verification, smocq_cov dilation proof, causal_weaver bi-temporal log, q_entropy physical clock, world_tree environment forks, honey-twin Temp/registry/sockets, CoW rollback and multiverse-law CRC gate. Runs both sandbox-detected and bare environments to expose hidden payloads.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Repo-relative sandbox program file' },
+        program: { type: 'string', description: 'Inline sandbox program (alternative to path)' },
+      },
+    },
+    _meta: { defer_loading: true },
+  },
 ];
 
 export function somaPulseEncode(args) {
@@ -732,7 +782,8 @@ export function callTool(name, args = {}) {
   if (name === 'parse_multilingual') return execFileSync(cli, ['parse', String(args.text ?? '')], { encoding: 'utf8', timeout: 2000 }).trim();
   if (name === 'verify_diff_bound') return execFileSync(cli, ['prove-diff', String(args.lo), String(args.hi), String(args.bound)], { encoding: 'utf8', timeout: 2000 }).trim();
   if (name === 'evolve_optimize') return execFileSync(path.join(BIN_DIR, 'evolve_engine'), ['--fast', '--json'], { encoding: 'utf8', timeout: 15000 }).trim();
-  if (['vinext_qdice', 'vinext_vacuum_sea', 'vinext_hyper_space', 'vinext_world_tree', 'vinext_causal_weaver', 'vinext_multiverse_law'].includes(name)) {
+  if (['vinext_qdice', 'vinext_vacuum_sea', 'vinext_hyper_space', 'vinext_world_tree', 'vinext_causal_weaver', 'vinext_multiverse_law', 'vinext_route', 'vinext_code_mode', 'vinext_file_scan', 'vinext_chrono_sandbox'].includes(name)) {
+    const v13 = path.join(BIN_DIR, 'vinext_v13_tool');
     const v12 = path.join(BIN_DIR, 'vinext_v12_tool');
     try {
       if (name === 'vinext_qdice') {
@@ -744,6 +795,22 @@ export function callTool(name, args = {}) {
       if (name === 'vinext_hyper_space') return execFileSync(v12, ['hyper-space'], { encoding: 'utf8', timeout: 15000 }).trim();
       if (name === 'vinext_world_tree') return execFileSync(v12, ['world-tree'], { encoding: 'utf8', timeout: 15000 }).trim();
       if (name === 'vinext_causal_weaver') return execFileSync(v12, ['causal-weaver'], { encoding: 'utf8', timeout: 15000 }).trim();
+      if (name === 'vinext_route') {
+        return execFileSync(v13, ['route', String(args.query ?? '')], { encoding: 'utf8', timeout: 15000 }).trim();
+      }
+      if (name === 'vinext_code_mode') {
+        if (args.file) return execFileSync(v13, ['code-exec', safeRepoFile(String(args.file))], { encoding: 'utf8', timeout: 30000 }).trim();
+        return execFileSync(v13, ['code-exec'], { encoding: 'utf8', timeout: 30000, input: String(args.program ?? '') }).trim();
+      }
+      if (name === 'vinext_file_scan') {
+        const argv = ['scan-file', safeRepoFile(String(args.path ?? ''))];
+        if (args.seed48) argv.push('--seed48', String(args.seed48));
+        return execFileSync(v13, argv, { encoding: 'utf8', timeout: 30000 }).trim();
+      }
+      if (name === 'vinext_chrono_sandbox') {
+        if (args.program !== undefined) return execFileSync(v13, ['sandbox-run', '-'], { encoding: 'utf8', timeout: 30000, input: String(args.program) }).trim();
+        return execFileSync(v13, ['sandbox-run', safeRepoFile(String(args.path ?? ''))], { encoding: 'utf8', timeout: 30000 }).trim();
+      }
       const argv = ['multiverse-law'];
       if (args.file) argv.push(safeRepoFile(String(args.file)));
       return execFileSync(v12, argv, { encoding: 'utf8', timeout: 30000 }).trim();
@@ -1075,7 +1142,10 @@ function handle(msg) {
           capabilities: { tools: {}, resources: {} },
           serverInfo: { name: 'infinite-genesis-mcp', version: '9.0.0' },
           instructions: 'ViNext v9.0 OMNI-SYNTHESIS. Stable prefix (tools, resources, instructions) is cache-pinned; request params._meta.toon=true for TOON-encoded list payloads; tool results carry structuredContent plus _meta["vinext/ui"] app hints (ui://vinext/...).',
-          _meta: { cacheControl: { type: 'persistent' } },
+          _meta: { cacheControl: { type: 'persistent' },
+                   vhsr: { default_mode: 'deferred-top3', route_tool: 'vinext_route',
+                           tools_total: TOOLS.length,
+                           list_param: 'params._meta.vhsr_query returns only the routed Top-3 schemas' } },
         },
       });
     }
@@ -1104,6 +1174,29 @@ function handle(msg) {
     }
     if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
     if (method === 'tools/list') {
+      /* VHSR deferred loading (v13.0): params._meta.vhsr_query="<task>"
+       * returns only the HDC-routed Top-3 tool schemas so small models
+       * avoid shipping all 37 schemas into context. Default (no param)
+       * keeps the pinned full list byte-stable for existing clients. */
+      if (params?._meta?.vhsr_query) {
+        const query = String(params._meta.vhsr_query);
+        let routed = [];
+        let scanNs = null;
+        try {
+          const out = execFileSync(path.join(BIN_DIR, 'vinext_v13_tool'),
+            ['route', query], { encoding: 'utf8', timeout: 10000 });
+          routed = [...out.matchAll(/^top\d+=(\S+)/gm)].map((m) => m[1]);
+          const sm = out.match(/scan_ns=(\d+)/);
+          if (sm) scanNs = Number(sm[1]);
+        } catch { routed = []; }
+        const byName = new Map(TOOLS.map((t) => [t.name, t]));
+        const tools = routed.map((n) => byName.get(n)).filter(Boolean);
+        return send({ jsonrpc: '2.0', id, result: {
+          tools,
+          _meta: { vhsr: { query, mode: 'deferred-top3', tools_total: TOOLS.length,
+                           scan_ns: scanNs, routed } },
+        } });
+      }
       const result = {
         tools: TOOLS,
         _meta: { cacheControl: { type: 'persistent' }, pinned: true },

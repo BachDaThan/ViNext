@@ -223,7 +223,7 @@ function main() {
   }
   const agent = JSON.parse(fs.readFileSync(
     path.join(ROOT, 'mcp', 'agent.json'), 'utf8'));
-  ok(agent.version === '12.0.0', `agent.json ${agent.version} ==12.0.0 (v12)`);
+  ok(agent.version === '13.0.0', `agent.json ${agent.version} ==13.0.0 (v13)`);
   ok(String(agent.tagline || '').includes('v10.5'), 'agent tagline v10.5');
   const V4 = path.join(BUILD, 'vinext_v4_tool');
   if (fs.existsSync(V4)) {

@@ -27,6 +27,19 @@ try {
 
   const list = await rpc('tools/list');
   assert.ok(list.result.tools.length >= 6);
+  assert.equal(list.result.tools.length, 37, 'v13.0: 37 MCP tools (33 + route/code_mode/file_scan/chrono_sandbox)');
+
+  // VHSR deferred listing: params._meta.vhsr_query returns only Top-3 schemas
+  const deferred = await rpc('tools/list', { _meta: { vhsr_query: 'roll quantum dice entropy' } });
+  assert.equal(deferred.result.tools.length, 3, 'VHSR deferred Top-3');
+  assert.equal(deferred.result.tools[0].name, 'vinext_qdice');
+  assert.equal(deferred.result._meta.vhsr.tools_total, 37);
+
+  const rt = await rpc('tools/call', { name: 'vinext_route', arguments: { query: 'scan suspicious pdf polyglot' } });
+  assert.match(rt.result.content[0].text, /top0=vinext_file_scan/);
+
+  const cm = await rpc('tools/call', { name: 'vinext_code_mode', arguments: { program: 'call vinext_route roll dice\n' } });
+  assert.match(cm.result.content[0].text, /verify=OK/);
 
   const h = await rpc('tools/call', { name: 'hash_blake3', arguments: { text: 'abc' } });
   const hj = JSON.parse(h.result.content[0].text);

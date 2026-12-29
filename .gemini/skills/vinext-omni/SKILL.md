@@ -51,3 +51,33 @@ MCP: `vinext_qdice`, `vinext_vacuum_sea`, `vinext_hyper_space`,
 (in `mcp/server.mjs`). Tests: `make test` (C suite `tests/test_v12_core.c`
 + node suite `tests/test_v12_suite.mjs`), `make asan` runs the C suite
 under ASan/UBSan. Measured numbers: `OMEGA_V12_AUDIT.md`.
+
+
+## ViNext v13.0 OMEGA AEGIS & HYPER-SUBSTRATE
+
+Native tool: `build/vinext_v13_tool` (behind `./vinext route|code-exec|scan-file|sandbox-run`
+and MCP tools `vinext_route`, `vinext_code_mode`, `vinext_file_scan`,
+`vinext_chrono_sandbox` — 37 total). All new cores C11, 0 malloc hot path,
+0 float; crypto reuses FIPS 202 SHA3/SHAKE + FIPS 205 SLH-DSA unchanged.
+
+- **VHSR router** (`core/vhsr_router.{h,c}`): HDC-2048 hypervectors hash all
+  37 MCP tools into a static RAM table; Top-3 routing by Hamming distance
+  (`tools/list` accepts `params._meta.vhsr_query` for deferred loading).
+  `vinext code-exec` runs `.vn` Programmatic Tool Calling steps (≤16 KiB
+  static buffer) after multiverse-law vetting (dual SMT + CRC α=0.01;
+  denied programs execute nothing), ending with a SLH-DSA `VNM1` receipt.
+- **VAZE file guard** (`security/file_guard.{h,c}`, `./vinext scan-file`):
+  magic-spoof + polyglot/embedded PE/ELF/DEX/script scan, sliding Q16
+  Shannon entropy, MalHDC-2048 fingerprint vs known templates, CAPA-style
+  rules, SHA3-256/SLH-DSA sidecar checks, VI/EN explanation + `VNM1` receipt.
+- **Chrono-Sandbox** (`security/chrono_sandbox.{h,c}`, `./vinext sandbox-run`):
+  ≤64 KiB static state fusing HERACLES guard verify + CoW rollback,
+  smocq_cov dilation proof, causal_weaver bi-temporal log, q_entropy
+  physical clock, world_tree env forks, honey-twin Temp/registry/sockets
+  and the multiverse-law CRC gate; both-environment runs expose payloads
+  hidden behind sandbox checks.
+
+Tests: `make test` (C suite `tests/test_v13_core.c` + node suite
+`tests/test_v13_suite.mjs`), `make asan` runs the C suite under
+ASan/UBSan. Measured numbers (Sandbox vs CI kept separate):
+`OMEGA_V13_AUDIT.md`.
