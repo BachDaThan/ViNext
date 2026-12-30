@@ -175,3 +175,13 @@ legacy suites pinning `serverInfo`/card version `9.0.0`/`13.0.0` and
 tagline `v10.5` — converted to lineage checks; `make test` then full
 green in one shot, `make asan` green, bootstrap green, conformal green.
 **3 rounds used — within the mandated cap of 3.**
+
+Post-PR CI round (infrastructure, not core code): the first
+`Genesis Guardian` run failed only at the "Validate Hugging Face Space
+Dockerfile build" step — the runtime image copies `/src/mcp` but not
+`/src/security`, so `mcp/server.mjs` could not resolve its new import
+`../security/secret_shield.mjs` and the daemon died at import time.
+Fix: `hf_space/Dockerfile` now copies `/src/security/*.mjs` into the
+runtime image and builds `build/vinext_v14_tool` when present (40-tool
+parity in the Space). ASan + android + host-c11 jobs were green on the
+same run; all code gates above are unaffected.
