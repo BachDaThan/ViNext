@@ -1,7 +1,7 @@
 ---
 name: vinext-omni
-description: ViNext v9.0 OMNI-SYNTHESIS zero-server toolkit — lossless NUM-3 token codec, OMNI-LEXICON mint/autophagy, SOMA-PULSE interoception wires, DEI/QD admission gates. Use when routing text without LLM tokens, decoding `D.CCC.SSS.PPP.KK` or `S.TTT...` wires, or inspecting a ViNext repo.
-version: 13.0.0
+description: ViNext v14.0 toolkit: NUM-3 codec, Secret Shield, HITL gate, browser firewall, 40 MCP tools. Use for ViNext repo tasks and wire decode.
+version: 14.0.0
 license: Apache-2.0
 ---
 
@@ -144,3 +144,35 @@ Tests: `make test` (C suite `tests/test_v13_core.c` + node suite
 `tests/test_v13_suite.mjs`), `make asan` runs the C suite under
 ASan/UBSan. Measured numbers (Sandbox vs CI kept separate):
 `OMEGA_V13_AUDIT.md`.
+
+
+## ViNext v14.0 OMEGA SOVEREIGN
+
+Native tool: `build/vinext_v14_tool` (MCP tools `vinext_secret_redact`,
+`vinext_approve_action`, `vinext_browser_act` — 40 total). All new cores
+C11, 0 malloc hot path, 0 float; crypto reuses FIPS 202 SHA3/SHAKE +
+FIPS 205 SLH-DSA unchanged.
+
+- **Secret Shield** (`security/secret_shield.{h,c}`): 0-malloc 1-pass
+  state-machine scanner emitting `[REDACTED:<TYPE>]` for `sk-*`, `ghp_*`,
+  `github_pat_*`, `hf_*`, `AIza*`, `Bearer`, high-entropy KEYVAL near
+  key/secret/token/pass, internal IPv4, `/home/*`, `C:\Users\*`.
+  NUM-3 / SOMA-PULSE / `GWP1|...` wire formats pass byte-identical.
+  Gate C1 fires before `hlm_dag` Warm/Cold tier writes (count-only probe,
+  staged rescan, fail-closed `-2` on truncation); gate C2 before MCP
+  `structuredContent` (REDACT_TRUNCATED envelope, never half-shielded).
+- **Approval Gate** (`core/approval_gate.{h,c}`): sensitive commands
+  (`money_*`, `msg_*`, `file_write_outside_sandbox`, `browser_auth_action`,
+  `exec_shell`) enter `GATE_PENDING_APPROVAL`, freeze state into the
+  `chrono_sandbox` CoW snapshot, and commit only on a one-time 6-digit
+  Verhoeff check digit over a SHA3-256 nonce (300 s TTL, 3 attempts,
+  watchdog timeout) — wrong/expired code atomically rolls back.
+- **Browser Actuator** (`targets/browser_actuator.{h,c}`): Set-of-Mark +
+  TOON table compression (measured >75% token cut on attribute-heavy UI
+  snapshots) with a DOM Prompt-Injection Firewall isolating `display:none`
+  / background-colored text / meta-override channels (`[ISOLATED:HIDDEN:n]`,
+  verdict CLEAN/SUSPICIOUS/HOSTILE).
+
+Tests: `make test` (C suite `tests/test_v14_core.c` + node suite
+`tests/test_v14_suite.mjs` incl. C↔JS shield cross-check), `make asan`.
+Measured numbers (Sandbox vs CI kept separate): `OMEGA_V14_AUDIT.md`.

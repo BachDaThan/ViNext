@@ -202,9 +202,10 @@ jobs:
 
       - name: "B5 v12.0 qdice capsule (0-import wasm < 30 KB + single header + tool selftest)"
         run: |
-          make -j2 dist/vinext_qdice.wasm dist/vinext_qdice.h build/vinext_v12_tool build/vinext_v13_tool
+          make -j2 dist/vinext_qdice.wasm dist/vinext_qdice.h build/vinext_v12_tool build/vinext_v13_tool build/vinext_v14_tool
           ./build/vinext_v12_tool selftest
           ./build/vinext_v13_tool selftest
+          ./build/vinext_v14_tool selftest
           test "$(wc -c < dist/vinext_qdice.wasm)" -lt 30720
           node --input-type=module -e "import fs from 'node:fs'; const b=fs.readFileSync('dist/vinext_qdice.wasm'); if (!WebAssembly.validate(b)) throw new Error('qdice wasm invalid'); const {instance}=await WebAssembly.instantiate(b, {}); if (typeof instance.exports.qdice_roll_stream !== 'function') throw new Error('qdice exports missing'); console.log('qdice wasm OK', b.length, 'bytes, 0 imports');"
           mkdir -p build/release_assets
@@ -223,6 +224,18 @@ jobs:
           ./build/offline_delta verify-file --file build/release_assets/SHA256SUMS.txt \
             --pk "$(cat build/release_assets/SHA256SUMS.txt.pk)" \
             --box build/release_assets/SHA256SUMS.txt.slhsig
+          # v14.0 OMEGA SOVEREIGN: SLH-DSA-signed agent card + skill pack
+          ./build/offline_delta verify-file --file mcp/agent.json \
+            --pk "$(cat mcp/agent.json.pk)" --box mcp/agent.json.slhsig
+          cp mcp/agent.json mcp/agent.json.slhsig mcp/agent.json.pk build/release_assets/
+          ./build/offline_delta sign-file --file build/release_assets/vinext-skill-pack.zip \
+            --seed "vinext-skill-pack-${GITHUB_RUN_ID}" \
+            --out build/release_assets/vinext-skill-pack.zip.slhsig \
+            | tee build/skillpack_sign.json
+          python3 -c "import json; open('build/release_assets/vinext-skill-pack.zip.pk','w').write(json.load(open('build/skillpack_sign.json'))['pk']+'\n')"
+          ./build/offline_delta verify-file --file build/release_assets/vinext-skill-pack.zip \
+            --pk "$(cat build/release_assets/vinext-skill-pack.zip.pk)" \
+            --box build/release_assets/vinext-skill-pack.zip.slhsig
 
       - name: Publish or overwrite fixed GitHub Release tag 'latest'
         if: github.ref == 'refs/heads/main'
@@ -257,7 +270,9 @@ jobs:
           - \`vinext-omni-capsule.com\` (APE polyglot, real MinGW PE32+ relocated + POSIX ELF + ZIP tail: Kolmogorov-HDC lexicon + root_pk + SLH root sig + \`vinext_omni.component.wasm\` + \`sdf_engine.wasm\`)
           - \`vinext-omni-capsule-windows-x64.exe\` (native MinGW PE32+ payload, static runtime)
           - \`vinext-skill-pack.zip\` (.agents/.claude/.gemini/.github skills + llms.txt + num_wire.gbnf + capsule)
-          - \`SHA256SUMS.txt\` + \`SHA256SUMS.txt.slhsig\` (SLH-DSA-SHAKE-128f) + \`SHA256SUMS.txt.pk\`"
+          - \`SHA256SUMS.txt\` + \`SHA256SUMS.txt.slhsig\` (SLH-DSA-SHAKE-128f) + \`SHA256SUMS.txt.pk\`
+
+          **v14.0 OMEGA SOVEREIGN signed artifacts:** \`agent.json\` + \`agent.json.slhsig\` + \`agent.json.pk\` (40-tool MCP agent card, SLH-DSA-SHAKE-128f) and \`vinext-skill-pack.zip.slhsig\` + \`vinext-skill-pack.zip.pk\`"
           if gh release view latest >/dev/null 2>&1; then
             gh release edit latest --title "ViNext v8.0 Genesis-Reality (latest)" --notes "$NOTES" --latest
             gh release upload latest build/release_assets/* --clobber

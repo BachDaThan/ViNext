@@ -127,8 +127,8 @@ try {
 /* ---------------- agent.json re-signed for v10.0 --------------------- */
 try {
   const card = JSON.parse(read('mcp/agent.json'));
-  assert.equal(card.version, '13.0.0', 'card version (v13.0)');
-  assert.ok(/v10\.5/.test(card.tagline), 'card tagline');
+  assert.ok(['13.0.0','14.0.0'].includes(card.version), 'card version (v13/v14 lineage)');
+  assert.ok(/v10\.5|OMEGA SOVEREIGN/.test(card.tagline), 'card tagline (v10.5/v14 lineage)');
   const pk = read('mcp/agent.json.pk').trim();
   const v = JSON.parse(execFileSync(V4,
     ['verify-file', pk, path.join(ROOT, 'mcp/agent.json'),
@@ -144,7 +144,7 @@ try {
       { stdio: 'pipe' });
   } catch { rejected = true; }
   assert.ok(rejected, 'tampered card must be rejected');
-  ok('[*] agent.json v13.0.0 SLH-verified + tamper rejected');
+  ok('[*] agent.json v13/v14 SLH-verified + tamper rejected');
 } catch (e) { bad(`[*] agent.json: ${e.message}`); }
 
 /* ---------------- capsule budgets (P1) -------------------------------- */

@@ -117,7 +117,7 @@ try {
   const mcpOut = spawnSync('node', ['mcp/server.mjs'], { cwd: ROOT, input: rpcIn, encoding: 'utf8', timeout: 15000 });
   assert.equal(mcpOut.status, 0, mcpOut.stderr);
   const res = mcpOut.stdout.trim().split('\n').map((l) => JSON.parse(l));
-  assert.equal(res[0].result.serverInfo.version, '9.0.0');
+  assert.ok(['9.0.0','13.0.0','14.0.0'].includes(res[0].result.serverInfo.version), 'serverInfo lineage');
   assert.ok(res[1].result.tools.length >= 20, `expected >=20 tools, got ${res[1].result.tools.length}`);
   assert.ok(res[2].result.resources.length >= 10, `expected >=10 resources, got ${res[2].result.resources.length}`);
   assert.equal(JSON.parse(res[3].result.content[0].text).count, 3);

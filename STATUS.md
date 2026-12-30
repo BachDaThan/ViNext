@@ -1,5 +1,36 @@
 # STATUS.md — Bảng đối chiếu trung thực 23 Trụ Cột (`ARCHITECTURE_MASTER.md`)
 
+## v14.0 OMEGA SOVEREIGN (sandbox-measured + CI tách riêng, 2026-12-30)
+
+Trên nền v13.0. Ba trụ cột an toàn vận hành mới, toàn bộ C11 thuần (không stub), tái sử dụng nguyên trạng `vhsr_router`/`chrono_sandbox`/`heracles`/`smocq_cov`/`multiverse_law`/`q_entropy`/`sha3`/`pq_sig`; kỷ luật 0-malloc hot path + 0-float lõi giữ nguyên (grep-test trong node suite ép cả 0 floating-literal trong code, áp cho 6 tệp mới).
+
+**1. Secret Shield & PII Guard (`security/secret_shield.{h,c}` + mirror JS `security/secret_shield.mjs`):** máy trạng thái quét **1 lượt, 0 malloc** — redact `[REDACTED:<TYPE>]` cho 10 lớp (`sk-*`, `ghp_*`, `github_pat_*`, `hf_*`, `AIza*`, `Bearer`, KEYVAL entropy-cao cạnh key/secret/token/pass **bao gồm identifier tiền tố `key34=`/`api_key_v2=`**, IPv4 nội bộ RFC1918/CGNAT/link-local/loopback, `/home/*`, `C:\Users\*`). Hợp đồng wire: NUM-3 (`D.CCC.SSS.PPP.KK`), SOMA-PULSE, `GWP1|...` **đi qua nguyên vẹn từng byte**; frame GWP1 quét report-only (`frame_secret_hits` — phát hiện không sửa). Hai điểm găng: **C1** trong `core/hlm_dag.c` `hlm_ingest()` trước khi ghi tầng Warm/Cold (probe count-only + rescan staged `HLM_SS_STAGE`, fail-closed `-2` khi truncate, `_Static_assert` tổng RAM ≤ 8.192 B), **C2** trong `mcp/server.mjs` trước khi tạo `structuredContent` (mirror JS đối chiếu **byte-đồng nhất với lõi C trên 22 dòng corpus đối kháng**; vượt cap → phong bì `REDACT_TRUNCATED`, không bao giờ nửa-vẻ).
+
+**2. Approval Gate (`core/approval_gate.{h,c}`):** lệnh nhạy cảm (`money_*`, `msg_*`, `file_write_outside_sandbox`, `browser_auth_action`, `exec_shell`) vào trạng thái **`GATE_PENDING_APPROVAL`**, đóng băng trạng thái vào snapshot CoW `chrono_sandbox`, chỉ commit khi có mã 6 số **Verhoeff + nonce SHA3-256** (TTL **300 s**, watchdog **60 s**, tối đa **3 lần thử**); sai/hết hạn → **rollback nguyên tử**; nonce + challenge bị zeroize sau commit (replay = `AG_E_REPLAY`); `_Static_assert(sizeof(ag_gate_t) <= 1024)`; nonce **không bao giờ** lộ ra caller — chỉ hiện challenge.
+
+**3. Safe Browser & WebMCP Actuator (`targets/browser_actuator.{h,c}` + MCP):** nén DOM **Set-of-Mark + bảng TOON** (6 vai tương tác, decode entity, hex + `rgb()`) kèm **DOM Prompt-Injection Firewall**: cô lập `display:none`, `visibility:hidden`, `hidden` attr, font-size:0, opacity:0, màu chữ == màu nền, meta-override — kênh ẩn **không bao giờ phát ra** (`[ISOLATED:HIDDEN:n]`, `injected_blocks`); directive trong text visible được đếm (`directive_hits`) và nâng verdict lên SUSPICIOUS — flag, không lặng lẽ viết lại. Verdict enum CLEAN/SUSPICIOUS/HOSTILE; `BA_E_TRUNC` fail-closed.
+
+MCP **40 công cụ** (+`vinext_secret_redact`, `vinext_approve_action`, `vinext_browser_act`, có `_meta.defer_loading`), router `vhsr_build_default_v14()` 40 hypervector HDC-2048 (tools/list `params._meta.vhsr_query` ưu tiên `build/vinext_v14_tool`, fallback v13 byte-tương-thích); **Zero-Drain Idle Mode** (idle >60 s → flush `build/v14_idle_flush.json` + 0% CPU; có activity → reset); agent card **14.0.0** + `agent-card.json` ký lại **SLH-DSA-SHAKE-128f** (sig 17.088 B, verify OK, tamper bị từ chối). Kỹ năng `.agents/skills/vinext-omni/SKILL.md` → **14.0.0** (frontmatter **66 tokens**, đồng bộ 3 pointer `.claude/`/`.gemini/`/`.github/`). CI thêm bước v14 gates; `release-omega.yml` ký SLH-DSA `mcp/agent.json` + `vinext-skill-pack.zip`.
+
+Mỗi module so ≥3 phương án × 4 phe rồi chọn/ghép theo DGM (bảng đầy đủ: `OMEGA_V14_AUDIT.md` mục 1).
+
+| Găng v14.0 | Đo thực tế | Trạng thái |
+|---|---|---|
+| `make test` (sandbox, run sạch trên branch) | **ALL 9 DIRECTORIES + v4.0 + v5.0 + v6.0 + v8.0 + v11.0 + v12.0 + v13.0 + v14.0 OMEGA-SOVEREIGN: PASS** — gồm **V14-CORE 101/0**, V14-SELFTEST tools=40, APPROVE-LOOP, node suite v14 ALL PASS (cross-check C↔JS 22 dòng byte-đồng nhất) | ✅ |
+| `make asan` (sandbox) | **ALL ASAN/UBSAN CHECKS PASS** — gồm `test_v14_core_asan` 101/0 | ✅ |
+| `make bootstrap` (sandbox) | Stage1==2==3 SHA `f6de0caf…40b9f2`, compiler **119.456 B ≤150 KB**, PT_LOAD **1.034.976 B ≤1,2 MB**, RSS 912 KB | ✅ |
+| Conformal gate (sandbox) | **PASS n=2442, hard=0, crc_ub=0,000409 ≤0,01, cp_ub=0,001884 ≤0,01, lambda_hat=0** | ✅ |
+| Shield throughput (sandbox) | buffer trộn 65.286 B, best-of-8: **46,6 ns/B ≈ 21,5 MB/s**, 930 redactions thật | ✅ |
+| Actuator squeeze (sandbox) | snapshot WebMCP nhiều attribute: **1.972 B → 177 B, reduction 91,1%**, 6 marks, verdict CLEAN, hidden_total=0; trang prose nặng chỉ 58,3% (ghi nguyên trạng) | ✅ |
+| Approval latency (sandbox) | open ≈ **2,5 µs**, commit-verify ≈ **4,5 µs** (trung bình 200 lượt, đường stateless) | ✅ |
+| Route scan v14 (sandbox) | top query mới: scan_ns **2.045–2.673** (40 entry so với 935 ns/37 entry của v13 — ghi cả hai, không trộn tuyên bố) | ✅ |
+| MCP (sandbox) | **40 tools**, serverInfo 14.0.0; deferred route → `[vinext_secret_redact, vinext_bench_c, vinext_num_pipe]`; gate open→sai (attempts_left=2)→đúng (`GATE_COMMITTED` + proof)→replay (closed); browser-act display:none → verdict 2; idle 61 s → flushed+idle | ✅ |
+| Kích thước (sandbox) | `vinext_v14_tool` `-O2` **232.720 B** (tool composite nhiều lõi — ngân sách 150 KB áp cho `genesis_compiler`, không áp tool này), PT_LOAD bootstrap 1.034.976 B ≤1,2 MB | ✅ kèm ghi chú |
+| `qemu-user` digital twin | **skipped_unavailable** (không có emulator trong sandbox) — trung thực, không tính pass | ⏭️ |
+| **GitHub Actions CI** | xem `OMEGA_V14_AUDIT.md` mục 4 (số CI tách riêng, điền sau run đầu trên branch) | ⏳ |
+
+**Phân tách sandbox/CI-Release:** mọi số trên đo tại Arena sandbox (GCC 12.2.0, Node 22.22.3, 2 vCPU); số CI ghi riêng ở audit mục 4, không trộn. Vòng tự-sửa hidden-edge: đúng **3 vòng** (build → run 8 lỗi → regression pin version) — trong hạn mức 3 vòng.
+
 ## v13.0 OMEGA AEGIS & HYPER-SUBSTRATE (sandbox-measured + CI tách riêng, 2026-12-28)
 
 Trên nền v12.0. Ba phân hệ hợp nhất, tái sử dụng `hyper_space`/`vacuum_sea`/`world_tree`/`causal_weaver`/`multiverse_law`/`q_entropy`/`heracles`/`smocq_cov`/`compression/entropy`/`pq_sig`/`hdc_memory`; kỷ luật 0-malloc hot path + 0-float lõi C11 giữ nguyên (grep-test trong node suite ép cả 0 floating-literal trong code).

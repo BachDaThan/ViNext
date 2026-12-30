@@ -39,6 +39,14 @@ jobs:
           make all 2>&1 | tee build/ci_report.txt
           make test 2>&1 | tee -a build/ci_report.txt
 
+      - name: v14.0 OMEGA SOVEREIGN gates (3 new cores, MCP 40 tools, SLH-DSA agent card)
+        run: |
+          set -o pipefail
+          ./build/vinext_v14_tool selftest
+          node tests/test_v14_suite.mjs build/vinext_v14_tool 2>&1 | tee -a build/ci_report.txt
+          node mcp/test_mcp.mjs 2>&1 | tee -a build/ci_report.txt
+          ./build/vinext_v4_tool verify-file "$(cat mcp/agent.json.pk)" mcp/agent.json mcp/agent.json.slhsig
+
       - name: Record self-host bootstrap hashes and size
         run: node scripts/bootstrap_evidence.mjs > build/bootstrap_evidence.json
 

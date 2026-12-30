@@ -110,6 +110,10 @@ int vhsr_register(vhsr_registry_t *reg, const char *name, const char *keywords);
  * vinext_file_scan / vinext_chrono_sandbox). Returns tool count. */
 uint32_t vhsr_build_default(vhsr_registry_t *reg);
 
+/* v14.0 OMEGA SOVEREIGN registry: build_default + vinext_secret_redact
+ * / vinext_approve_action / vinext_browser_act = 40 tools. */
+uint32_t vhsr_build_default_v14(vhsr_registry_t *reg);
+
 /* Encode free text into an HDC-2048 hypervector (token PRNG vectors,
  * position-permuted, majority bundle). Empty text -> zero vector. */
 void vhsr_encode_text(const char *text, hs_hv_t *out);

@@ -139,7 +139,7 @@ const cleanPath = path.join(sampleDir, 'v13_clean.pdf');
 {
   const mcp = await import(path.join(ROOT, 'mcp/server.mjs'));
   const list = mcp.mcpToolsList();
-  assert.equal(list.length, 37, '37 MCP tools total');
+  assert.equal(list.length, 40, '40 MCP tools total (v14 registry incl. 3 new OMEGA tools)');
   const names = list.map((t) => t.name);
   for (const n of ['vinext_route', 'vinext_code_mode', 'vinext_file_scan',
                    'vinext_chrono_sandbox', 'vinext_qdice', 'vinext_vacuum_sea']) {
