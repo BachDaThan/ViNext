@@ -54,7 +54,7 @@ jobs:
           ./build/vinext_v14_tool route "scan suspicious pdf polyglot malware file guard" \
             | tee build/v142_route_sharp.txt
           grep -q "^window=3 " build/v142_route_sharp.txt
-          grep -q "^widened=0 " build/v142_route_sharp.txt
+          grep -q "^window=3 widened=0 " build/v142_route_sharp.txt
           ./build/vinext_v14_tool route \
             "secret redact, browser act, approve action, route tools" \
             | tee build/v142_route_wide.txt
