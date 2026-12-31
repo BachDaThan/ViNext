@@ -134,25 +134,45 @@ Two independent reds after PR #50 merged into `main`:
    `grep -q "^window=3 widened=0 "` (verified against
    `build/v142_route_sharp.txt`, all 6 gates green locally).
    Not a product bug — the measurement was always correct.
-2. **Step 5 of `main` (run 52901645372, exit 2)** — reproduced as a real
-   flake: `scripts/seed_atlas.mjs` compared a **single** wall-clock sample
-   against a 30 ms / 5 ms budget (`--find-seed` / `--show`). Under load a
-   scheduler hiccup added 30–50 ms and the script exited 1 → gate (d) of
-   `test_v103_suite.mjs` / `test_v104_suite.mjs` went red → `make test`
-   exited 2. Local repro: **20/40 failures** under 6× CPU load on
-   unchanged code. Fixed with a warmup pass + **best-of-5** passes (still
-   a real wall-clock minimum, never an estimate): **0/60 failures** under
-   the same load. The budget still trips on a genuine regression.
+2. **Step 5 of `main` (run 52901645372, exit 2) — two independent flakes,
+   both reproduced locally, both fixed:**
+   - `scripts/seed_atlas.mjs` compared a **single** wall-clock sample
+     against a 30 ms / 5 ms budget (`--find-seed` / `--show`). Under load a
+     scheduler hiccup added 30–50 ms and the script exited 1 → gate (d) of
+     `test_v103_suite.mjs` / `test_v104_suite.mjs` went red → `make test`
+     exited 2. Repro: **20/40 failures** under 6× CPU load on unchanged
+     code. Fixed with a warmup pass + **best-of-5** passes (still a real
+     wall-clock minimum, never an estimate): **0/60** under the same load.
+   - `tests/test_v3_cloud.mjs` — `[v3-cloud] FAIL: daemon ran v3.1
+     world_sim`. Root cause found in `core/world_sim.c` MR-G2 (2π
+     periodicity): the check used a **single-slot `max_diff > 4`** over a
+     raymarched frame. `yaw + 2π` is not bit-identical in float, so one
+     pixel sitting exactly on a hit/miss boundary flips state and jumps
+     ~200 in one channel while the rest of the frame is identical
+     (measured: one pixel of 768, mean abs error **0.05**). The daemon's
+     seed is `((worker*0x1000000) + (((cycle*104729) ^ Date.now()) &
+     0xffffff))`, so a lucky seed hits it at random: seed **1435121** gives
+     `mr_sdf hf=1 max2pi=201` → `world_sim` exits 1 → daemon catches →
+     `world_episodes_total` stays 0 → assertion fails. Fixed the criterion
+     to require **both** a low mean per-channel error (≤0.25) **and** at
+     most 4 structurally different pixels. Negative control (a real half-
+     radian break) still trips hard: 36 pixels, mean 0.32 → `hf=1`.
+     Verified: seed 1435121 now `hard_fail=0 rc=0`; 400-seed sweep clean;
+     8/8 `test_v3_cloud.mjs` runs PASS under 4× CPU load.
 
 Integration: v14.2 rebased onto `origin/main` (`259470f`, absorbs the bot's
 `core/soar_gems.json` refresh) — the branch is now 2 commits on top of
 `main`, no merge-only diff.
 
 Re-verified on the rebased tree (sandbox): `make all` 0, `make test` 0
-(ALL 9 DIRECTORIES… PASS), `vinext_v14_tool selftest`, `test_v14_suite.mjs`,
-`mcp/test_mcp.mjs`, `verify-file` on the re-signed card, all six v14.2 CLI
-greps, `bootstrap_evidence.mjs`, the evolve_engine/fuzz JSON gate and
+(ALL 9 DIRECTORIES… PASS, also green under 3× synthetic CPU load),
+`vinext_v14_tool selftest`, `test_v14_suite.mjs`, `mcp/test_mcp.mjs`,
+`verify-file` on the re-signed card, all six v14.2 CLI greps,
+`bootstrap_evidence.mjs`, the evolve_engine/fuzz JSON gate and
 `conformal_gate.mjs` (n=1512, hard=0, crc_ub=0.000661).
+`test_v3_cloud.mjs` also now reports `world_episodes_total` /
+`world_hard_failures` inside the assertion message so a future failure
+shows the daemon log instead of a bare message.
 
 ---
 

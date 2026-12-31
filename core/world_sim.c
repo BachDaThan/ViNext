@@ -355,12 +355,29 @@ static void run_mr_sdf(int n, uint64_t *rng, ws_domain_stats_t *st) {
 
         /* MR-G2: 2*pi azimuthal periodicity */
         sdf_render_rgba(c, W, H, yaw + 6.28318530718f, pitch, dist, morph);
-        int max_diff = 0;
-        for (size_t k = 0; k < sizeof(a); k++) {
-            int d = abs((int)a[k] - (int)c[k]);
-            if (d > max_diff) max_diff = d;
+        int max_diff = 0, over4_px = 0;
+        long long diff_sum = 0;
+        for (int p = 0; p < W * H; p++) {
+            int px_over = 0;
+            for (int ch = 0; ch < 4; ch++) {
+                size_t k = (size_t)p * 4u + (size_t)ch;
+                int d = abs((int)a[k] - (int)c[k]);
+                if (d > max_diff) max_diff = d;
+                if (d > 4) px_over = 1;
+                diff_sum += d;
+            }
+            over4_px += px_over;
         }
-        if (max_diff > 4) hf = 1;
+        /* yaw+2pi is not bit-identical in float, so a pixel that sits exactly
+         * on a raymarch hit/miss boundary can flip state and jump by ~200 in
+         * one channel while the rest of the frame is identical. A single-slot
+         * max_diff test turns that into a false "periodicity broken" verdict
+         * (seen with seed 1435121: mean abs diff 0.05, one pixel of 768).
+         * Require BOTH a low mean per-channel error AND that at most a couple
+         * of pixels differ structurally, so a real break in periodicity (whole
+         * frame shifts) still fails hard. */
+        double mean_abs = (double)diff_sum / (double)(W * H * 4 * 3);
+        if (over4_px > 4 || mean_abs > 0.25) hf = 1;
 
         /* MR-G3: Smoothness / continuity under tiny yaw perturbation */
         sdf_render_rgba(b, W, H, yaw + 0.008f, pitch, dist, morph);
