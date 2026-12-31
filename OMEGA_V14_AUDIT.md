@@ -153,9 +153,10 @@ above are NOT copy-pasted here). First `Genesis Guardian Bot` run on
 
 | Gate | Measured | Status |
 |---|---|---|
-| Build & 9-Dir tests (incl. v14 step: tool selftest, `test_v14_suite.mjs`, `mcp/test_mcp.mjs`, agent-card verify) | pending first CI run | ⏳ |
-| ASan + UBSan job | pending first CI run | ⏳ |
-| `release-omega.yml` signing of `mcp/agent.json` + `vinext-skill-pack.zip` | pending first tagged run | ⏳ |
+| Run `52790710274` (first push, commit `41b50ba`) | Build & 9-Dir **FAILED 6m56s** — only step "Validate Hugging Face Space Dockerfile build" (runtime image missing `/src/security/*.mjs` → daemon import crash); ASan **PASS**, android/host-c11 **PASS** | ❌→fixed |
+| Fix | commit `3bde4ca`: `hf_space/Dockerfile` copies `/src/security/*.mjs` into the runtime image + builds `build/vinext_v14_tool` (40-tool parity in the Space) | ✅ |
+| Run `52862253228` (commit `3bde4ca`) | Build, Self-Host Bootstrap & 9-Dir Tests (incl. docker HF Space validate + v14 step: tool selftest, `test_v14_suite.mjs`, `mcp/test_mcp.mjs`, agent-card verify) **PASS 49m56s** (hosted-runner contention observed — same step set ran 6m56s on the earlier run); ASan + UBSan **PASS 5m04s**; Android APK 4 ABIs **PASS 1m34s**; android-arm **PASS 34s**; host-c11 **PASS 13s** — all checks green on PR #48 | ✅ |
+| `release-omega.yml` signing of `mcp/agent.json` + `vinext-skill-pack.zip` | workflow triggers on main/tag events — pending first tagged run after merge | ⏳ |
 
 ## 5. Self-verification loop (rounds used)
 
