@@ -304,4 +304,4 @@ jobs:
             comm -23 /tmp/assets_want.txt /tmp/assets_have.txt >&2
             exit 1
           fi
-          echo "release asset set complete
+          echo "release asset set complete"
