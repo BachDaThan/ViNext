@@ -161,8 +161,21 @@ Two independent reds after PR #50 merged into `main`:
      8/8 `test_v3_cloud.mjs` runs PASS under 4× CPU load.
 
 Integration: v14.2 rebased onto `origin/main` (`259470f`, absorbs the bot's
-`core/soar_gems.json` refresh) — the branch is now 2 commits on top of
+`core/soar_gems.json` refresh) — the branch is now 4 commits on top of
 `main`, no merge-only diff.
+
+### GitHub Actions CI (nhánh `arena/30342b82-vinext`, tách riêng khỏi sandbox)
+
+| Run | Commit | Kết quả |
+|---|---|---|
+| `52900413225` | `8769351` (trước rebase) | ❌ failure — bước 7 v14.2 do grep `^widened=0 ` sai anchor |
+| `52911922919` | `b378d7e` (sau rebase, còn flaky world_sim) | ❌ failure — bước 5 `[v3-cloud] daemon ran v3.1 world_sim` |
+| **`52921491352`** | **`8a2674b`** | ✅ **success** — cả 16 bước: 9-dir suite, v14.0 gates, v14.2 adaptive gates (6 grep), bootstrap evidence, cross-compile ARMv7/ARM64/PE32+ + QEMU OS boot, Dockerfile HF Space, evolve_engine/fuzz verify, conformal risk gate |
+| `52921491357` (Voice SDK native) | `8a2674b` | ✅ success |
+| ASan + UBSan Safety Audit (cùng run) | `8a2674b` | ✅ success |
+| Android Launcher APK (4 ABIs) | `8a2674b` | ⏭️ skipped (nhánh không có signing secrets — giữ nguyên hành vi sẵn có) |
+
+Run `52921491352` chạy 07:11:47Z → 07:39:00Z.
 
 Re-verified on the rebased tree (sandbox): `make all` 0, `make test` 0
 (ALL 9 DIRECTORIES… PASS, also green under 3× synthetic CPU load),
