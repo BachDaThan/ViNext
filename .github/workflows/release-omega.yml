@@ -275,7 +275,33 @@ jobs:
           **v14.0 OMEGA SOVEREIGN signed artifacts:** \`agent.json\` + \`agent.json.slhsig\` + \`agent.json.pk\` (40-tool MCP agent card, SLH-DSA-SHAKE-128f) and \`vinext-skill-pack.zip.slhsig\` + \`vinext-skill-pack.zip.pk\`"
           if gh release view latest >/dev/null 2>&1; then
             gh release edit latest --title "ViNext v8.0 Genesis-Reality (latest)" --notes "$NOTES" --latest
-            gh release upload latest build/release_assets/* --clobber
           else
-            gh release create latest build/release_assets/* --title "ViNext v8.0 Genesis-Reality (latest)" --notes "$NOTES" --latest
+            gh release create latest --title "ViNext v8.0 Genesis-Reality (latest)" --notes "$NOTES" --latest
           fi
+          # Asset uploads have dropped mid-sequence on main (run
+          # 52871426352: attempt 1 died before vinext-omni-capsule.com,
+          # attempt 2 before vinext-r1-armhf — different asset each time,
+          # i.e. a transient API drop, not a file problem). --clobber
+          # makes re-upload idempotent: retry the whole batch, then
+          # verify every local asset actually landed before success.
+          up_ok=0
+          for attempt in 1 2 3 4 5; do
+            if gh release upload latest build/release_assets/* --clobber; then
+              up_ok=1
+              break
+            fi
+            echo "::warning::release asset upload attempt $attempt failed - retrying in 20 s"
+            sleep 20
+          done
+          if [ "$up_ok" != 1 ]; then
+            echo "release asset upload failed after 5 attempts" >&2
+            exit 1
+          fi
+          ls build/release_assets | sort > /tmp/assets_want.txt
+          gh release view latest --json assets --jq '.assets[].name' | sort > /tmp/assets_have.txt
+          if comm -23 /tmp/assets_want.txt /tmp/assets_have.txt | grep -q .; then
+            echo "assets still missing on the release after retries:" >&2
+            comm -23 /tmp/assets_want.txt /tmp/assets_have.txt >&2
+            exit 1
+          fi
+          echo "release asset set complete
