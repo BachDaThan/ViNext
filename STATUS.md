@@ -22,7 +22,7 @@ So sánh ≥3 phương án × 4 phe + số đo đầy đủ: `OMEGA_V14_AUDIT.md
 | MCP (sandbox) | 40 tools, serverInfo 14.2.0; deferred `_meta.allowed_scope=readonly` → 5 schema, không có approve_action; `parseAllowedScope('readonly,bogus')` → `0x20` (fail-closed) | ✅ |
 | Kích thước | `vinext_v14_tool` `-O2` **237.184 B** (+4.464 B so v14.0; ngân sách 150 KB vẫn áp cho `genesis_compiler` = 119.456 B, không đổi) | ✅ kèm ghi chú |
 | `qemu-user` | `skipped_unavailable` — không tính pass | ⏭️ |
-| **GitHub Actions CI** | số CI ghi riêng ở `OMEGA_V14_AUDIT.md`, điền sau run đầu trên nhánh | ⏳ |
+| **GitHub Actions CI** | run `52900413225` (nhánh) đỏ ở bước v14.2 do grep `^widened=0 ` (sai anchor, không phải lỗi code) → đã sửa thành `^window=3 widened=0 `; run `52901645372` (`main`) đỏ ở bước 5 do `scripts/seed_atlas.mjs` so **một mẫu** wall-clock với ngân sách 30 ms/5 ms (tái hiện: **20/40 fail** dưới tải 6×) → đã sửa bằng warmup + **best-of-5** (**0/60 fail** cùng tải). Chi tiết: `OMEGA_V14_AUDIT.md` phần E. Số CI của run mới sẽ điền sau khi push. | 🔧 đã sửa |
 
 **Phân tách sandbox/CI-Release:** mọi số trên đo tại Arena sandbox (GCC 12.2.0, Node 22.22.3, 2 vCPU); vòng tự-sửa v14.2 dùng đúng **3 vòng** (parser scope CLI → kỳ vọng mask ghép → regression khóa output `route`).
 

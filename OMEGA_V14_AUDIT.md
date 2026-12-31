@@ -124,6 +124,38 @@ full tree re-ran green. **3 rounds used — within the cap.**
 
 ---
 
+## E. Post-merge CI repair (v14.2 rebased on `main`)
+
+Two independent reds after PR #50 merged into `main`:
+
+1. **v14.2 adaptive gate (my branch, run 52900413225)** — `ci.yml` grepped
+   `^widened=0 `, but the router prints `window=3 widened=0
+   confidence_q15=…` on one line, so the anchor never matched. Fixed to
+   `grep -q "^window=3 widened=0 "` (verified against
+   `build/v142_route_sharp.txt`, all 6 gates green locally).
+   Not a product bug — the measurement was always correct.
+2. **Step 5 of `main` (run 52901645372, exit 2)** — reproduced as a real
+   flake: `scripts/seed_atlas.mjs` compared a **single** wall-clock sample
+   against a 30 ms / 5 ms budget (`--find-seed` / `--show`). Under load a
+   scheduler hiccup added 30–50 ms and the script exited 1 → gate (d) of
+   `test_v103_suite.mjs` / `test_v104_suite.mjs` went red → `make test`
+   exited 2. Local repro: **20/40 failures** under 6× CPU load on
+   unchanged code. Fixed with a warmup pass + **best-of-5** passes (still
+   a real wall-clock minimum, never an estimate): **0/60 failures** under
+   the same load. The budget still trips on a genuine regression.
+
+Integration: v14.2 rebased onto `origin/main` (`259470f`, absorbs the bot's
+`core/soar_gems.json` refresh) — the branch is now 2 commits on top of
+`main`, no merge-only diff.
+
+Re-verified on the rebased tree (sandbox): `make all` 0, `make test` 0
+(ALL 9 DIRECTORIES… PASS), `vinext_v14_tool selftest`, `test_v14_suite.mjs`,
+`mcp/test_mcp.mjs`, `verify-file` on the re-signed card, all six v14.2 CLI
+greps, `bootstrap_evidence.mjs`, the evolve_engine/fuzz JSON gate and
+`conformal_gate.mjs` (n=1512, hard=0, crc_ub=0.000661).
+
+---
+
 ## ViNext v14.0 OMEGA SOVEREIGN — Audit Report (baseline, unchanged)
 
 Branch `arena/44e67537-vinext`, base `main` @ `de22000` (v13.0 lineage).
