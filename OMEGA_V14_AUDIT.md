@@ -1,4 +1,195 @@
-# ViNext v14.0 OMEGA SOVEREIGN — Audit Report
+# ViNext v14.2 ADAPTIVE SWARM & DYNAMIC VHSR — Audit Addendum
+
+Branch `arena/30342b82-vinext`, base `main` @ `6733f9c` (v14.0 lineage).
+One focused upgrade on top of the v14.0 OMEGA SOVEREIGN tree: the VHSR
+router becomes adaptive (dynamic Top-K + pre-flight scope gate). No new
+module, no new dependency, no change to the safety pillars — all of
+v14.0 stays byte-for-byte and the 0-malloc hot path / 0-float C11
+discipline is unchanged (the node suite's discipline greps still cover
+the cores, and `vhsr_route_adaptive()` uses only caller-stack arrays).
+
+## A. Per-approach comparison (4 viewpoints)
+
+Module: `core/vhsr_router.{h,c}` (v14.2 delta). Viewpoints:
+**Ascetics** (minimalism, fixed memory, zero deps), **Expansionists**
+(scale, expressiveness), **Wardens** (fail-closed safety,
+auditability), **Synthesists** (composability with the tree).
+
+| Approach | Verdict |
+|---|---|
+| A. Keep the fixed Top-3 (`vhsr_route`) and add a separate `scope` filter in JS before calling it | Rejected: a caller-side filter can drift from the C table that ranks (two sources of truth), the CLI/code-mode paths bypass it, and "filter after rank" can still surface a write tool at rank 4-5 when the window changes. |
+| B. Always return Top-5 (simple, never misses) | Rejected by the Wardens/Ascetics: ships two extra schemas into every small-model context on a sharp query — the exact token pollution the v13 router exists to remove (>90% saving claim would erode). |
+| C. **Chosen:** `uint32_t scope_mask` per entry + `vhsr_route_adaptive()` — pre-flight scope gate (drop out-of-grant tools **before** ranking), ascending Hamming rank, then a dynamic window: rank-1 `ham <= confidence_threshold` → **Top-3**, ambiguous → **Top-5** plus `confidence_q15`. | Fixed state on the caller stack, 0 malloc, 0 float, deterministic; one table (`vhsr_scope_of`) is the single source of truth for both registries; ambiguity widens instead of guessing. |
+
+Threshold selection is measured, not asserted: rank-1 Hamming distances
+on this sandbox for single-intent queries span **274..690** (e.g.
+world-tree 274, hash 317, sandbox 290, file-scan 446, browser 591,
+redact 602, qdice 622, approve 686), while vague queries span
+**837..978** (help me 874, do something useful 978, please assist 837)
+and multi-intent queries span **707..903**. `VHSR_CONF_HAM = 700`
+separates "sharp" from "ambiguous" on this registry; it is overridable
+per call (`confidence_threshold` / `--threshold=` / `_meta.vhsr_threshold`).
+
+**Capability map** (`vhsr_scope_of`, 40 entries):
+`SCOPE_READONLY` for pure compute/observation; `SCOPE_SANDBOX` for
+tools that compile/run/emulate (compile_vinext, run_vinext,
+evolve_optimize, vinext_auto_repair, vinext_bench_c,
+vinext_vericode_check, vinext_emit_target, vinext_code_mode,
+vinext_chrono_sandbox, vinext_hardware_compile); `SCOPE_CRYPTO` for
+vinext_qdice and vinext_multiverse_law; `SCOPE_BROWSER` for
+vinext_browser_act; `SCOPE_FS_WRITE` for vinext_frontier_query and
+vinext_frontier_distill (+CRYPTO); `SCOPE_FS_WRITE | SCOPE_SANDBOX` for
+vinext_approve_action (the two surfaces it actually drives: it commits or
+rolls back state and runs a sandboxed verify path);
+`SCOPE_NET | SCOPE_FS_WRITE` is declared for a future pkg-install entry.
+Fail-closed rules: an unknown tool name → `SCOPE_READONLY`; an unknown
+`allowed_scope` token → `SCOPE_READONLY` (never widen on a typo); a
+grant of `0` → `SCOPE_READONLY`; a grant that rejects every tool → `n=0`
+(no stale hit); a compound mask needs **all** its bits granted.
+
+### A.1 Measured adaptive behaviour (sandbox)
+
+| Query | window | widened | ham0 | confidence_q15 | rejected (readonly) |
+|---|---|---|---|---|---|
+| `scan suspicious pdf polyglot malware file guard` | 3 | 0 | 446 | 25631 | 16 |
+| `secret redact, browser act, approve action, route tools` | 5 | 1 | 822 | 19615 | 16 |
+| `secret redact, browser act, approve action, route tools` with `--scope=readonly` | 5 | 1 | 822 | 19615 | 16 (approve_action gone) |
+| same with `--scope=fs_write,sandbox,readonly` | 5 | 1 | 822 | 19615 | 4 |
+
+The fixed v13 Top-3 router provably misses `vinext_browser_act` on the
+multi-intent query (`--threshold=2048` forces Top-3 and the tool is
+absent), while the adaptive window returns it at rank 4 — this is
+exactly the miss the upgrade closes, and it is asserted in both
+`tests/test_v14_core.c` (A3) and `tests/test_v14_suite.mjs`.
+
+## B. Changed files (v14.2 delta)
+
+- `core/vhsr_router.h` — `VHSR_TOPK_CONF/WIDE`, `VHSR_CONF_HAM`,
+  `SCOPE_NET/FS_WRITE/CRYPTO/BROWSER/SANDBOX/READONLY`,
+  `vhsr_entry_t.scope_mask`, widened `vhsr_route_t` (+`confidence_q15`,
+  `confidence_threshold`, `scope_allowed_mask`, `scope_rejected`,
+  `widened`), `vhsr_register_scoped`, `vhsr_set_scope`,
+  `vhsr_scope_permitted`, `vhsr_scope_of`, `vhsr_route_adaptive`,
+  `VHSR_E_SCOPE`.
+- `core/vhsr_router.c` — capability map, scope gate, adaptive window,
+  both default registries populate `scope_mask`.
+- `core/vinext_v14_tool.c` — `route` subcommand uses the adaptive router
+  (`--scope=`, `--threshold=`, new output keys) and `selftest` asserts
+  the adaptive window and the read-only gate.
+- `mcp/server.mjs` — `parseAllowedScope`, `vhsrAdaptiveRoute`,
+  `tools/list` honours `params._meta.allowed_scope` /
+  `_meta.vhsr_threshold` and reports `mode: deferred-top3|deferred-top5`
+  with confidence/scope telemetry; `vinext_route` tool schema gains
+  `allowed_scope` + `threshold`; serverInfo 14.2.0.
+- `tests/test_v14_core.c` — new `[vhsr_adaptive]` section (A1..A7),
+  152 checks total (was 101).
+- `tests/test_v14_suite.mjs` — new adaptive/scope CLI + MCP sections,
+  card version 14.2.0.
+- Legacy lineage pins (`test_v4/v6/v8/v10/v31/v103/v104/v105`) accept
+  `14.2.0`.
+- `mcp/agent.json` (+`.pk`/`.slhsig` re-signed), `mcp/agent-card.json` —
+  version 14.2.0, tagline + 2 capabilities.
+- 4× `SKILL.md` — 14.2.0, adaptive section, frontmatter 27 tokens.
+- Docs: STATUS.md, README.md, llms.txt, AGENTS.md, this addendum.
+
+## C. Sandbox measurements (Arena sandbox, GCC 12.2, Node 22.22.3, 2 vCPU)
+
+| Gate | Measured | Status |
+|---|---|---|
+| `make test` (full tree, clean run) | **ALL 9 DIRECTORIES + v4.0..v14.0: PASS** — includes `V14-CORE 152/0` (was 101), `V14-SELFTEST failures=0 tools=40`, `APPROVE-LOOP failures=0`, `[v14.2] adaptive Top-K + scope gate PASS (sharp=3/25631, wide=5/19615, readonly rejected=16)`, `[v14.2] MCP adaptive route + allowed_scope gate PASS`, `[v14.2] agent.json 14.2.0 SLH-verified` | ✅ |
+| `make asan` | **ALL ASAN/UBSAN CHECKS PASS** — `test_v14_core_asan` 152/0 | ✅ |
+| `make bootstrap` | Stage1==2==3, compiler **119,456 B ≤150 KB**, MemSiz **1,034,976 B ≤1.2 MB** | ✅ |
+| `node scripts/conformal_gate.mjs --world build/cosmos_holdout.json --fuzz build/fuzz_report.json --twin build/digital_twin_report.json --drivers build/driver_forge_report.json` | **PASS n=2442, hard=0, crc_ub=0.000409 ≤0.01, cp_ub=0.001884 ≤0.01** | ✅ |
+| Route scan (sandbox) | sharp query `scan_ns` **1,828**; ambiguous query **2,021**; read-only **1,605** (v14.0 baseline 2,045–2,673 over 40 entries) | ✅ |
+| MCP deferred route (sandbox) | sharp `window=3 widened=0 confidence_q15=25631`; ambiguous `window=5 widened=1 confidence_q15=19615 top4=vinext_browser_act`; `_meta.allowed_scope=readonly` → `scope_mask=0x20 scope_rejected=16` and no approve_action | ✅ |
+| Binary | `build/vinext_v14_tool` `-O2` **237,184 B** (+4,464 B vs v14.0's 232,720 B; the ≤150 KB budget binds `genesis_compiler`, unchanged at 119,456 B) | ✅ kèm ghi chú |
+| SLH-DSA re-sign | pk `a1e103af…b208e`, sig **17,088 B**, verify-file `{ok:1, scheme:SLH-DSA-SHAKE-128f}`, tampered card rejected | ✅ |
+| `qemu-user` digital-twin legs | **skipped_unavailable** (no emulator) — honestly not counted | ⏭️ |
+
+## D. Self-verification loop (rounds used)
+
+Round 1 (build): CLI `--scope=fs_write,readonly` was parsed by a
+numeric-only branch and fell back to `readonly` (test expected `0x22`);
+fixed by adding a shared `parse_scope_grant()` name-list parser (also
+used by the MCP side through `parseAllowedScope`) with fail-closed
+unknown tokens. Round 2 (assertions): the compound-mask expectation for
+`vinext_approve_action` was wrong once the map was tightened to
+`FS_WRITE|SANDBOX` (a `fs_write,readonly` grant must refuse it, and it
+does); the suite now asserts both the refusing and the granting mask.
+Round 3 (regression): the `route` output key set changed (window/
+widened/confidence_q15 instead of a bare Top-3) — the v13 suite and the
+MCP parser were re-checked (`vinext_v13_tool selftest failures=0
+tools=37`, `code-exec` receipt OK, `mcp/test_mcp.mjs` 40 tools) and the
+full tree re-ran green. **3 rounds used — within the cap.**
+
+---
+
+## E. Post-merge CI repair (v14.2 rebased on `main`)
+
+Two independent reds after PR #50 merged into `main`:
+
+1. **v14.2 adaptive gate (my branch, run 52900413225)** — `ci.yml` grepped
+   `^widened=0 `, but the router prints `window=3 widened=0
+   confidence_q15=…` on one line, so the anchor never matched. Fixed to
+   `grep -q "^window=3 widened=0 "` (verified against
+   `build/v142_route_sharp.txt`, all 6 gates green locally).
+   Not a product bug — the measurement was always correct.
+2. **Step 5 of `main` (run 52901645372, exit 2) — two independent flakes,
+   both reproduced locally, both fixed:**
+   - `scripts/seed_atlas.mjs` compared a **single** wall-clock sample
+     against a 30 ms / 5 ms budget (`--find-seed` / `--show`). Under load a
+     scheduler hiccup added 30–50 ms and the script exited 1 → gate (d) of
+     `test_v103_suite.mjs` / `test_v104_suite.mjs` went red → `make test`
+     exited 2. Repro: **20/40 failures** under 6× CPU load on unchanged
+     code. Fixed with a warmup pass + **best-of-5** passes (still a real
+     wall-clock minimum, never an estimate): **0/60** under the same load.
+   - `tests/test_v3_cloud.mjs` — `[v3-cloud] FAIL: daemon ran v3.1
+     world_sim`. Root cause found in `core/world_sim.c` MR-G2 (2π
+     periodicity): the check used a **single-slot `max_diff > 4`** over a
+     raymarched frame. `yaw + 2π` is not bit-identical in float, so one
+     pixel sitting exactly on a hit/miss boundary flips state and jumps
+     ~200 in one channel while the rest of the frame is identical
+     (measured: one pixel of 768, mean abs error **0.05**). The daemon's
+     seed is `((worker*0x1000000) + (((cycle*104729) ^ Date.now()) &
+     0xffffff))`, so a lucky seed hits it at random: seed **1435121** gives
+     `mr_sdf hf=1 max2pi=201` → `world_sim` exits 1 → daemon catches →
+     `world_episodes_total` stays 0 → assertion fails. Fixed the criterion
+     to require **both** a low mean per-channel error (≤0.25) **and** at
+     most 4 structurally different pixels. Negative control (a real half-
+     radian break) still trips hard: 36 pixels, mean 0.32 → `hf=1`.
+     Verified: seed 1435121 now `hard_fail=0 rc=0`; 400-seed sweep clean;
+     8/8 `test_v3_cloud.mjs` runs PASS under 4× CPU load.
+
+Integration: v14.2 rebased onto `origin/main` (`259470f`, absorbs the bot's
+`core/soar_gems.json` refresh) — the branch is now 4 commits on top of
+`main`, no merge-only diff.
+
+### GitHub Actions CI (nhánh `arena/30342b82-vinext`, tách riêng khỏi sandbox)
+
+| Run | Commit | Kết quả |
+|---|---|---|
+| `52900413225` | `8769351` (trước rebase) | ❌ failure — bước 7 v14.2 do grep `^widened=0 ` sai anchor |
+| `52911922919` | `b378d7e` (sau rebase, còn flaky world_sim) | ❌ failure — bước 5 `[v3-cloud] daemon ran v3.1 world_sim` |
+| **`52921491352`** | **`8a2674b`** | ✅ **success** — cả 16 bước: 9-dir suite, v14.0 gates, v14.2 adaptive gates (6 grep), bootstrap evidence, cross-compile ARMv7/ARM64/PE32+ + QEMU OS boot, Dockerfile HF Space, evolve_engine/fuzz verify, conformal risk gate |
+| `52921491357` (Voice SDK native) | `8a2674b` | ✅ success |
+| ASan + UBSan Safety Audit (cùng run) | `8a2674b` | ✅ success |
+| Android Launcher APK (4 ABIs) | `8a2674b` | ⏭️ skipped (nhánh không có signing secrets — giữ nguyên hành vi sẵn có) |
+
+Run `52921491352` chạy 07:11:47Z → 07:39:00Z.
+
+Re-verified on the rebased tree (sandbox): `make all` 0, `make test` 0
+(ALL 9 DIRECTORIES… PASS, also green under 3× synthetic CPU load),
+`vinext_v14_tool selftest`, `test_v14_suite.mjs`, `mcp/test_mcp.mjs`,
+`verify-file` on the re-signed card, all six v14.2 CLI greps,
+`bootstrap_evidence.mjs`, the evolve_engine/fuzz JSON gate and
+`conformal_gate.mjs` (n=1512, hard=0, crc_ub=0.000661).
+`test_v3_cloud.mjs` also now reports `world_episodes_total` /
+`world_hard_failures` inside the assertion message so a future failure
+shows the daemon log instead of a bare message.
+
+---
+
+## ViNext v14.0 OMEGA SOVEREIGN — Audit Report (baseline, unchanged)
 
 Branch `arena/44e67537-vinext`, base `main` @ `de22000` (v13.0 lineage).
 Three fused pillars, all C11, all functional (no stubs), reusing the v13

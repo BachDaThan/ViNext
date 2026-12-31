@@ -168,7 +168,7 @@ hàm main() {
   const rpc = (method, params = {}) => new Promise((res) => { const id = mid++; pending.set(id, res); proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); });
   try {
     const init = await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'v4', version: '4' } });
-    assert.ok(['9.0.0','13.0.0','14.0.0'].includes(init.result.serverInfo.version), `serverInfo ${init.result.serverInfo.version} in lineage`);
+    assert.ok(['9.0.0','13.0.0','14.0.0','14.2.0'].includes(init.result.serverInfo.version), `serverInfo ${init.result.serverInfo.version} in lineage`);
     const tl = await rpc('tools/list');
     assert.ok(tl.result.tools.length >= 12);
 

@@ -231,8 +231,11 @@ async function run() {
   assert.match(statusJson.slh_pk, /^[0-9a-f]{64}$/, 'valid 64-hex SLH-DSA public key');
   assert.equal(statusJson.receipts_pushed, 1, `daemon pushed 1 receipt\n${pushOut}`);
   assert.match(html, /ViNext v3\.1/, 'status HTML served');
-  assert.ok(statusJson.world_episodes_total > 0, 'daemon ran v3.1 world_sim');
-  assert.equal(statusJson.world_hard_failures, 0, '0 world_sim hard failures');
+  assert.ok(statusJson.world_episodes_total > 0,
+    `daemon ran v3.1 world_sim (episodes=${statusJson.world_episodes_total}, ` +
+    `hard=${statusJson.world_hard_failures})\n${pushOut}`);
+  assert.equal(statusJson.world_hard_failures, 0,
+    `0 world_sim hard failures\n${pushOut}`);
   assert.equal(statusJson.hf_status, 'configured (HF_TOKEN set)');
   assert.match(pushOut, /HF_TOKEN is set/, 'daemon logs HF_TOKEN activation without leaking value');
   assert.ok(!JSON.stringify(statusJson).includes('ghp_dummy'), 'GH_TOKEN never leaked in /api/status');

@@ -2,8 +2,8 @@
   "schema": "a2a-agent-card/v1",
   "name": "INFINITE-GENESIS",
   "product": "ViNext",
-  "version": "14.0.0",
-  "tagline": "ViNext v14.0 OMEGA SOVEREIGN — Secret Shield & PII Guard (0-malloc 1-pass C11 state machine, [REDACTED:*] at hlm_dag tier gate C1 + MCP structuredContent gate C2, NUM-3/SOMA/GWP1 wires byte-identical), Interactive HITL Approval Gate (GATE_PENDING_APPROVAL, Verhoeff+SHA3-256 nonce, 300s TTL, watchdog rollback), Safe Browser & WebMCP Actuator (SoM+TOON >75% squeeze, DOM Prompt-Injection Firewall), MCP 40 tools signed SLH-DSA-SHAKE-128f",
+  "version": "14.2.0",
+  "tagline": "ViNext v14.2 ADAPTIVE SWARM & DYNAMIC VHSR — v14.0 OMEGA SOVEREIGN pillars (Secret Shield & PII Guard 0-malloc 1-pass C11 state machine with [REDACTED:*] at hlm_dag tier gate C1 + MCP structuredContent gate C2, NUM-3/SOMA/GWP1 wires byte-identical; Interactive HITL Approval Gate GATE_PENDING_APPROVAL with Verhoeff+SHA3-256 nonce, 300s TTL, watchdog rollback; Safe Browser & WebMCP Actuator SoM+TOON >75% squeeze with DOM Prompt-Injection Firewall) plus the adaptive router: HDC-2048 VHSR over 40 MCP tools with a per-tool SCOPE_* capability mask (NET/FS_WRITE/CRYPTO/BROWSER/SANDBOX/READONLY), pre-flight scope gate before ranking, and a dynamic Top-K window (exact Top-3 when rank-1 Hamming <= 700, Top-5 with confidence_q15 when the query is ambiguous), MCP 40 tools signed SLH-DSA-SHAKE-128f",
   "description": "Self-hosted (<150 KB, 0 LLVM/GCC/libc) multilingual & V-Wire native compiler (0.8.0-vinext, TPDE 2-pass regalloc, HERACLES provable self-healing, pure-ViNext ELF64 FFI), Edition 1 standalone bare-metal ViNext-OS (x86-64 El Torito/Multiboot2/UEFI, ARM64/RISC-V FDT, 4-level W^X MMU, SipHash-128 capabilities, 10 kHz RT scheduler, POSIX ABI, HERACLES <1 ms driver isolation, 5 SACTOR-forged 0-libc drivers), Edition 2 Living App & non-invasive Phantom Launcher, universal multi-substrate compiler (Thermodynamic Ising/p-bit SPICE, Photonic MZI waveguide mesh, MEA-64 Wetware SNN/AER + LIF/STDP + Shannon safety, Fault-Tolerant Quantum-Classical Hybrid SVD/OpenQASM 3.0/H2 VQE/3-qubit QEC/SLH-DSA), and Programmable Matter 128-catom SDF+PINO+PID + 6-DOF IMU/TSDF VLA reflex interface), plus v9.0 OMNI-SYNTHESIS: lossless NUM-3 token codec with 4-tier hyper_router, 384-entry 5-layer OMNI-LEXICON (E-Graph minting, HDC+isomorphism autophagy, SLH-DSA-SHAKE-128f index), DEI/QD-Score + ERR_LAZY_SOLUTION admission gate, 10 kHz SOMA-PULSE interoception wire, synesthesia SNN LIF+STDP cross-sense binding, and the OMNI-BRIDGE (MCP 2026-07-28 Stateless + A2A v1.0 on :7860).",
   "repository": "https://github.com/BachDaThan/ViNext",
   "protocols": {
@@ -59,7 +59,9 @@
     "gwp-seed-immune-harvest-3-paths",
     "secret-shield-pii-guard-redaction",
     "human-in-the-loop-approval-gate-verhoeff-nonce",
-    "browser-actuator-som-toon-injection-firewall"
+    "browser-actuator-som-toon-injection-firewall",
+    "vhsr-adaptive-dynamic-topk-3or5",
+    "vhsr-preflight-scope-gate-capability-mask"
   ],
   "surfaces": [
     "en",

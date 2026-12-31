@@ -1,7 +1,7 @@
 ---
 name: vinext-omni
-description: ViNext v14.0 toolkit: NUM-3 codec, Secret Shield, HITL gate, browser firewall, 40 MCP tools. Use for ViNext repo tasks and wire decode.
-version: 14.0.0
+description: ViNext v14.2 toolkit: adaptive VHSR 40 tools, scope gate, NUM-3, Secret Shield, HITL gate, browser firewall. Use for repo tasks.
+version: 14.2.0
 license: Apache-2.0
 ---
 
@@ -176,3 +176,41 @@ FIPS 205 SLH-DSA unchanged.
 Tests: `make test` (C suite `tests/test_v14_core.c` + node suite
 `tests/test_v14_suite.mjs` incl. C↔JS shield cross-check), `make asan`.
 Measured numbers (Sandbox vs CI kept separate): `OMEGA_V14_AUDIT.md`.
+
+
+## ViNext v14.2 ADAPTIVE SWARM & DYNAMIC VHSR
+
+Everything from v14.0 stays; the router itself becomes adaptive
+(`core/vhsr_router.{h,c}`, still C11, 0 malloc hot path, 0 float).
+
+- **Per-tool capability mask** — every one of the 40 HDC-2048 entries
+  carries `uint32_t scope_mask` with `SCOPE_NET`, `SCOPE_FS_WRITE`,
+  `SCOPE_CRYPTO`, `SCOPE_BROWSER`, `SCOPE_SANDBOX`, `SCOPE_READONLY`;
+  the datum comes from one audited table (`vhsr_scope_of`) so both the
+  37-tool v13 registry and the 40-tool v14 registry share it.
+- **Pre-flight scope gate** — `vhsr_route_adaptive(reg, query,
+  allowed_scope_mask, confidence_threshold)` drops every tool whose
+  capability leaves the grant **before** any ranking, so a read-only
+  caller never sees a write/delete tool at any rank. A grant of `0`
+  means the safe `SCOPE_READONLY` default; an all-rejected grant fails
+  closed with `n = 0`.
+- **Dynamic Top-K** — rank by ascending Hamming distance, then: rank-1
+  `ham <= confidence_threshold` → return **exactly Top-3** (token
+  saving); otherwise the query is ambiguous → widen to **Top-5** so a
+  target that lands at rank 4-5 is never missed, with
+  `confidence_q15 = (2048 - ham1) * 32767 / 2048`. Default threshold
+  `VHSR_CONF_HAM = 700` (measured: sharp intents 274..690, vague
+  837..978, multi-intent 707..903).
+- **MCP** — `tools/list` accepts `params._meta.vhsr_query` **and**
+  `params._meta.allowed_scope` (name list, integer mask, `readonly`,
+  `all`; an unknown token fails closed to `readonly`);
+  `params._meta.vhsr_threshold` overrides the confidence edge. The
+  `vinext_route` tool takes `query`, `allowed_scope`, `threshold`.
+  CLI: `build/vinext_v14_tool route "<q>" [--scope=readonly|all|0xNN]
+  [--threshold=N]` prints `window= widened= confidence_q15= threshold=
+  scope_mask= scope_rejected= scan_ns=`.
+
+Tests: `make test` (C `tests/test_v14_core.c` section
+`[vhsr_adaptive]` + node `tests/test_v14_suite.mjs` §"v14.2 adaptive
+Top-K window"), `make asan`. Measured numbers (sandbox vs CI kept
+separate): `OMEGA_V14_AUDIT.md`.

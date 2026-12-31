@@ -121,7 +121,7 @@ async function testPackaging() {
     const bench = fs.readFileSync(path.join(ROOT, 'scripts', 'bench_omni_tokens.mjs'), 'utf8');
     assert.ok(bench.includes('o200k') && bench.includes('qwen-deepseek'));
     const agentCard = JSON.parse(fs.readFileSync(path.join(ROOT, 'mcp', 'agent-card.json'), 'utf8'));
-    assert.ok(['13.0.0','14.0.0'].includes(agentCard.version), 'agent card lineage version'); // OMEGA line
+    assert.ok(['13.0.0','14.0.0','14.2.0'].includes(agentCard.version), 'agent card lineage version'); // OMEGA line
     assert.equal(agentCard.protocols.mcp.tools_count, 40); // 27 pre-v12 + 6 v12 + 4 v13 + 3 v14
     console.log('[v3.1] PASS v9.0 OMNI-SYNTHESIS pillars (skill bundle, clipboard/WebMCP, quarantine+ingest, llms v2, bench, agent card)');
   }

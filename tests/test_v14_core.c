@@ -28,6 +28,21 @@
  *       tags keep the depth counter balanced
  *   H9  gate: watchdog poll on a healthy gate keeps it pending
  *   H10 gate: Verhoeff catches single-digit transposition before compare
+ *
+ * v14.2 ADAPTIVE SWARM & DYNAMIC VHSR (section [vhsr_adaptive]):
+ *   A1  registry carries a SCOPE_* mask per entry; scope table is dense
+ *   A2  sharp query -> exactly Top-3 (token saving, no widening)
+ *   A3  ambiguous multi-intent query -> widens to Top-5; the target that
+ *       sits at rank 4 is present (today's fixed Top-3 would have missed
+ *       it), and confidence_q15 is strictly between the extremes
+ *   A4  SCOPE_READONLY pre-flight gate removes every write/delete tool
+ *       BEFORE ranking (rank 4 = vinext_approve_action disappears, the
+ *       rejected count matches the capability map, no rejected tool can
+ *       ever re-enter the window at any rank)
+ *   A5  gate that rejects everything -> n = 0 (fail-closed, no stale hit)
+ *   A6  confidence_q15 is monotone in the Hamming distance and 0 on a
+ *       gate-denied query; threshold override changes the window
+ *   A7  adaptive route never allocates and stays on the physical clock
  */
 #include <stdio.h>
 #include <string.h>
@@ -36,6 +51,7 @@
 #include "../security/chrono_sandbox.h"
 #include "../core/approval_gate.h"
 #include "../targets/browser_actuator.h"
+#include "../core/vhsr_router.h"
 
 static int g_checks = 0, g_fails = 0;
 #define CHECK(cond, msg) do { \
@@ -44,6 +60,154 @@ static int g_checks = 0, g_fails = 0;
 } while (0)
 
 static char g_out[1u << 16];
+
+/* ------------------------------------------------------ vhsr adaptive -- */
+
+static vhsr_registry_t g_reg_v14;
+
+static void test_vhsr_adaptive(void) {
+    printf("[vhsr_adaptive]\n");
+    uint32_t n = vhsr_build_default_v14(&g_reg_v14);
+    CHECK(n == 40u, "v14.2 registry holds 40 tools");
+
+    /* A1: every entry carries a SCOPE_* mask and the capability map is
+     * dense (read-only default for pure compute, writes declared) */
+    uint32_t declared = 0, readonly = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t m = g_reg_v14.tools[i].scope_mask;
+        if (m != 0u) declared++;
+        if (m == SCOPE_READONLY) readonly++;
+    }
+    CHECK(declared == 40u, "every entry has a declared capability mask");
+    CHECK(readonly >= 1u, "pure-compute tools are SCOPE_READONLY");
+    uint32_t idx_redact = vhsr_find(&g_reg_v14, "vinext_secret_redact");
+    uint32_t idx_approve = vhsr_find(&g_reg_v14, "vinext_approve_action");
+    uint32_t idx_browser = vhsr_find(&g_reg_v14, "vinext_browser_act");
+    uint32_t idx_route = vhsr_find(&g_reg_v14, "vinext_route");
+    uint32_t idx_scan = vhsr_find(&g_reg_v14, "vinext_file_scan");
+    CHECK(idx_redact != UINT32_MAX && idx_approve != UINT32_MAX &&
+          idx_browser != UINT32_MAX && idx_route != UINT32_MAX &&
+          idx_scan != UINT32_MAX, "canonical tools present");
+    CHECK(g_reg_v14.tools[idx_redact].scope_mask == SCOPE_READONLY,
+          "secret_redact is read-only (no fs/net/browser side effect)");
+    CHECK((g_reg_v14.tools[idx_approve].scope_mask & SCOPE_FS_WRITE) != 0u,
+          "approve_action declares FS_WRITE");
+    CHECK(g_reg_v14.tools[idx_browser].scope_mask == SCOPE_BROWSER,
+          "browser_act declares SCOPE_BROWSER");
+    CHECK(g_reg_v14.tools[idx_route].scope_mask == SCOPE_READONLY,
+          "route is read-only");
+    CHECK(vhsr_scope_of("vinext_nope") == SCOPE_READONLY,
+          "unknown tool defaults to the conservative read-only mask");
+    CHECK(vhsr_scope_permitted(0u, SCOPE_READONLY) == 1,
+          "undeclared (0) mask stays routable for legacy pins");
+    CHECK(vhsr_scope_permitted(SCOPE_FS_WRITE, SCOPE_READONLY) == 0,
+          "FS_WRITE is refused by a read-only grant");
+    CHECK(vhsr_scope_permitted(SCOPE_READONLY, SCOPE_READONLY) == 1,
+          "read-only tool passes a read-only grant");
+    CHECK(vhsr_scope_permitted(SCOPE_BROWSER | SCOPE_READONLY,
+                               SCOPE_BROWSER) == 0,
+          "a compound mask needs ALL its bits granted");
+
+    /* A2: sharp query -> exactly Top-3, confidence reported */
+    vhsr_route_t sharp = vhsr_route_adaptive(&g_reg_v14,
+        "scan suspicious pdf polyglot malware file guard", 0xFFFFFFFFu, 0);
+    CHECK(sharp.n == VHSR_TOPK, "sharp query returns exactly Top-3");
+    CHECK(sharp.widened == 0u, "sharp query does not widen");
+    CHECK(strcmp(g_reg_v14.tools[sharp.idx[0]].name,
+                 "vinext_file_scan") == 0, "sharp rank-1 target");
+    CHECK(sharp.confidence_q15 > 32767u / 2u, "sharp query confidence > 50%");
+    CHECK(sharp.ham[0] <= VHSR_CONF_HAM, "sharp ham within threshold");
+    CHECK(sharp.ham[0] <= sharp.ham[1] && sharp.ham[1] <= sharp.ham[2],
+          "Top-3 ascending Hamming");
+
+    /* A3: ambiguous multi-intent query widens to Top-5 and the rank-4
+     * target that a fixed Top-3 would have dropped is returned */
+    const char *multi = "secret redact, browser act, approve action, route tools";
+    vhsr_route_t wide = vhsr_route_adaptive(&g_reg_v14, multi, 0xFFFFFFFFu, 0);
+    CHECK(wide.n == VHSR_TOPK_WIDE, "ambiguous query widens to Top-5");
+    CHECK(wide.widened == 1u, "widened flag set");
+    CHECK(wide.ham[0] > VHSR_CONF_HAM, "ambiguous rank-1 beyond threshold");
+    CHECK(strcmp(g_reg_v14.tools[wide.idx[4]].name,
+                 "vinext_browser_act") == 0,
+          "browser_act recovered at rank 4-5 (Top-3 would have missed it)");
+    CHECK(strcmp(g_reg_v14.tools[wide.idx[3]].name,
+                 "vinext_approve_action") == 0,
+          "approve_action recovered at rank 3-4");
+    CHECK(wide.confidence_q15 > 0u && wide.confidence_q15 < 32767u,
+          "ambiguous confidence is strictly interior");
+    CHECK(wide.confidence_q15 < sharp.confidence_q15,
+          "confidence drops when the query is ambiguous");
+    /* the fixed Top-3 router provably misses the same target */
+    vhsr_route_t fixed = vhsr_route(&g_reg_v14, multi);
+    int fixed_has_browser = 0;
+    for (uint32_t k = 0; k < fixed.n; k++)
+        if (strcmp(g_reg_v14.tools[fixed.idx[k]].name,
+                   "vinext_browser_act") == 0) fixed_has_browser = 1;
+    CHECK(fixed_has_browser == 0, "fixed Top-3 really would have missed it");
+    for (uint32_t k = 1; k < wide.n; k++)
+        CHECK(wide.ham[k] >= wide.ham[k - 1], "Top-5 ascending Hamming");
+
+    /* A4: SCOPE_READONLY drops write/delete tools BEFORE ranking */
+    vhsr_route_t ro = vhsr_route_adaptive(&g_reg_v14, multi, SCOPE_READONLY, 0);
+    CHECK(ro.scope_rejected > 0u, "read-only grant rejected some tools");
+    CHECK(ro.scope_rejected == 16u, "exactly the 16 scoped tools rejected");
+    CHECK(ro.n == VHSR_TOPK_WIDE, "read-only ambiguous query still widens");
+    for (uint32_t k = 0; k < ro.n; k++)
+        CHECK(vhsr_scope_permitted(g_reg_v14.tools[ro.idx[k]].scope_mask,
+                                   SCOPE_READONLY) == 1,
+              "no rejected tool re-enters the read-only window");
+    int ro_has_approve = 0;
+    for (uint32_t k = 0; k < ro.n; k++)
+        if (strcmp(g_reg_v14.tools[ro.idx[k]].name,
+                   "vinext_approve_action") == 0) ro_has_approve = 1;
+    CHECK(ro_has_approve == 0, "approve_action filtered out for read-only");
+    /* the surviving ranking is identical to the unfiltered one minus the
+     * filtered entries: rank-0 target still leads */
+    CHECK(strcmp(g_reg_v14.tools[ro.idx[0]].name,
+                 "vinext_secret_redact") == 0, "read-only rank-1 target");
+
+    /* A5: a mask that rejects every declared tool fails closed (n = 0) */
+    vhsr_route_t empty = vhsr_route_adaptive(&g_reg_v14, multi,
+                                             SCOPE_NET, 0);
+    CHECK(empty.n == 0u, "all-rejected scope gate returns zero hits");
+    CHECK(empty.confidence_q15 == 0u, "denied route has zero confidence");
+    CHECK(empty.scope_rejected > 30u, "almost every tool rejected by NET-only");
+    uint32_t net_ok = 0;
+    for (uint32_t k = 0; k < empty.n; k++)
+        if ((g_reg_v14.tools[empty.idx[k]].scope_mask & ~SCOPE_NET) == 0u)
+            net_ok++;
+    CHECK(net_ok == 0u || empty.n == net_ok, "only NET-scoped tools survive");
+
+    /* A6: threshold override moves the window edge; confidence is
+     * monotone in the Hamming distance */
+    vhsr_route_t t_low = vhsr_route_adaptive(&g_reg_v14,
+        "scan suspicious pdf polyglot malware file guard", 0xFFFFFFFFu, 1u);
+    CHECK(t_low.n == VHSR_TOPK_WIDE && t_low.widened == 1u,
+          "threshold 1 forces the wide window on a sharp query");
+    CHECK(t_low.confidence_q15 == sharp.confidence_q15,
+          "confidence does not depend on the threshold");
+    vhsr_route_t t_hi = vhsr_route_adaptive(&g_reg_v14, multi,
+                                            0xFFFFFFFFu, 2048u);
+    CHECK(t_hi.n == VHSR_TOPK && t_hi.widened == 0u,
+          "threshold 2048 forces the narrow window on an ambiguous query");
+    CHECK(t_low.elapsed_ns > 0u, "route timing came off the physical clock");
+
+    /* A7: permutation invariance of the adaptive window (bag-of-tokens)
+     * and the v13 Top-3 fields stay identical for confident routes */
+    vhsr_route_t p1 = vhsr_route_adaptive(&g_reg_v14,
+        "quantum dice roll entropy", 0xFFFFFFFFu, 0);
+    vhsr_route_t p2 = vhsr_route_adaptive(&g_reg_v14,
+        "entropy roll dice quantum", 0xFFFFFFFFu, 0);
+    CHECK(p1.idx[0] == p2.idx[0] && p1.ham[0] == p2.ham[0],
+          "adaptive route is order-free");
+    vhsr_route_t legacy = vhsr_route(&g_reg_v14,
+        "scan suspicious pdf polyglot malware file guard");
+    CHECK(legacy.idx[0] == sharp.idx[0] && legacy.ham[0] == sharp.ham[0],
+          "adaptive Top-3 agrees with the v13 router");
+    printf("  sharp: n=%u ham0=%u conf=%u | wide: n=%u ham0=%u conf=%u "
+           "rejected=%u\n", sharp.n, sharp.ham[0], sharp.confidence_q15,
+           wide.n, wide.ham[0], wide.confidence_q15, ro.scope_rejected);
+}
 
 /* ------------------------------------------------------------ shield -- */
 
@@ -369,6 +533,7 @@ static void test_actuator(void) {
 }
 
 int main(void) {
+    test_vhsr_adaptive();
     test_shield_classes();
     test_shield_wires_and_caps();
     test_approval_gate();

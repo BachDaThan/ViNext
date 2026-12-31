@@ -1,6 +1,6 @@
 ---
 name: vinext-omni
-description: Host entry for ViNext v14.0 OMEGA (NUM-3, Secret Shield, HITL gate, browser firewall). Loads the canonical skill at .agents/skills/vinext-omni/SKILL.md.
+description: Host entry for ViNext v14.2 ADAPTIVE SWARM (adaptive VHSR Top-K, scope gate, NUM-3, Secret Shield, HITL gate, firewall). Loads the canonical skill at .agents/skills/vinext-omni/SKILL.md.
 ---
 
 # Vinext Omni — host entry
@@ -81,3 +81,21 @@ Tests: `make test` (C suite `tests/test_v13_core.c` + node suite
 `tests/test_v13_suite.mjs`), `make asan` runs the C suite under
 ASan/UBSan. Measured numbers (Sandbox vs CI kept separate):
 `OMEGA_V13_AUDIT.md`.
+
+
+## ViNext v14.2 ADAPTIVE SWARM & DYNAMIC VHSR
+
+`core/vhsr_router.{h,c}` adds a `uint32_t scope_mask` per HDC-2048 entry
+(`SCOPE_NET`, `SCOPE_FS_WRITE`, `SCOPE_CRYPTO`, `SCOPE_BROWSER`,
+`SCOPE_SANDBOX`, `SCOPE_READONLY`) and `vhsr_route_adaptive()`:
+- pre-flight scope gate drops tools that violate `allowed_scope_mask`
+  **before** ranking (read-only never sees a write/delete tool);
+- ascending Hamming ranking with a dynamic window: rank-1
+  `ham <= confidence_threshold` (default 700 of 2048) -> exactly
+  **Top-3**; ambiguous query -> **Top-5** plus `confidence_q15`;
+- MCP: `tools/list` honours `params._meta.vhsr_query` +
+  `params._meta.allowed_scope`; `vinext_route` takes `allowed_scope`
+  and `threshold`; CLI `vinext_v14_tool route "<q>" --scope=readonly`.
+
+Tests: `make test` (C `tests/test_v14_core.c` `[vhsr_adaptive]` + node
+`tests/test_v14_suite.mjs`), `make asan`. Numbers: `OMEGA_V14_AUDIT.md`.
