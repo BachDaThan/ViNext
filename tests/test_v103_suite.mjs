@@ -140,10 +140,10 @@ try {
 try {
   const agent = JSON.parse(fs.readFileSync(path.join(ROOT, 'mcp', 'agent.json'),
     'utf8'));
-  assert.ok(['13.0.0','14.0.0'].includes(agent.version), 'agent.json version (v13/v14 lineage)');
+  assert.ok(['13.0.0','14.0.0','14.2.0'].includes(agent.version), 'agent.json version (v13/v14 lineage)');
   const card = JSON.parse(fs.readFileSync(
     path.join(ROOT, 'mcp', 'agent-card.json'), 'utf8'));
-  assert.ok(['13.0.0','14.0.0'].includes(card.version), 'agent-card version (v13/v14 lineage)');
+  assert.ok(['13.0.0','14.0.0','14.2.0'].includes(card.version), 'agent-card version (v13/v14 lineage)');
   assert.equal(card.protocols.mcp.tools_count, 40, 'tools_count stable (27 pre-v12 + 6 v12 + 4 v13 + 3 v14)');
   const llms = fs.readFileSync(path.join(ROOT, 'llms.txt'), 'utf8');
   assert.match(llms, /^# ViNext v10\.5 OMNI-SYNTHESIS/m, 'llms H1 v10.5');

@@ -47,6 +47,27 @@ jobs:
           node mcp/test_mcp.mjs 2>&1 | tee -a build/ci_report.txt
           ./build/vinext_v4_tool verify-file "$(cat mcp/agent.json.pk)" mcp/agent.json mcp/agent.json.slhsig
 
+      - name: v14.2 ADAPTIVE SWARM & DYNAMIC VHSR gates (adaptive Top-K + scope gate)
+        run: |
+          set -o pipefail
+          # sharp query -> Top-3, ambiguous -> Top-5 (rank-4 target present)
+          ./build/vinext_v14_tool route "scan suspicious pdf polyglot malware file guard" \
+            | tee build/v142_route_sharp.txt
+          grep -q "^window=3 " build/v142_route_sharp.txt
+          grep -q "^widened=0 " build/v142_route_sharp.txt
+          ./build/vinext_v14_tool route \
+            "secret redact, browser act, approve action, route tools" \
+            | tee build/v142_route_wide.txt
+          grep -q "^window=5 " build/v142_route_wide.txt
+          grep -q "^top4=vinext_browser_act " build/v142_route_wide.txt
+          # pre-flight scope gate: read-only grant drops write/delete tools
+          ./build/vinext_v14_tool route \
+            "secret redact, browser act, approve action, route tools" --scope=readonly \
+            | tee build/v142_route_ro.txt
+          grep -q "^scope_mask=0x20 scope_rejected=16$" build/v142_route_ro.txt
+          ! grep -q "=vinext_approve_action " build/v142_route_ro.txt
+          node tests/test_v14_suite.mjs build/vinext_v14_tool 2>&1 | tee -a build/ci_report.txt
+
       - name: Record self-host bootstrap hashes and size
         run: node scripts/bootstrap_evidence.mjs > build/bootstrap_evidence.json
 

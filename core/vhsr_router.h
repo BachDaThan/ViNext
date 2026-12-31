@@ -43,11 +43,38 @@
 #define VHSR_MAX_TOOLS   64u
 #define VHSR_NAME_LEN    48u
 #define VHSR_KEYWORDS_LEN 128u
-#define VHSR_TOPK        3u
+#define VHSR_TOPK        3u       /* v13.0 fixed Top-3 (byte-stable)         */
+#define VHSR_TOPK_CONF   3u       /* v14.2: confident route returns Top-3    */
+#define VHSR_TOPK_WIDE   5u       /* v14.2: ambiguous route widens to Top-5  */
+#define VHSR_CONF_HAM    700u     /* v14.2 default confidence threshold (of
+                                     * 2048 bits: rank-1 Hamming <= 700 = the
+                                     * query is specific enough for Top-3; a
+                                     * larger distance means the query is
+                                     * ambiguous and the window widens)      */
 #define VHSR_MAX_STEPS   8u
 #define VHSR_PROG_BYTES  16384u   /* static code-mode program budget (16 KiB) */
 #define VHSR_STEP_OUT    512u
 #define VHSR_CRC_ALPHA_Q15 327    /* alpha = 0.01 in Q15 (32767 * 0.01) */
+
+/* ---- v14.2 Pre-Flight Scope Gate ----------------------------------------
+ * Every registry entry carries the capability mask of what the tool can
+ * touch. `vhsr_route_adaptive()` drops any tool whose execution would
+ * leave `allowed_scope_mask` BEFORE any ranking happens, so a read-only
+ * caller never even sees a write/delete tool in its Top-K. Semantics
+ * mirror the in-tree capability vocabulary:
+ *   SCOPE_NET       network egress (fetch / search / remote pack ops)
+ *   SCOPE_FS_WRITE  writes or deletes files / leaves the sandbox stub
+ *   SCOPE_CRYPTO    signs / handles keys or secret material
+ *   SCOPE_BROWSER   drives a browser surface or renders untrusted DOM
+ *   SCOPE_SANDBOX   executes / emulates sandboxed or native programs
+ *   SCOPE_READONLY  compute-only, observation-only (default class)
+ */
+#define SCOPE_NET       (1u << 0)
+#define SCOPE_FS_WRITE  (1u << 1)
+#define SCOPE_CRYPTO    (1u << 2)
+#define SCOPE_BROWSER   (1u << 3)
+#define SCOPE_SANDBOX   (1u << 4)
+#define SCOPE_READONLY  (1u << 5)
 
 enum {
     VHSR_OK        =  0,
@@ -55,12 +82,14 @@ enum {
     VHSR_E_FULL    = -2,   /* registry capacity reached                  */
     VHSR_E_PROG    = -3,   /* program exceeds the 16 KiB static budget   */
     VHSR_E_DENIED  = -4,   /* multiverse-law gate denied the program     */
-    VHSR_E_STEP    = -5    /* a dispatch step failed                     */
+    VHSR_E_STEP    = -5,   /* a dispatch step failed                     */
+    VHSR_E_SCOPE   = -6    /* pre-flight scope gate blocked the route    */
 };
 
 typedef struct {
     char     name[VHSR_NAME_LEN];
     char     keywords[VHSR_KEYWORDS_LEN];
+    uint32_t scope_mask;             /* SCOPE_* capabilities of the tool */
     hs_hv_t  vec;                    /* HDC-2048 tool fingerprint        */
 } vhsr_entry_t;
 
@@ -69,12 +98,23 @@ typedef struct {
     uint32_t     n_tools;
 } vhsr_registry_t;
 
-/* Route result: up to VHSR_TOPK hits, ascending Hamming distance. */
+/* Route result: ascending Hamming distance.
+ * v13.0 users read idx[0..n-1] with n <= VHSR_TOPK (3) — unchanged.
+ * v14.2 grows the arrays to the widest adaptive window (Top-5) so a
+ * widened route never needs a second result struct, and adds the
+ * confidence / scope telemetry filled by vhsr_route_adaptive(). */
 typedef struct {
-    uint32_t idx[VHSR_TOPK];
-    uint32_t ham[VHSR_TOPK];
-    uint32_t n;                      /* hits filled (<= VHSR_TOPK)         */
+    uint32_t idx[VHSR_TOPK_WIDE];
+    uint32_t ham[VHSR_TOPK_WIDE];
+    uint32_t n;                      /* hits returned: 3 (confident) or 5
+                                      * (ambiguous); 0 = scope denied      */
     uint64_t elapsed_ns;             /* encode + scan, physical clock      */
+    /* ---- v14.2 adaptive window telemetry ---- */
+    uint32_t confidence_q15;         /* 32767 = certain, 0 = no signal     */
+    uint32_t confidence_threshold;   /* threshold used for the decision    */
+    uint32_t scope_allowed_mask;     /* mask the gate ran with             */
+    uint32_t scope_rejected;         /* tools filtered before ranking      */
+    uint32_t widened;                /* 1 when Top-5 was chosen            */
 } vhsr_route_t;
 
 /* Code-mode dispatch callback: run one step, write a short textual
@@ -102,8 +142,31 @@ typedef struct {
 
 /* ------------------------------------------------------------- registry -- */
 /* Register one tool: copies name/keywords and builds its HDC-2048
- * fingerprint. Returns VHSR_E_FULL at capacity. */
+ * fingerprint. Returns VHSR_E_FULL at capacity. Scope mask = 0 (unknown,
+ * treated as "no declared capability" by the gate). */
 int vhsr_register(vhsr_registry_t *reg, const char *name, const char *keywords);
+
+/* v14.2: register one tool together with its SCOPE_* capability mask.
+ * The mask is OR'd into the entry and is what the pre-flight scope gate
+ * filters on. */
+int vhsr_register_scoped(vhsr_registry_t *reg, const char *name,
+                         const char *keywords, uint32_t scope_mask);
+
+/* v14.2: override the scope mask of an already-registered tool (index
+ * from vhsr_find()). Returns VHSR_OK or VHSR_E_ARG. */
+int vhsr_set_scope(vhsr_registry_t *reg, uint32_t idx, uint32_t scope_mask);
+
+/* v14.2: does this entry's scope mask fit the caller's allowed mask?
+ * A tool with scope_mask == 0 (nothing declared) is always permitted so
+ * legacy registrations keep routing; a declared tool must have every
+ * capability bit inside `allowed`. SCOPE_READONLY tools are permitted
+ * only when the caller also allows SCOPE_READONLY (verify-only tools are
+ * still filtered out of a sandbox-only mask). */
+int vhsr_scope_permitted(uint32_t tool_scope, uint32_t allowed_mask);
+
+/* v14.2: canonical capability mask for a tool name (single source of
+ * truth for both default registries). Unknown names -> SCOPE_READONLY. */
+uint32_t vhsr_scope_of(const char *name);
 
 /* Build the default registry mirroring mcp/server.mjs (37 tools after
  * v13.0: 33 pre-existing + vinext_route / vinext_code_mode /
@@ -125,6 +188,29 @@ uint32_t vhsr_find(const vhsr_registry_t *reg, const char *name);
  * is measured with the q_entropy physical clock (honest wall time on
  * the host; callers must not hard-code a <1 us claim). */
 vhsr_route_t vhsr_route(const vhsr_registry_t *reg, const char *query);
+
+/* v14.2 adaptive routing with a pre-flight scope gate:
+ *   1. drop every entry whose scope_mask leaves `allowed_scope_mask`
+ *      (vhsr_scope_permitted) BEFORE any ranking;
+ *   2. rank the survivors by ascending Hamming distance;
+ *   3. if the rank-1 hit has ham <= confidence_threshold return exactly
+ *      VHSR_TOPK_CONF (3) hits; otherwise the query is ambiguous and the
+ *      window widens to VHSR_TOPK_WIDE (5) hits so a target sitting at
+ *      rank 4-5 is never missed;
+ *   4. confidence_q15 = (2048 - ham1) * 32767 / 2048 (0 when no hit).
+ * Pass confidence_threshold = 0 to use VHSR_CONF_HAM (700).
+ * Pass allowed_scope_mask = 0 to use the safe read-only default
+ * (SCOPE_READONLY), i.e. a mask that never permits a declared
+ * write/crypto/browser/net/sandbox capability.
+ * The result arrays hold the widest window (VHSR_TOPK_WIDE = 5) and
+ * `n` is the number of hits actually returned (3 confident, 5 widened,
+ * 0 when the scope gate rejected every tool). idx[0..2] are therefore
+ * identical to the v13.0 Top-3 for confident queries. 0 malloc, 0 float,
+ * physical-clock timing. */
+vhsr_route_t vhsr_route_adaptive(const vhsr_registry_t *reg,
+                                 const char *query,
+                                 uint32_t allowed_scope_mask,
+                                 uint32_t confidence_threshold);
 
 /* ------------------------------------------------------------- code mode - */
 /* Vet + execute a code-mode program.

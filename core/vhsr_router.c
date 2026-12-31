@@ -102,12 +102,14 @@ static void vhsr_copy(char *dst, size_t cap, const char *src) {
     dst[i] = '\0';
 }
 
-int vhsr_register(vhsr_registry_t *reg, const char *name, const char *keywords) {
+int vhsr_register_scoped(vhsr_registry_t *reg, const char *name,
+                         const char *keywords, uint32_t scope_mask) {
     if (!reg || !name || !name[0]) return VHSR_E_ARG;
     if (reg->n_tools >= VHSR_MAX_TOOLS) return VHSR_E_FULL;
     vhsr_entry_t *e = &reg->tools[reg->n_tools];
     vhsr_copy(e->name, sizeof(e->name), name);
     vhsr_copy(e->keywords, sizeof(e->keywords), keywords ? keywords : "");
+    e->scope_mask = scope_mask;
     /* fingerprint from name + keywords (name tokens weighted first) */
     char buf[VHSR_NAME_LEN + VHSR_KEYWORDS_LEN + 2];
     size_t ni = strlen(e->name), ki = strlen(e->keywords);
@@ -118,6 +120,23 @@ int vhsr_register(vhsr_registry_t *reg, const char *name, const char *keywords) 
     vhsr_encode_text(buf, &e->vec);
     reg->n_tools++;
     return VHSR_OK;
+}
+
+int vhsr_register(vhsr_registry_t *reg, const char *name, const char *keywords) {
+    return vhsr_register_scoped(reg, name, keywords, 0u);
+}
+
+int vhsr_set_scope(vhsr_registry_t *reg, uint32_t idx, uint32_t scope_mask) {
+    if (!reg || idx >= reg->n_tools) return VHSR_E_ARG;
+    reg->tools[idx].scope_mask = scope_mask;
+    return VHSR_OK;
+}
+
+int vhsr_scope_permitted(uint32_t tool_scope, uint32_t allowed_mask) {
+    /* Nothing declared -> legacy entry, keep routing (v13 pins). */
+    if (tool_scope == 0u) return 1;
+    /* Every declared capability must be inside the caller's mask. */
+    return (tool_scope & ~allowed_mask) == 0u;
 }
 
 uint32_t vhsr_find(const vhsr_registry_t *reg, const char *name) {
@@ -182,6 +201,128 @@ vhsr_route_t vhsr_route(const vhsr_registry_t *reg, const char *query) {
     return r;
 }
 
+/* v14.2 adaptive routing: pre-flight scope gate, then ascending Hamming
+ * ranking, then a dynamic Top-K window (3 when rank-1 is confident,
+ * 5 when the query is ambiguous). 0 malloc, 0 float. */
+vhsr_route_t vhsr_route_adaptive(const vhsr_registry_t *reg,
+                                 const char *query,
+                                 uint32_t allowed_scope_mask,
+                                 uint32_t confidence_threshold) {
+    vhsr_route_t r;
+    memset(&r, 0, sizeof(r));
+    if (confidence_threshold == 0u) confidence_threshold = VHSR_CONF_HAM;
+    if (allowed_scope_mask == 0u) allowed_scope_mask = SCOPE_READONLY;
+    r.confidence_threshold = confidence_threshold;
+    r.scope_allowed_mask = allowed_scope_mask;
+
+    hs_hv_t qv;
+    vhsr_encode_text(query ? query : "", &qv);
+    uint64_t t0 = vhsr_now_ns();
+
+    uint32_t best_idx[VHSR_TOPK_WIDE];
+    uint32_t best_ham[VHSR_TOPK_WIDE];
+    for (uint32_t k = 0; k < VHSR_TOPK_WIDE; k++) {
+        best_idx[k] = 0;
+        best_ham[k] = UINT32_MAX;
+    }
+    uint32_t n = reg ? reg->n_tools : 0;
+    uint32_t survivors = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        /* ---- pre-flight scope gate: filter BEFORE ranking ---- */
+        if (!vhsr_scope_permitted(reg->tools[i].scope_mask,
+                                  allowed_scope_mask)) {
+            r.scope_rejected++;
+            continue;
+        }
+        survivors++;
+        uint32_t h;
+#if defined(__x86_64__) || defined(__aarch64__)
+        h = vhsr_hamming_fast(&qv, &reg->tools[i].vec);
+#else
+        h = hs_hdc_hamming(&qv, &reg->tools[i].vec);
+#endif
+        uint32_t pos = VHSR_TOPK_WIDE;
+        for (uint32_t k = 0; k < VHSR_TOPK_WIDE; k++)
+            if (h < best_ham[k]) { pos = k; break; }
+        if (pos < VHSR_TOPK_WIDE) {
+            for (uint32_t k = VHSR_TOPK_WIDE - 1; k > pos; k--) {
+                best_ham[k] = best_ham[k - 1];
+                best_idx[k] = best_idx[k - 1];
+            }
+            best_ham[pos] = h;
+            best_idx[pos] = i;
+        }
+    }
+
+    uint32_t fill = survivors < VHSR_TOPK_WIDE ? survivors : VHSR_TOPK_WIDE;
+    for (uint32_t k = 0; k < fill; k++) {
+        r.idx[k] = best_idx[k];
+        r.ham[k] = best_ham[k];
+    }
+    /* dynamic window: confident rank-1 -> Top-3, ambiguous -> Top-5 */
+    if (fill > 0u && best_ham[0] > confidence_threshold) r.widened = 1u;
+    uint32_t window = r.widened ? VHSR_TOPK_WIDE : VHSR_TOPK_CONF;
+    r.n = fill < window ? fill : window;
+    if (fill > 0u) {
+        uint32_t d = best_ham[0] >= HS_HDC_BITS ? 0u
+                                                : (HS_HDC_BITS - best_ham[0]);
+        r.confidence_q15 = (uint32_t)(((uint64_t)d * 32767ULL) / HS_HDC_BITS);
+    }
+    uint64_t t1 = vhsr_now_ns();
+    r.elapsed_ns = (t1 >= t0) ? (t1 - t0) : 0;
+    return r;
+}
+
+/* ---- v14.2 per-tool capability map (pre-flight scope gate datums) ----
+ * DGM >=3 approaches compared before writing this table:
+ *   1. Scope inferred from the query text (keyword matching): REJECTED
+ *      - a user asking "delete my file" would grant itself the scope its
+ *      own prompt asked for; the gate must be data, not prompt-derived.
+ *   2. A scope registry built from the live MCP descriptors in JS:
+ *      REJECTED - the C11 router must stay standalone (used by the CLI,
+ *      the v13 tool and the code-mode path without node), and a JS-side
+ *      table could diverge from the C table that ranks.
+ *   3. A static per-name capability table compiled into the router
+ *      (this): CHOSEN - single source of truth next to the registry,
+ *      zero runtime cost, auditable in one screen. Unknown names fall
+ *      back to SCOPE_READONLY (never a wider capability than declared:
+ *      the conservative default for a name nobody classified yet).
+ * Faction read: Ascetics kept the table one bitmask per entry (no strings
+ * at route time); Expansionists wanted scopes to compose additively
+ * (bitmask OR does); Wardens required "unknown != permitted"; Synthesists
+ * folded the table into vhsr_scope_of() so both registries share it.
+ */
+uint32_t vhsr_scope_of(const char *name) {
+    if (!name || !name[0]) return SCOPE_READONLY;
+    /* ---- network egress drivers (declared for future tools; a
+     *      registry entry that reaches the network must carry this) ---- */
+    if (strcmp(name, "vinext_pkg_install") == 0) return SCOPE_NET | SCOPE_FS_WRITE;
+    /* ---- host write / delete surface (persists outside a temp dir) ---- */
+    if (strcmp(name, "vinext_frontier_query") == 0) return SCOPE_FS_WRITE;
+    if (strcmp(name, "vinext_frontier_distill") == 0) return SCOPE_FS_WRITE | SCOPE_CRYPTO;
+    /* ---- crypto / signing ---- */
+    if (strcmp(name, "vinext_qdice") == 0) return SCOPE_CRYPTO;
+    if (strcmp(name, "vinext_multiverse_law") == 0) return SCOPE_CRYPTO;
+    /* ---- browser surface ---- */
+    if (strcmp(name, "vinext_browser_act") == 0) return SCOPE_BROWSER;
+    /* ---- execution / sandbox (spawns or emulates a program) ---- */
+    if (strcmp(name, "compile_vinext") == 0) return SCOPE_SANDBOX;
+    if (strcmp(name, "run_vinext") == 0) return SCOPE_SANDBOX;
+    if (strcmp(name, "evolve_optimize") == 0) return SCOPE_SANDBOX;
+    if (strcmp(name, "vinext_auto_repair") == 0) return SCOPE_SANDBOX;
+    if (strcmp(name, "vinext_bench_c") == 0) return SCOPE_SANDBOX;
+    if (strcmp(name, "vinext_vericode_check") == 0) return SCOPE_SANDBOX;
+    if (strcmp(name, "vinext_emit_target") == 0) return SCOPE_SANDBOX;
+    if (strcmp(name, "vinext_code_mode") == 0) return SCOPE_SANDBOX;
+    if (strcmp(name, "vinext_chrono_sandbox") == 0) return SCOPE_SANDBOX;
+    if (strcmp(name, "vinext_hardware_compile") == 0) return SCOPE_SANDBOX;
+    /* ---- human-gated sensitive action (commits / rolls back state) ---- */
+    if (strcmp(name, "vinext_approve_action") == 0)
+        return SCOPE_FS_WRITE | SCOPE_SANDBOX;
+    /* Everything else in the registry is pure compute / observation. */
+    return SCOPE_READONLY;
+}
+
 /* Default registry: mirrors mcp/server.mjs TOOLS order (33 legacy +
  * 4 v13 additions at the end). Keywords are routing hints only. */
 uint32_t vhsr_build_default(vhsr_registry_t *reg) {
@@ -244,7 +385,7 @@ uint32_t vhsr_build_default(vhsr_registry_t *reg) {
     if (!reg) return 0;
     memset(reg, 0, sizeof(*reg));
     for (uint32_t i = 0; i < 37u; i++)
-        (void)vhsr_register(reg, names[i], kw[i]);
+        (void)vhsr_register_scoped(reg, names[i], kw[i], vhsr_scope_of(names[i]));
     return reg->n_tools;
 }
 
@@ -265,7 +406,8 @@ uint32_t vhsr_build_default_v14(vhsr_registry_t *reg) {
     if (!reg) return 0;
     (void)vhsr_build_default(reg);
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
-        (void)vhsr_register(reg, names[i], kw[i]);
+        (void)vhsr_register_scoped(reg, names[i], kw[i],
+                                   vhsr_scope_of(names[i]));
     return reg->n_tools;
 }
 

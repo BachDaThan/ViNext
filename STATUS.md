@@ -1,5 +1,31 @@
 # STATUS.md — Bảng đối chiếu trung thực 23 Trụ Cột (`ARCHITECTURE_MASTER.md`)
 
+## v14.2 ADAPTIVE SWARM & DYNAMIC VHSR (sandbox-measured + CI tách riêng, 2026-12-31)
+
+Trên nền v14.0, một nâng cấp trọn gói vào bộ định tuyến (không thêm module, không thêm phụ thuộc; ba trụ cột v14.0 giữ nguyên từng byte); kỷ luật 0-malloc hot path + 0-float giữ nguyên (`vhsr_route_adaptive()` chỉ dùng mảng trên stack của caller).
+
+**1. Pre-Flight Scope Gate (`core/vhsr_router.{h,c}`):** mỗi entry trong bảng 40 hypervector HDC-2048 có thêm `uint32_t scope_mask` với 6 bit điều kiện `SCOPE_NET`, `SCOPE_FS_WRITE`, `SCOPE_CRYPTO`, `SCOPE_BROWSER`, `SCOPE_SANDBOX`, `SCOPE_READONLY`; datum lấy từ một bảng duy nhất `vhsr_scope_of()` (dùng chung cho registry 37 của v13 và 40 của v14). `vhsr_route_adaptive(reg, query, allowed_scope_mask, confidence_threshold)` **lọc trước khi xếp hạng**: công cụ có bit ngoài `allowed_scope_mask` bị loại khỏi cửa sổ ở mọi hạng (không bao giờ lọt vào Top-3/5). Fail-closed: tên lạ → `SCOPE_READONLY`; grant `0` → `SCOPE_READONLY`; token scope lạ → `SCOPE_READONLY` (không nới quyền vì gõ sai); mask ghép cần **đủ mọi bit** mới qua; grant loại sạch 40 công cụ → `n = 0` (không trả hit cũ).
+
+**2. Adaptive Dynamic Top-K:** xếp hạng theo Hamming tăng dần rồi tự chọn cửa sổ: hạng 1 có `hamming_dist <= confidence_threshold` → trả **đúng Top-3** (tiết kiệm schema); truy vấn mơ hồ → mở rộng **Top-5** kèm `confidence_q15 = (2048 - ham1) * 32767 / 2048`. Ngưỡng mặc định `VHSR_CONF_HAM = 700` chọn theo số đo thật trên sandbox: truy vấn rõ 274..690, mơ hồ 837..978, đa ý 707..903; ghi đè được mỗi lần gọi (`confidence_threshold`, `--threshold=`, `_meta.vhsr_threshold`).
+
+**3. MCP + CLI:** `tools/list` nhận `params._meta.vhsr_query` **và** `params._meta.allowed_scope` (danh sách tên, mask số, `readonly`, `all`; token lạ fail-closed về `readonly`), báo `mode: deferred-top3|deferred-top5`, `window`, `widened`, `confidence_q15`, `scope_mask`, `scope_rejected`, `scan_ns`; tool `vinext_route` nhận `allowed_scope` + `threshold`; CLI `build/vinext_v14_tool route "<q>" [--scope=…] [--threshold=…]` in cùng bộ khóa. `serverInfo` → **14.2.0**; `mcp/agent.json` + `agent-card.json` → **14.2.0**, ký lại SLH-DSA-SHAKE-128f (pk `a1e103af…b208e`, sig 17.088 B, verify OK, tamper bị từ chối); 4 file `SKILL.md` → **14.2.0** (frontmatter **27 tokens**).
+
+So sánh ≥3 phương án × 4 phe + số đo đầy đủ: `OMEGA_V14_AUDIT.md` phần v14.2.
+
+| Găng v14.2 | Đo thực tế (sandbox) | Trạng thái |
+|---|---|---|
+| `make test` | **ALL 9 DIRECTORIES + v4..v14: PASS** — `V14-CORE 152/0` (từ 101, thêm mục `[vhsr_adaptive]` A1..A7), `V14-SELFTEST failures=0 tools=40`, `APPROVE-LOOP failures=0`, `[v14.2] adaptive Top-K + scope gate PASS (sharp=3/25631, wide=5/19615, readonly rejected=16)`, `[v14.2] MCP adaptive route + allowed_scope gate PASS`, `agent.json 14.2.0 SLH-verified` | ✅ |
+| `make asan` | **ALL ASAN/UBSAN CHECKS PASS** — `test_v14_core_asan` **152/0** | ✅ |
+| `make bootstrap` | Stage1==2==3, compiler **119.456 B ≤150 KB**, PT_LOAD MemSiz **1.034.976 B ≤1,2 MB** | ✅ |
+| Conformal gate | **PASS n=2442, hard=0, crc_ub=0,000409 ≤0,01, cp_ub=0,001884 ≤0,01** | ✅ |
+| Route adaptive (sandbox) | truy vấn rõ `window=3 widened=0 confidence_q15=25631 ham0=446 scan_ns=1.828`; đa ý `window=5 widened=1 confidence_q15=19615 ham0=822`, `top4=vinext_browser_act` (Top-3 cứng **thực chứng bỏ sót**), `scan_ns=2.021`; `--scope=readonly` → `scope_mask=0x20 scope_rejected=16`, `vinext_approve_action` biến mất, `scan_ns=1.605` | ✅ |
+| MCP (sandbox) | 40 tools, serverInfo 14.2.0; deferred `_meta.allowed_scope=readonly` → 5 schema, không có approve_action; `parseAllowedScope('readonly,bogus')` → `0x20` (fail-closed) | ✅ |
+| Kích thước | `vinext_v14_tool` `-O2` **237.184 B** (+4.464 B so v14.0; ngân sách 150 KB vẫn áp cho `genesis_compiler` = 119.456 B, không đổi) | ✅ kèm ghi chú |
+| `qemu-user` | `skipped_unavailable` — không tính pass | ⏭️ |
+| **GitHub Actions CI** | số CI ghi riêng ở `OMEGA_V14_AUDIT.md`, điền sau run đầu trên nhánh | ⏳ |
+
+**Phân tách sandbox/CI-Release:** mọi số trên đo tại Arena sandbox (GCC 12.2.0, Node 22.22.3, 2 vCPU); vòng tự-sửa v14.2 dùng đúng **3 vòng** (parser scope CLI → kỳ vọng mask ghép → regression khóa output `route`).
+
 ## v14.0 OMEGA SOVEREIGN (sandbox-measured + CI tách riêng, 2026-12-30)
 
 Trên nền v13.0. Ba trụ cột an toàn vận hành mới, toàn bộ C11 thuần (không stub), tái sử dụng nguyên trạng `vhsr_router`/`chrono_sandbox`/`heracles`/`smocq_cov`/`multiverse_law`/`q_entropy`/`sha3`/`pq_sig`; kỷ luật 0-malloc hot path + 0-float lõi giữ nguyên (grep-test trong node suite ép cả 0 floating-literal trong code, áp cho 6 tệp mới).

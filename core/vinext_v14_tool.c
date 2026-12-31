@@ -320,6 +320,32 @@ static int cmd_selftest(void) {
     if (strcmp(g_reg_v14.tools[r.idx[0]].name, "vinext_browser_act") != 0)
         fails++;
 
+    /* ---- v14.2 adaptive Top-K + pre-flight scope gate ---- */
+    /* a sharp query stays on Top-3 (token saving) */
+    vhsr_route_t a = vhsr_route_adaptive(&g_reg_v14,
+        "scan suspicious pdf polyglot malware file guard", 0xFFFFFFFFu, 0);
+    if (a.widened != 0 || a.n != VHSR_TOPK) fails++;
+    if (strcmp(g_reg_v14.tools[a.idx[0]].name, "vinext_file_scan") != 0)
+        fails++;
+    /* an ambiguous multi-intent query widens to Top-5 and still carries
+     * the target that sits at rank 4 (never missed) */
+    a = vhsr_route_adaptive(&g_reg_v14,
+        "secret redact, browser act, approve action, route tools",
+        0xFFFFFFFFu, 0);
+    if (a.widened != 1 || a.n != VHSR_TOPK_WIDE) fails++;
+    if (strcmp(g_reg_v14.tools[a.idx[4]].name, "vinext_browser_act") != 0)
+        fails++;
+    if (a.confidence_q15 == 0 || a.confidence_q15 >= 32767) fails++;
+    /* SCOPE_READONLY drops every write/delete tool before ranking */
+    a = vhsr_route_adaptive(&g_reg_v14,
+        "secret redact, browser act, approve action, route tools",
+        SCOPE_READONLY, 0);
+    if (a.scope_rejected != 16) fails++;  /* 40 - 24 read-only survivors */
+    for (uint32_t i = 0; i < a.n; i++)
+        if (strcmp(g_reg_v14.tools[a.idx[i]].name,
+                   "vinext_approve_action") == 0) fails++;
+    if (a.elapsed_ns == 0) fails++;       /* clock really ran */
+
     /* shield: secrets, wires, paths, ip, bearer, keyval */
     ss_report_t rep;
     const char *doc =
@@ -425,6 +451,52 @@ static int cmd_approve_loop_inner(void) {
 
 /* ------------------------------------------------------------------ main -- */
 
+/* v14.2 scope-grant parser shared by the CLI and the selftest:
+ *   "all" | "*"        -> every capability
+ *   "readonly" | "ro"  -> SCOPE_READONLY
+ *   "0x.."/decimal     -> raw mask
+ *   comma/space list of NET,FS_WRITE,CRYPTO,BROWSER,SANDBOX,READONLY
+ * An unknown token fails closed to SCOPE_READONLY (never widen a grant
+ * on a typo). */
+static uint32_t parse_scope_grant(const char *s) {
+    if (!s || !s[0]) return SCOPE_READONLY;
+    if (strcmp(s, "all") == 0 || strcmp(s, "*") == 0) return 0xFFFFFFFFu;
+    if (strncmp(s, "0x", 2) == 0 || strncmp(s, "0X", 2) == 0) {
+        uint32_t m = (uint32_t)strtoul(s, NULL, 0);
+        return m ? m : SCOPE_READONLY;
+    }
+    if (s[0] >= '0' && s[0] <= '9') {
+        uint32_t m = (uint32_t)strtoul(s, NULL, 10);
+        return m ? m : SCOPE_READONLY;
+    }
+    uint32_t mask = 0;
+    const char *p = s;
+    while (*p) {
+        while (*p == ',' || *p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        const char *t0 = p;
+        while (*p && *p != ',' && *p != ' ' && *p != '\t') p++;
+        size_t len = (size_t)(p - t0);
+        char tok[24];
+        if (len >= sizeof tok) return SCOPE_READONLY;
+        for (size_t i = 0; i < len; i++) {
+            char c = t0[i];
+            tok[i] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+        }
+        tok[len] = '\0';
+        if (strcmp(tok, "all") == 0) return 0xFFFFFFFFu;
+        else if (strcmp(tok, "readonly") == 0 || strcmp(tok, "ro") == 0)
+            mask |= SCOPE_READONLY;
+        else if (strcmp(tok, "net") == 0) mask |= SCOPE_NET;
+        else if (strcmp(tok, "fs_write") == 0) mask |= SCOPE_FS_WRITE;
+        else if (strcmp(tok, "crypto") == 0) mask |= SCOPE_CRYPTO;
+        else if (strcmp(tok, "browser") == 0) mask |= SCOPE_BROWSER;
+        else if (strcmp(tok, "sandbox") == 0) mask |= SCOPE_SANDBOX;
+        else return SCOPE_READONLY;      /* unknown token -> fail closed */
+    }
+    return mask ? mask : SCOPE_READONLY;
+}
+
 static void usage(void) {
     fprintf(stderr,
         "usage: vinext_v14_tool <route <query> | redact [file] | approve-loop | "
@@ -436,15 +508,36 @@ int main(int argc, char **argv) {
     if (argc < 2) { usage(); return 2; }
     if (strcmp(argv[1], "route") == 0) {
         if (argc < 3) { usage(); return 2; }
+        /* v14.2 adaptive route: optional --scope=<mask|readonly|all> and
+         * --threshold=<hamming> flags. The bare form permits every
+         * capability for byte-compatibility with the v13 CLI; callers
+         * that hold only a read-only grant pass --scope=readonly and the
+         * pre-flight scope gate then drops write/delete tools before any
+         * ranking happens. */
+        uint32_t scope = 0xFFFFFFFFu;
+        uint32_t thr = 0;
+        const char *query = argv[2];
+        for (int i = 3; i < argc; i++) {
+            if (strncmp(argv[i], "--scope=", 8) == 0) {
+                scope = parse_scope_grant(argv[i] + 8);
+            } else if (strncmp(argv[i], "--threshold=", 12) == 0) {
+                thr = (uint32_t)strtoul(argv[i] + 12, NULL, 10);
+            }
+        }
         uint32_t n = vhsr_build_default_v14(&g_reg_v14);
-        vhsr_route_t r = vhsr_route(&g_reg_v14, argv[2]);
+        vhsr_route_t r = vhsr_route_adaptive(&g_reg_v14, query, scope, thr);
         printf("tools=%u\n", n);
         for (uint32_t i = 0; i < r.n; i++)
             printf("top%u=%s ham%u=%u\n", i,
                    g_reg_v14.tools[r.idx[i]].name, i, r.ham[i]);
+        printf("window=%u widened=%u confidence_q15=%u threshold=%u\n",
+               r.n, r.widened, r.confidence_q15,
+               r.confidence_threshold);
+        printf("scope_mask=0x%x scope_rejected=%u\n",
+               r.scope_allowed_mask, r.scope_rejected);
         printf("scan_ns=%llu\n", (unsigned long long)r.elapsed_ns);
-        printf("status=OK\n");
-        return 0;
+        printf("status=%s\n", r.n ? "OK" : "SCOPE_DENIED");
+        return r.n ? 0 : 1;
     }
     if (strcmp(argv[1], "redact") == 0) {
         const char *seed = NULL;

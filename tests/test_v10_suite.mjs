@@ -127,7 +127,7 @@ try {
 /* ---------------- agent.json re-signed for v10.0 --------------------- */
 try {
   const card = JSON.parse(read('mcp/agent.json'));
-  assert.ok(['13.0.0','14.0.0'].includes(card.version), 'card version (v13/v14 lineage)');
+  assert.ok(['13.0.0','14.0.0','14.2.0'].includes(card.version), 'card version (v13/v14 lineage)');
   assert.ok(/v10\.5|OMEGA SOVEREIGN/.test(card.tagline), 'card tagline (v10.5/v14 lineage)');
   const pk = read('mcp/agent.json.pk').trim();
   const v = JSON.parse(execFileSync(V4,

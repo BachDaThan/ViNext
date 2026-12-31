@@ -770,12 +770,14 @@ const TOOLS = [
   },
   {
     name: 'vinext_route',
-    description: 'ViNext v13.0 VHSR hyper-space router: HDC-2048 routing over all 37 MCP tools - given a natural-language query, returns the Top-3 most similar tools (deferred loading: small models ship only the routed schemas, cutting context pollution >90%).',
+    description: 'ViNext v14.2 VHSR dynamic hyper-space router: HDC-2048 routing over all 40 MCP tools with a pre-flight scope gate and an adaptive Top-K window - a confident query returns exactly the Top-3 most similar tools, an ambiguous multi-intent query widens to Top-5 with a confidence_q15 score (deferred loading: small models ship only the routed schemas, cutting context pollution >90%).',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Natural-language task description' },
-        top: { type: 'integer', minimum: 1, maximum: 10, description: 'hits to return (default 3)' },
+        top: { type: 'integer', minimum: 1, maximum: 10, description: 'hits to return (default: 3 confident / 5 ambiguous)' },
+        allowed_scope: { type: 'string', description: 'Scope grant for the pre-flight gate: "readonly", "all", or a comma list drawn from NET,FS_WRITE,CRYPTO,BROWSER,SANDBOX,READONLY (default "all")' },
+        threshold: { type: 'integer', minimum: 1, maximum: 2048, description: 'Optional Hamming confidence threshold override (default 700 of 2048)' },
       },
       required: ['query'],
     },
@@ -900,6 +902,79 @@ export function somaPulseDecodeWire(wire) {
 export function mcpToolsList() { return TOOLS; }
 export function mcpResourcesList() { return RESOURCES; }
 
+/* ---- v14.2 ADAPTIVE SWARM: scope names, adaptive route wrapper ---------
+ * The capability vocabulary matches core/vhsr_router.h bit-for-bit. A
+ * caller passes params._meta.allowed_scope as a list of names, an
+ * integer mask, or "readonly"/"all"; anything unrecognised fails closed
+ * to "readonly" (never widen a grant on a typo). */
+export const VHSR_SCOPE_BITS = {
+  NET: 1 << 0,
+  FS_WRITE: 1 << 1,
+  CRYPTO: 1 << 2,
+  BROWSER: 1 << 3,
+  SANDBOX: 1 << 4,
+  READONLY: 1 << 5,
+};
+export const VHSR_SCOPE_ALL = 0xffffffff;
+
+export function parseAllowedScope(raw) {
+  if (raw === undefined || raw === null || raw === '') return VHSR_SCOPE_ALL;
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw >>> 0;
+  if (Array.isArray(raw) || typeof raw === 'string') {
+    const parts = Array.isArray(raw) ? raw : String(raw).split(/[,\s]+/);
+    let mask = 0;
+    for (const p of parts) {
+      const k = String(p || '').trim().toUpperCase();
+      if (!k) continue;
+      if (k === 'ALL' || k === '*') return VHSR_SCOPE_ALL;
+      if (k === 'READONLY' || k === 'RO') { mask |= VHSR_SCOPE_BITS.READONLY; continue; }
+      if (k in VHSR_SCOPE_BITS) { mask |= VHSR_SCOPE_BITS[k]; continue; }
+      return VHSR_SCOPE_BITS.READONLY;   /* unknown token -> fail closed */
+    }
+    return mask === 0 ? VHSR_SCOPE_BITS.READONLY : mask;
+  }
+  return VHSR_SCOPE_BITS.READONLY;
+}
+
+/* Route with the adaptive C router (v14.2). Returns the parsed window
+ * plus the raw key=value output so callers can report scan_ns honestly. */
+export function vhsrAdaptiveRoute(query, allowedScopeMask = VHSR_SCOPE_ALL,
+                                  threshold = 0) {
+  const v14bin = path.join(BIN_DIR, 'vinext_v14_tool');
+  const v13bin = path.join(BIN_DIR, 'vinext_v13_tool');
+  const bin = fs.existsSync(v14bin) ? v14bin : v13bin;
+  const argv = ['route', String(query ?? '')];
+  if (fs.existsSync(v14bin)) {
+    argv.push(`--scope=0x${(allowedScopeMask >>> 0).toString(16)}`);
+    if (Number(threshold) > 0) argv.push(`--threshold=${Number(threshold)}`);
+  }
+  let out = '';
+  try {
+    out = execFileSync(bin, argv, { encoding: 'utf8', timeout: 10000 });
+  } catch (e) {
+    out = String(e.stdout ?? '');
+  }
+  const routed = [...out.matchAll(/^top(\d+)=(\S+)/gm)].map((m) => m[2]);
+  const hams = [...out.matchAll(/^ham(\d+)=(\d+)/gm)].map((m) => Number(m[2]));
+  const kvNum = (key) => {
+    const m = out.match(new RegExp(`(^|[\\s])${key}=(\\d+)`));
+    return m ? Number(m[2]) : null;
+  };
+  const sm = out.match(/scan_ns=(\d+)/);
+  return {
+    routed,
+    hams,
+    scan_ns: sm ? Number(sm[1]) : null,
+    window: kvNum('window'),
+    widened: kvNum('widened'),
+    confidence_q15: kvNum('confidence_q15'),
+    threshold: kvNum('threshold'),
+    scope_rejected: kvNum('scope_rejected'),
+    adaptive: fs.existsSync(v14bin),
+    raw: out,
+  };
+}
+
 const RESOURCES = [
   { uri: 'genesis://llms.txt', name: 'llms.txt', mimeType: 'text/markdown', file: path.join(ROOT, 'llms.txt') },
   { uri: 'genesis://agent-card.json', name: 'agent-card.json', mimeType: 'application/json', file: path.join(__dirname, 'agent-card.json') },
@@ -951,11 +1026,19 @@ export function callTool(name, args = {}) {
       if (name === 'vinext_world_tree') return execFileSync(v12, ['world-tree'], { encoding: 'utf8', timeout: 15000 }).trim();
       if (name === 'vinext_causal_weaver') return execFileSync(v12, ['causal-weaver'], { encoding: 'utf8', timeout: 15000 }).trim();
       if (name === 'vinext_route') {
-        /* v14.0: route over the 40-tool registry when the v14 tool is
-         * built; fall back to the byte-identical v13 37-tool surface. */
+        /* v14.2: adaptive route over the 40-tool registry (Top-3 when
+         * confident, Top-5 when ambiguous) honouring args.allowed_scope
+         * as the pre-flight scope gate; falls back to the byte-identical
+         * v13 37-tool surface when the v14 tool is not built. */
         const v14 = path.join(BIN_DIR, 'vinext_v14_tool');
-        const router = fs.existsSync(v14) ? v14 : v13;
-        return execFileSync(router, ['route', String(args.query ?? '')], { encoding: 'utf8', timeout: 15000 }).trim();
+        const scopeMask = parseAllowedScope(args.allowed_scope);
+        if (fs.existsSync(v14)) {
+          const argv = ['route', String(args.query ?? ''),
+                        `--scope=0x${(scopeMask >>> 0).toString(16)}`];
+          if (Number(args.threshold) > 0) argv.push(`--threshold=${Number(args.threshold)}`);
+          return execFileSync(v14, argv, { encoding: 'utf8', timeout: 15000 }).trim();
+        }
+        return execFileSync(v13, ['route', String(args.query ?? '')], { encoding: 'utf8', timeout: 15000 }).trim();
       }
       if (name === 'vinext_code_mode') {
         if (args.file) return execFileSync(v13, ['code-exec', safeRepoFile(String(args.file))], { encoding: 'utf8', timeout: 30000 }).trim();
@@ -1356,12 +1439,12 @@ function handle(msg) {
         result: {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: 'infinite-genesis-mcp', version: '14.0.0' },
-          instructions: 'ViNext v14.0 OMEGA SOVEREIGN. Stable prefix (tools, resources, instructions) is cache-pinned; request params._meta.toon=true for TOON-encoded list payloads; tool results carry structuredContent plus _meta["vinext/ui"] app hints (ui://vinext/...).',
+          serverInfo: { name: 'infinite-genesis-mcp', version: '14.2.0' },
+          instructions: 'ViNext v14.2 ADAPTIVE SWARM & DYNAMIC VHSR. Stable prefix (tools, resources, instructions) is cache-pinned; request params._meta.toon=true for TOON-encoded list payloads; tool results carry structuredContent plus _meta["vinext/ui"] app hints (ui://vinext/...).',
           _meta: { cacheControl: { type: 'persistent' },
-                   vhsr: { default_mode: 'deferred-top3', route_tool: 'vinext_route',
-                           tools_total: TOOLS.length,
-                           list_param: 'params._meta.vhsr_query returns only the routed Top-3 schemas' },
+                   vhsr: { default_mode: 'adaptive-top3-top5', route_tool: 'vinext_route',
+                           tools_total: TOOLS.length, scope_gate: true,
+                           list_param: 'params._meta.vhsr_query returns the routed schemas (Top-3 confident, Top-5 ambiguous); params._meta.allowed_scope applies the pre-flight scope gate' },
                    v14: { secret_shield: 'structuredContent gate (C2) + hlm_dag tier gate (C1)',
                           approval_gate: 'vinext_approve_action open/verify/cancel, TTL 300s, watchdog 60s',
                           zero_drain_idle: 'auto flush + 0 scheduled work when idle >60s' } },
@@ -1373,7 +1456,7 @@ function handle(msg) {
       return send({
         jsonrpc: '2.0', id,
         result: {
-          serverInfo: { name: 'infinite-genesis-mcp', version: '14.0.0' },
+          serverInfo: { name: 'infinite-genesis-mcp', version: '14.2.0' },
           protocolVersion: '2024-11-05',
           discoverVersion: '2026-07-28',
           capabilities: { tools: {}, resources: {} },
@@ -1393,32 +1476,36 @@ function handle(msg) {
     }
     if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
     if (method === 'tools/list') {
-      /* VHSR deferred loading (v13.0): params._meta.vhsr_query="<task>"
-       * returns only the HDC-routed Top-3 tool schemas so small models
-       * avoid shipping all 37 schemas into context. Default (no param)
-       * keeps the pinned full list byte-stable for existing clients. */
+      /* VHSR deferred loading (v13.0, adaptive from v14.2):
+       *   params._meta.vhsr_query="<task>"        -> routed schemas only
+       *   params._meta.allowed_scope="readonly"   -> pre-flight scope gate
+       * An ambiguous query widens to Top-5 so a target at rank 4-5 is
+       * never missed; a confident query stays at Top-3. Default (no
+       * param) keeps the pinned full list byte-stable for existing
+       * clients. */
       if (params?._meta?.vhsr_query) {
         const query = String(params._meta.vhsr_query);
-        let routed = [];
-        let scanNs = null;
-        try {
-          /* v14.0 routes over the 40-tool registry (vinext_v14_tool) when
-           * built; falls back to the byte-identical v13 37-tool surface. */
-          const v14bin = path.join(BIN_DIR, 'vinext_v14_tool');
-          const v13bin = path.join(BIN_DIR, 'vinext_v13_tool');
-          const bin = fs.existsSync(v14bin) ? v14bin : v13bin;
-          const out = execFileSync(bin,
-            ['route', query], { encoding: 'utf8', timeout: 10000 });
-          routed = [...out.matchAll(/^top\d+=(\S+)/gm)].map((m) => m[1]);
-          const sm = out.match(/scan_ns=(\d+)/);
-          if (sm) scanNs = Number(sm[1]);
-        } catch { routed = []; }
+        const scopeMask = parseAllowedScope(params._meta.allowed_scope);
+        const routedInfo = vhsrAdaptiveRoute(query, scopeMask,
+          Number(params._meta.vhsr_threshold || 0));
+        const routed = routedInfo.routed;
         const byName = new Map(TOOLS.map((t) => [t.name, t]));
         const tools = routed.map((n) => byName.get(n)).filter(Boolean);
         return send({ jsonrpc: '2.0', id, result: {
           tools,
-          _meta: { vhsr: { query, mode: 'deferred-top3', tools_total: TOOLS.length,
-                           scan_ns: scanNs, routed } },
+          _meta: { vhsr: {
+            query,
+            mode: routedInfo.widened ? 'deferred-top5' : 'deferred-top3',
+            tools_total: TOOLS.length,
+            routed,
+            window: routedInfo.window,
+            widened: routedInfo.widened === 1,
+            confidence_q15: routedInfo.confidence_q15,
+            threshold: routedInfo.threshold,
+            scan_ns: routedInfo.scan_ns,
+            allowed_scope: `0x${(scopeMask >>> 0).toString(16)}`,
+            scope_rejected: routedInfo.scope_rejected,
+          } },
         } });
       }
       const result = {
