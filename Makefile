@@ -6,6 +6,7 @@ BUILD   := build
 CORE_LIB := core/cache_blake3.c core/egraph.c core/smt.c core/diff_dataflow.c core/type_effects.c
 # v10.1 GENESIS-COSMOS test link set
 V101_SRC := core/genesis_cosmos.c core/factions.c core/hlm_dag.c core/scratch_arena.c core/proof_dag.c core/tokcom.c \
+            security/secret_shield.c \
             core/evopath.c core/omni_narrative.c core/domain_functor.c core/omni_num.c \
             core/egraph.c core/smt.c core/dgm_archive.c ai_train/omni_lexicon.c \
             ai_train/hdc.c ai_train/hdc_memory.c ai_train/hdc_snapshot.c \
@@ -94,6 +95,14 @@ V13_SRC := core/vhsr_router.c security/file_guard.c security/chrono_sandbox.c \
            ai_train/hdc_memory.c ai_train/hdc.c ai_train/hdc_snapshot.c \
            security/mfotl_media.c core/scratch_arena.c $(V12_SRC)
 
+# v14.0 OMEGA SOVEREIGN: secret shield (C1/C2 gate core), approval gate,
+# browser actuator on top of the full v13 surface.
+V14_SRC := core/vhsr_router.c security/secret_shield.c core/approval_gate.c \
+           targets/browser_actuator.c security/chrono_sandbox.c \
+           security/heracles.c core/smocq_cov.c core/egraph.c core/omni_num.c \
+           ai_train/hdc_memory.c ai_train/hdc.c ai_train/hdc_snapshot.c \
+           security/mfotl_media.c core/scratch_arena.c $(V12_SRC)
+
 .PHONY: all os-images bootstrap test asan evolve pack ui portal mcp clean qdice-wasm
 
 all: $(BUILD)/genesis_stage0 $(BUILD)/genesis_compiler $(BUILD)/evolve_engine $(BUILD)/genesis_cli \
@@ -103,7 +112,8 @@ all: $(BUILD)/genesis_stage0 $(BUILD)/genesis_compiler $(BUILD)/evolve_engine $(
      $(BUILD)/test_core $(BUILD)/test_compression $(BUILD)/test_grammar $(BUILD)/test_gp \
      $(BUILD)/test_ai $(BUILD)/test_security $(BUILD)/test_targets $(BUILD)/test_v2_stack \
      $(BUILD)/test_phantom_reality $(BUILD)/test_windows_launcher_wav \
-     $(BUILD)/libvinext_voice_sdk.so $(BUILD)/test_voice_sdk $(BUILD)/vinext_v12_tool $(BUILD)/vinext_v13_tool
+     $(BUILD)/libvinext_voice_sdk.so $(BUILD)/test_voice_sdk $(BUILD)/vinext_v12_tool $(BUILD)/vinext_v13_tool \
+     $(BUILD)/vinext_v14_tool
 
 os-images: | $(BUILD)
 	$(MAKE) -s -C core/os_kernel all
@@ -315,11 +325,22 @@ $(BUILD)/vinext_v13_tool: core/vinext_v13_tool.c core/vhsr_router.c core/vhsr_ro
                           security/chrono_sandbox.c security/chrono_sandbox.h $(V13_SRC) | $(BUILD)
 	$(CC) $(CFLAGS) -I. core/vinext_v13_tool.c $(V13_SRC) -lm -o $@
 
+# ---- ViNext v14.0 OMEGA SOVEREIGN ----
+$(BUILD)/vinext_v14_tool: core/vinext_v14_tool.c core/vhsr_router.c core/vhsr_router.h \
+                          core/approval_gate.c core/approval_gate.h \
+                          security/secret_shield.c security/secret_shield.h \
+                          targets/browser_actuator.c targets/browser_actuator.h \
+                          core/omni_num.c core/omni_num.h $(V14_SRC) | $(BUILD)
+	$(CC) $(CFLAGS) -I. core/vinext_v14_tool.c $(V14_SRC) -lm -o $@
+
+$(BUILD)/test_v14_core: tests/test_v14_core.c $(V14_SRC) | $(BUILD)
+	$(CC) $(CFLAGS) -I. tests/test_v14_core.c $(V14_SRC) -lm -o $@
+
 qdice-wasm: dist/vinext_qdice.wasm dist/vinext_qdice.h
 	@test $$(wc -c < dist/vinext_qdice.wasm) -lt 30720 || { echo "qdice wasm exceeds 30 KB budget"; exit 1; }
 	@echo "[qdice-wasm] dist/vinext_qdice.wasm ($$(wc -c < dist/vinext_qdice.wasm) B, 0 imports) + dist/vinext_qdice.h ready"
 
-test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemetry $(BUILD)/omni_lex $(BUILD)/offline_delta $(BUILD)/vinext_omni_capsule $(BUILD)/dist/vinext-omni-capsule.com $(BUILD)/test_v11_core $(BUILD)/test_v11_voice
+test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemetry $(BUILD)/omni_lex $(BUILD)/offline_delta $(BUILD)/vinext_omni_capsule $(BUILD)/dist/vinext-omni-capsule.com $(BUILD)/test_v11_core $(BUILD)/test_v11_voice $(BUILD)/test_v14_core
 	bash tests/test_android_signing_policy.sh
 	./$(BUILD)/test_hil_telemetry
 	$(CC) $(CFLAGS) tests/test_aeon_conformance.c -o $(BUILD)/test_aeon_conformance
@@ -424,7 +445,7 @@ test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemet
 	node tests/test_v101_suite.mjs
 	node tests/test_v103_suite.mjs
 	node tests/test_v104_suite.mjs
-	$(CC) $(CFLAGS) tests/test_v105_hlm.c core/hlm_dag.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/hdc_snapshot.c security/pq_sig.c security/sha3.c core/scratch_arena.c -lm -o $(BUILD)/test_v105_hlm
+	$(CC) $(CFLAGS) tests/test_v105_hlm.c core/hlm_dag.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/hdc_snapshot.c security/pq_sig.c security/sha3.c security/secret_shield.c core/scratch_arena.c -lm -o $(BUILD)/test_v105_hlm
 	./$(BUILD)/test_v105_hlm
 	node tests/test_v105_suite.mjs
 	./$(BUILD)/test_voice_sdk
@@ -441,8 +462,12 @@ test: all $(BUILD)/soph_host $(BUILD)/test_evla_resume $(BUILD)/test_hil_telemet
 	./$(BUILD)/test_v13_core
 	./$(BUILD)/vinext_v13_tool selftest
 	node tests/test_v13_suite.mjs $(BUILD)/vinext_v13_tool
+	./$(BUILD)/test_v14_core
+	./$(BUILD)/vinext_v14_tool selftest
+	./$(BUILD)/vinext_v14_tool approve-loop
+	node tests/test_v14_suite.mjs $(BUILD)/vinext_v14_tool
 	@echo "========================================"
-	@echo "ALL 9 DIRECTORIES + v4.0 + v5.0 + v6.0 + v8.0 + v11.0 + v12.0 + v13.0 OMEGA-AEGIS: PASS"
+	@echo "ALL 9 DIRECTORIES + v4.0 + v5.0 + v6.0 + v8.0 + v11.0 + v12.0 + v13.0 + v14.0 OMEGA-SOVEREIGN: PASS"
 	@echo "========================================"
 
 asan: | $(BUILD)
@@ -486,7 +511,7 @@ asan: | $(BUILD)
 	$(CC) $(ASAN) -pthread $(PG_SRC) -lm -o $(BUILD)/pg_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/pg_asan selftest --opt-in
 	UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 node tests/test_dynamic_receipt.mjs $(BUILD)/ev_asan $(BUILD)/pg_asan
 	UBSAN_OPTIONS=halt_on_error=1 node tests/test_aeon_mspd.mjs $(BUILD)/ev_asan
-	$(CC) $(ASAN) tests/test_v105_hlm.c core/hlm_dag.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/hdc_snapshot.c security/pq_sig.c security/sha3.c core/scratch_arena.c -lm -o $(BUILD)/test_v105_hlm_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v105_hlm_asan
+	$(CC) $(ASAN) tests/test_v105_hlm.c core/hlm_dag.c ai_train/hdc.c ai_train/hdc_memory.c ai_train/hdc_snapshot.c security/pq_sig.c security/sha3.c security/secret_shield.c core/scratch_arena.c -lm -o $(BUILD)/test_v105_hlm_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v105_hlm_asan
 	$(CC) $(ASAN) tests/test_v101_core.c $(V101_SRC) -lm -o $(BUILD)/test_v101_core_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v101_core_asan
 	$(CC) $(ASAN) tests/test_v103_omega.c $(V101_SRC) -lm -o $(BUILD)/test_v103_omega_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v103_omega_asan
 	$(CC) $(ASAN) tests/test_v104_factions.c $(V101_SRC) -lm -o $(BUILD)/test_v104_factions_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v104_factions_asan
@@ -500,6 +525,7 @@ asan: | $(BUILD)
 	$(CC) $(ASAN) -I. tests/test_v11_voice.c $(V11_VOICE_SRC) -o $(BUILD)/test_v11_voice_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v11_voice_asan
 	$(CC) $(ASAN) -I. tests/test_v12_core.c $(V12_SRC) -lm -o $(BUILD)/test_v12_core_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v12_core_asan
 	$(CC) $(ASAN) -I. tests/test_v13_core.c $(V13_SRC) -lm -o $(BUILD)/test_v13_core_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v13_core_asan
+	$(CC) $(ASAN) -I. tests/test_v14_core.c $(V14_SRC) -lm -o $(BUILD)/test_v14_core_asan && UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ./$(BUILD)/test_v14_core_asan
 	@echo "ALL ASAN/UBSAN CHECKS PASS"
 
 pack: $(BUILD)/vinext_pack $(BUILD)/vinext_assistant

@@ -248,6 +248,27 @@ uint32_t vhsr_build_default(vhsr_registry_t *reg) {
     return reg->n_tools;
 }
 
+/* v14.0 registry: the 37 tools above + the three OMEGA SOVEREIGN
+ * tools (secret shield, approval gate, browser actuator) = 40. The
+ * v13 surface (37) stays untouched for byte-stable v13 pins. */
+uint32_t vhsr_build_default_v14(vhsr_registry_t *reg) {
+    static const char *const names[] = {
+        "vinext_secret_redact",
+        "vinext_approve_action",
+        "vinext_browser_act",
+    };
+    static const char *const kw[] = {
+        "secret redact pii shield api key bearer token mask wire safe",
+        "approve action human gate pending challenge verhoeff nonce rollback money msg exec shell",
+        "browser act dom set of mark toon compress prompt injection firewall hidden isolate",
+    };
+    if (!reg) return 0;
+    (void)vhsr_build_default(reg);
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        (void)vhsr_register(reg, names[i], kw[i]);
+    return reg->n_tools;
+}
+
 /* ------------------------------------------------------------- code mode - */
 
 /* Built-in world law for code-mode programs (multiverse-law DSL). */

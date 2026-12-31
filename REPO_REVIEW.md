@@ -2,6 +2,37 @@
 
 **Phạm vi:** `BachDaThan/ViNext`, mã nguồn tại `7e7bfd9` (merge PR #27). Báo cáo này tổng hợp đọc mã nguồn có chọn lọc, cấu hình CI và các lượt kiểm chứng đã thực hiện. Không phải audit đầy đủ mọi dòng, kiểm định mật mã độc lập, benchmark từ phòng thí nghiệm, hay xác nhận mọi đích phần cứng. Không chấm điểm tối đa cho tính năng chưa chạy thật.
 
+## Phụ lục cập nhật 2026-12-30 — v14.0 OMEGA SOVEREIGN (branch `arena/44e67537-vinext`)
+
+Đánh giá lại trên branch làm việc v14.0 (base `main` @ `de22000`). Ba trụ cột mới
+(`security/secret_shield.{h,c}`, `core/approval_gate.{h,c}`,
+`targets/browser_actuator.{h,c}`) đã được **đọc mã và chạy thật** trong sandbox
+Arena, khác với các tuyên bố chưa nghiệm thu nêu trên:
+
+- **Bằng chứng có thể tái lập:** `make test` toàn cây PASS (gồm `V14-CORE 101/0`
+  với 4 ca Black-Swan: key API nửa vắt, replay nonce sau commit, trang 100
+  prompt-injection ẩn, tràn buffer tĩnh), `make asan` PASS (toàn cây, gồm
+  `test_v14_core_asan`), `make bootstrap` PASS (Stage1==2==3 SHA-256, compiler
+  119.456 B ≤150 KB, PT_LOAD 1.034.976 B ≤1,2 MB), conformal gate PASS
+  (n=2442, hard=0, crc_ub=0,000409, cp_ub=0,001884).
+- **Cross-language thật:** mirror JS `security/secret_shield.mjs` đối chiếu
+  byte-đồng nhất với lõi C trên 22 dòng corpus đối kháng trong
+  `tests/test_v14_suite.mjs` — giảm rủi ro "hai Implementation không đồng nhất"
+  vốn là điểm yếu của các bản trước.
+- **Tuyên bố đo được, tách bạch:** squeeze DOM 91,1% chỉ áp cho snapshot UI
+  nhiều attribute (trang prose nặng 58,3% — ghi nguyên trạng); throughput
+  shield ≈21,5 MB/s đo trên buffer 65.286 B; route scan v14 2.045–2.673 ns
+  (không gộp tuyên bố <1 µs của bảng v13). `qemu-user` trong sandbox:
+  `skipped_unavailable`, không tính pass.
+- **Khoảng trống còn lại (không đổi so với review gốc):** chưa có run CI thực
+  trên branch này (số CI để trống trong `OMEGA_V14_AUDIT.md` mục 4 cho đến khi
+  Genesis Guardian chạy), chưa có kiểm định mật mã độc lập cho SLH-DSA re-sign,
+  và approval gate vẫn là biện pháp phần mềm — không thay thế authn/authz của
+  hệ thống bên ngoài.
+- **Điểm số không tự động thay đổi** vì bảng điểm gốc phản ánh repo tại
+  `7e7bfd9`; các bằng chứng v14 nằm trong phụ lục này để người quyết định
+  đối chiếu trực tiếp.
+
 ## Tóm tắt cho người quyết định
 
 ViNext có một **lõi compiler tự host có thể tái lập** và một tầng thử nghiệm tiến hóa rộng, từ tổng hợp chương trình, biên lai ký sau lượng tử, đến mô phỏng phần cứng. Điểm khác biệt đáng đánh giá nhất không phải số lượng tính năng: đó là khả năng kiểm tra bootstrap byte-for-byte và áp dụng oracle thực thi cho các chương trình sinh ra. Điểm yếu chính là khoảng cách giữa **tính năng có triển khai**, **tính năng qua test trong môi trường kiểm soát** và **tính năng được vận hành, nâng cấp, đo độ tin cậy trên thiết bị thật**.

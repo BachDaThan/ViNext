@@ -1,6 +1,6 @@
 ---
 name: vinext-omni
-description: Host entry point for ViNext v9.0 OMNI-SYNTHESIS (NUM-3 codec, OMNI-LEXICON, SOMA-PULSE). Loads the canonical skill at .agents/skills/vinext-omni/SKILL.md.
+description: Host entry for ViNext v14.0 OMEGA (NUM-3, Secret Shield, HITL gate, browser firewall). Loads the canonical skill at .agents/skills/vinext-omni/SKILL.md.
 ---
 
 # Vinext Omni — host entry

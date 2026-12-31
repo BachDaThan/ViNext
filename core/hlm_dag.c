@@ -6,6 +6,7 @@
 #include "hlm_dag.h"
 
 #include "../security/security.h"
+#include "../security/secret_shield.h"
 #include "../ai_train/ai_train.h"
 #include "../ai_train/hdc_memory.h"
 
@@ -53,6 +54,17 @@ static const uint16_t HLM_CUM[257] = {
 #define HLM_TRANSIENT_MAX (HLM_SLOT + HLM_LZ_BUF + HLM_LZ_HASH * 2u)
 _Static_assert(sizeof(hlm_state_t) + HLM_TRANSIENT_MAX <= HLM_STATE_BUDGET,
                "HLM-DAG working set must fit8,192 B");
+
+/* v14.0 Secret Shield choke point C1: events whose redacted form fits
+ * the shield staging buffer are ingested REDACTED (never store a raw
+ * secret in any tier); the staging buffer only exists on the rare
+ * redaction path and stays inside the same 8,192 B budget. */
+#define HLM_SS_STAGE \
+    (HLM_STATE_BUDGET - (uint32_t)(sizeof(hlm_state_t) + HLM_TRANSIENT_MAX) - 8u)
+_Static_assert(HLM_SS_STAGE >= 200 && HLM_SS_STAGE <= HLM_EVENT_MAX,
+               "shield staging must fit the spare transient budget");
+_Static_assert(sizeof(hlm_state_t) + HLM_TRANSIENT_MAX + HLM_SS_STAGE <=
+               HLM_STATE_BUDGET, "redaction path keeps the 8,192 B budget");
 
 /* ------------------------------------------------------------- crc ----- */
 /* Streaming CRC32-IEEE, compatible with crc32_ieee() (init FFFFFFFF,
@@ -591,6 +603,23 @@ int hlm_ingest(hlm_state_t *h, const char *text, size_t len,
     if (!h || !text || !h->fp || len == 0 || len > HLM_EVENT_MAX) return -1;
     if (h->n_events >= HLM_MAX_EVENTS) return -1;
     uint32_t page = h->n_events;
+
+    /* ---- v14.0 choke point C1: secret/PII shield ------------------ */
+    /* Count-only pass first (no staging): the clean path (no secrets)
+     * costs nothing extra and never touches the shield budget. The
+     * staging buffer only fills on the rare redaction path. */
+    char clean[HLM_SS_STAGE];
+    ss_report_t ss_probe_rep;
+    if (ss_scan(text, len, NULL, 0, &ss_probe_rep) != SS_OK) return -1;
+    if (ss_probe_rep.redactions > 0) {
+        ss_report_t ss_rep;
+        int ss_rc = ss_scan(text, len, clean, sizeof clean, &ss_rep);
+        hlm_peak(h, HLM_TRANSIENT_MAX + (uint32_t)sizeof clean);
+        if (ss_rc != SS_OK || ss_rep.truncated)
+            return -2;   /* fail-closed: never store half-redacted text */
+        text = clean;
+        len = ss_rep.out_bytes;
+    }
 
     /* ---- bi-temporal audit (two axes) ----------------------------- */
     size_t kn = strcspn(text, " ");

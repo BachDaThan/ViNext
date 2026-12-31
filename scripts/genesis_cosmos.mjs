@@ -46,6 +46,7 @@ function buildArena() {
     'core/society.c', 'core/seed_atlas.c', 'core/ast_opt.c',
     'core/factions.c', 'core/proof_dag.c',
     'core/hlm_dag.c',
+    'security/secret_shield.c',
   ];
   const stale = !fs.existsSync(BIN) ||
     src.some((f) => fs.statSync(path.join(ROOT, f)).mtimeMs >

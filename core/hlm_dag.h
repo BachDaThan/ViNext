@@ -141,7 +141,12 @@ int  hlm_init(hlm_state_t *h, const char *base_prefix, uint32_t corpus_on);
 int  hlm_set_constitution(hlm_state_t *h, const char *const *laws,
                           size_t n_laws);
 /* Ingest one event: verbatim copy to hot ring, cold record to store,
- * warm accumulators, bi-temporal audit, verbose line when corpus_on. */
+ * warm accumulators, bi-temporal audit, verbose line when corpus_on.
+ * v14.0: the event passes the Secret Shield first — secret/PII spans
+ * are redacted in-flight (choke point C1), NUM-3 / SOMA-PULSE / GWP1
+ * wires stay byte-identical; events whose REDACTED form does not fit
+ * the shield staging budget are rejected with -2 (fail-closed: the
+ * cold store never stores a half-redacted secret). */
 int  hlm_ingest(hlm_state_t *h, const char *text, size_t len,
                 uint64_t t_event, uint64_t t_ingest, uint8_t tag);
 /* Close the trailing partial warm group. */

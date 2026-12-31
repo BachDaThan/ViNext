@@ -11,6 +11,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { estimateBpeTokens, verifyIsomorphic, viToWire, wireToVi } from '../grammar/vwire.mjs';
+import { ssScan, ssProbe } from '../security/secret_shield.mjs';
 import { computeFitnessWeights, loadTelemetry, recordUtilityEvent } from '../scripts/meta_objective.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -362,6 +363,119 @@ export function historyRecord(text) {
   while (HISTORY.length > HISTORY_LIMIT) HISTORY.shift();
 }
 
+// ---------------------------------------------------------------------------
+// ViNext v14.0 OMEGA SOVEREIGN — approval-gate store (host-side) + Zero-Drain
+// Idle Mode. The human challenge NEVER exposes its nonce/seed to the agent:
+// the 6-digit Verhoeff code lives only in this process's memory until it is
+// consumed, expires (300 s) or trips the stall watchdog. Wrong code x3 or a
+// canceled gate auto-rolls back (GATE_ROLLED_BACK) — mirroring the C core in
+// core/approval_gate.{h,c}, cross-checked by tests/test_v14_suite.mjs.
+// ---------------------------------------------------------------------------
+const AG_TTL_MS = 300000;
+const AG_MAX_ATTEMPTS = 3;
+const AG_WATCHDOG_MS = 60000;
+const PENDING_GATES = new Map();
+let AG_SEQ = 0;
+
+export function agOpenGate(tool, args, now = Date.now()) {
+  AG_SEQ++;
+  const id = `gate-${AG_SEQ}`;
+  const nonce = crypto.randomBytes(32);
+  const five = [];
+  for (let d = 0; d < 5; d++) {
+    const w = nonce.readUInt32BE(d * 4);
+    five.push(String(Math.floor((w * 10) / 4294967296)));
+  }
+  const chk = verhoeffCompute(five.map(Number));
+  const challenge = five.join('') + String(chk);
+  PENDING_GATES.set(id, {
+    id, tool, args: String(args ?? ''), challenge, attempts: 0,
+    opened: now, lastPoll: now,
+  });
+  return { gate_id: id, status: 'GATE_PENDING_APPROVAL', challenge,
+           ttl_s: AG_TTL_MS / 1000, class: sensitiveClass(tool) };
+}
+
+export function agVerifyGate(id, code, now = Date.now()) {
+  const g = PENDING_GATES.get(id);
+  if (!g) return { status: 'GATE_CLOSED', ok: false };
+  if (now < g.opened || now - g.opened > AG_TTL_MS) {
+    PENDING_GATES.delete(id);
+    return { status: 'GATE_ROLLED_BACK', ok: false, reason: 'expired' };
+  }
+  if (now - g.lastPoll > AG_WATCHDOG_MS) {
+    PENDING_GATES.delete(id);
+    return { status: 'GATE_ROLLED_BACK', ok: false, reason: 'watchdog' };
+  }
+  if (String(code) === g.challenge && verhoeffValidate(String(code))) {
+    PENDING_GATES.delete(id);          // one-time: replay gets GATE_CLOSED
+    const proof = crypto.createHash('sha256')
+      .update(g.challenge + g.tool).digest('hex');
+    return { status: 'GATE_COMMITTED', ok: true, proof_sha256: proof };
+  }
+  g.attempts++;
+  if (g.attempts >= AG_MAX_ATTEMPTS) {
+    PENDING_GATES.delete(id);
+    return { status: 'GATE_ROLLED_BACK', ok: false, reason: 'max_attempts' };
+  }
+  return { status: 'GATE_PENDING_APPROVAL', ok: false,
+           attempts_left: AG_MAX_ATTEMPTS - g.attempts };
+}
+
+export function agCancelGate(id) {
+  const g = PENDING_GATES.get(id);
+  if (!g) return { status: 'GATE_CLOSED', ok: true };
+  PENDING_GATES.delete(id);
+  return { status: 'GATE_ROLLED_BACK', ok: true, reason: 'canceled' };
+}
+
+function sensitiveClass(tool) {
+  if (!tool) return 'NONE';
+  if (tool.startsWith('money_')) return 'MONEY';
+  if (tool.startsWith('msg_')) return 'MSG';
+  if (tool.startsWith('exec_shell')) return 'EXEC_SHELL';
+  if (tool.startsWith('browser_auth')) return 'BROWSER_AUTH';
+  if (tool === 'file_write_outside_sandbox') return 'FILE_OUT';
+  return 'NONE';
+}
+
+// ---- Zero-Drain Idle Mode (v14.0): >60 s with no request -> flush the
+// session state to build/v14_idle_flush.json and drop to 0 scheduled work;
+// the next request re-arms the tick. Honest counters, no fake CPU claims.
+export const v14Idle = {
+  lastActivity: Date.now(), idle: false, flushCount: 0,
+  startedAt: Date.now(), idle_since: 0,
+};
+export function v14OnActivity(now = Date.now()) {
+  v14Idle.lastActivity = now;
+  if (v14Idle.idle) { v14Idle.idle = false; v14Idle.idle_since = 0; }
+}
+export function v14IdleTick(now = Date.now()) {
+  if (v14Idle.idle) return { flushed: false, idle: true };
+  if (now - v14Idle.lastActivity > 60000) {
+    v14Idle.idle = true;
+    v14Idle.idle_since = now;
+    v14Idle.flushCount++;
+    const payload = {
+      flush_seq: v14Idle.flushCount,
+      idle_since_utc: new Date(now).toISOString(),
+      history_len: HISTORY.length,
+      pending_gates: PENDING_GATES.size,
+      history_prefix_digest: crypto.createHash('sha256')
+        .update(HISTORY.map((h) => h.text).join('\n')).digest('hex'),
+    };
+    try {
+      fs.mkdirSync(BIN_DIR, { recursive: true });
+      fs.writeFileSync(path.join(BIN_DIR, 'v14_idle_flush.json'),
+        JSON.stringify(payload, null, 2) + '\n');
+    } catch { /* build/ may be read-only: counters stay in memory */ }
+    return { flushed: true, idle: true, flush_seq: v14Idle.flushCount };
+  }
+  return { flushed: false, idle: false };
+}
+const V14_IDLE_TIMER = setInterval(() => v14IdleTick(), 30000);
+if (V14_IDLE_TIMER.unref) V14_IDLE_TIMER.unref();
+
 const TOOLS = [
   {
     name: 'compile_vinext',
@@ -704,6 +818,47 @@ const TOOLS = [
     },
     _meta: { defer_loading: true },
   },
+  {
+    name: 'vinext_secret_redact',
+    description: 'ViNext v14.0 Secret Shield & PII Guard: one-pass 0-malloc C11 state machine that rewrites secrets in-flight ([REDACTED:OPENAI|GITHUB|GITHUB_PAT|HF|GOOGLE|BEARER|KEYVAL|IPV4_INTERNAL|UNIX_PATH|WIN_PATH]) with word boundaries, high-entropy keyword adjacency, strict internal-IPv4 classes; NUM-3 / SOMA-PULSE wires stay byte-identical, GWP1 frames pass report-only; SLH-DSA redaction receipt; fail-closed on over-cap.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'Text to scan and redact' },
+        seed48: { type: 'string', description: 'Optional 96-hex receipt signing seed' },
+      },
+      required: ['text'],
+    },
+    _meta: { defer_loading: true },
+  },
+  {
+    name: 'vinext_approve_action',
+    description: 'ViNext v14.0 Interactive Human-in-the-Loop Approval Gate: GATE_PENDING_APPROVAL for money_*/msg_*/file_write_outside_sandbox/browser_auth_action/exec_shell - 6-digit Verhoeff challenge bound to a SHA3-256 nonce, one-time, 300 s TTL, 60 s stall watchdog, wrong-code x3 or cancel auto-rolls the chrono-sandbox CoW snapshot back (GATE_ROLLED_BACK). The challenge never exposes its nonce to the caller.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['open', 'verify', 'cancel', 'status'] },
+        tool: { type: 'string', description: 'Sensitive tool name (mode=open)' },
+        args: { type: 'string', description: 'Argument summary (mode=open)' },
+        gate_id: { type: 'string', description: 'gate id from mode=open' },
+        code: { type: 'string', description: '6-digit human challenge code (mode=verify)' },
+      },
+      required: ['mode'],
+    },
+    _meta: { defer_loading: true },
+  },
+  {
+    name: 'vinext_browser_act',
+    description: 'ViNext v14.0 Safe Browser & WebMCP Actuator: Set-of-Mark + TOON DOM compression (>75% squeeze on realistic pages) fused with the DOM Prompt-Injection Firewall - display:none / visibility:hidden / hidden attr / font-size:0 / opacity:0 / same-color text and meta overrides are isolated ([ISOLATED:HIDDEN:<reason>], never emitted); directive phrases in visible text flag SUSPICIOUS, inside hidden channels HOSTILE.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Repo-relative HTML snapshot file' },
+        html: { type: 'string', description: 'Inline HTML snapshot (alternative to path)' },
+      },
+    },
+    _meta: { defer_loading: true },
+  },
 ];
 
 export function somaPulseEncode(args) {
@@ -796,7 +951,11 @@ export function callTool(name, args = {}) {
       if (name === 'vinext_world_tree') return execFileSync(v12, ['world-tree'], { encoding: 'utf8', timeout: 15000 }).trim();
       if (name === 'vinext_causal_weaver') return execFileSync(v12, ['causal-weaver'], { encoding: 'utf8', timeout: 15000 }).trim();
       if (name === 'vinext_route') {
-        return execFileSync(v13, ['route', String(args.query ?? '')], { encoding: 'utf8', timeout: 15000 }).trim();
+        /* v14.0: route over the 40-tool registry when the v14 tool is
+         * built; fall back to the byte-identical v13 37-tool surface. */
+        const v14 = path.join(BIN_DIR, 'vinext_v14_tool');
+        const router = fs.existsSync(v14) ? v14 : v13;
+        return execFileSync(router, ['route', String(args.query ?? '')], { encoding: 'utf8', timeout: 15000 }).trim();
       }
       if (name === 'vinext_code_mode') {
         if (args.file) return execFileSync(v13, ['code-exec', safeRepoFile(String(args.file))], { encoding: 'utf8', timeout: 30000 }).trim();
@@ -820,6 +979,62 @@ export function callTool(name, args = {}) {
     }
   }
   if (name === 'vinext_export_gbnf') return fs.readFileSync(path.join(ROOT, 'grammar', 'vinext.gbnf'), 'utf8');
+
+  // ---- ViNext v14.0 OMEGA SOVEREIGN tools ------------------------------
+  if (name === 'vinext_secret_redact') {
+    const v14 = path.join(BIN_DIR, 'vinext_v14_tool');
+    const text = String(args.text ?? '');
+    const argv = [v14, 'redact', '-'];
+    if (args.seed48) argv.push('--seed48', String(args.seed48));
+    try {
+      return execFileSync(argv[0], argv.slice(1), { encoding: 'utf8',
+        timeout: 30000, input: text }).trim();
+    } catch (e) {
+      return JSON.stringify({ ok: false, tool: name,
+        error: String(e.stderr ?? e.message ?? e).trim() });
+    }
+  }
+  if (name === 'vinext_approve_action') {
+    const mode = String(args.mode || 'status');
+    const now = Date.now();
+    if (mode === 'open') {
+      const tool = String(args.tool ?? '');
+      if (sensitiveClass(tool) === 'NONE') {
+        return JSON.stringify({ ok: true, gate: 'GATE_CLOSED',
+          note: 'not a sensitive operation (money_*/msg_*/file_write_outside_sandbox/browser_auth_action/exec_shell)' });
+      }
+      const opened = agOpenGate(tool, String(args.args ?? ''), now);
+      return JSON.stringify({ ok: true, ...opened });
+    }
+    if (mode === 'verify') {
+      const id = String(args.gate_id ?? '');
+      if (!PENDING_GATES.has(id)) {
+        return JSON.stringify({ ok: false, gate: 'GATE_CLOSED',
+          note: 'unknown or already-consumed gate id (replay detected when a committed code is re-presented)' });
+      }
+      const res = agVerifyGate(id, String(args.code ?? ''), now);
+      return JSON.stringify({ ok: res.ok, ...res });
+    }
+    if (mode === 'cancel') {
+      return JSON.stringify({ ok: true, ...agCancelGate(String(args.gate_id ?? '')) });
+    }
+    return JSON.stringify({ ok: true, pending_gates: [...PENDING_GATES.keys()],
+      ttl_s: AG_TTL_MS / 1000, max_attempts: AG_MAX_ATTEMPTS });
+  }
+  if (name === 'vinext_browser_act') {
+    const v14 = path.join(BIN_DIR, 'vinext_v14_tool');
+    try {
+      if (args.path !== undefined) {
+        return execFileSync(v14, ['browser-act', safeRepoFile(String(args.path))],
+          { encoding: 'utf8', timeout: 30000 }).trim();
+      }
+      return execFileSync(v14, ['browser-act', '-'], { encoding: 'utf8',
+        timeout: 30000, input: String(args.html ?? '') }).trim();
+    } catch (e) {
+      return JSON.stringify({ ok: false, tool: name,
+        error: String(e.stderr ?? e.message ?? e).trim() });
+    }
+  }
 
   if (name === 'vinext_ast_slice') {
     const src = args.file ? fs.readFileSync(safeRepoFile(args.file), 'utf8') : String(args.source ?? '');
@@ -1133,6 +1348,7 @@ function send(obj) { process.stdout.write(JSON.stringify(obj) + '\n'); }
 function handle(msg) {
   const { id, method, params } = msg;
   if (method === 'notifications/initialized') return;
+  v14OnActivity();
   try {
     if (method === 'initialize') {
       return send({
@@ -1140,12 +1356,15 @@ function handle(msg) {
         result: {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: 'infinite-genesis-mcp', version: '9.0.0' },
-          instructions: 'ViNext v9.0 OMNI-SYNTHESIS. Stable prefix (tools, resources, instructions) is cache-pinned; request params._meta.toon=true for TOON-encoded list payloads; tool results carry structuredContent plus _meta["vinext/ui"] app hints (ui://vinext/...).',
+          serverInfo: { name: 'infinite-genesis-mcp', version: '14.0.0' },
+          instructions: 'ViNext v14.0 OMEGA SOVEREIGN. Stable prefix (tools, resources, instructions) is cache-pinned; request params._meta.toon=true for TOON-encoded list payloads; tool results carry structuredContent plus _meta["vinext/ui"] app hints (ui://vinext/...).',
           _meta: { cacheControl: { type: 'persistent' },
                    vhsr: { default_mode: 'deferred-top3', route_tool: 'vinext_route',
                            tools_total: TOOLS.length,
-                           list_param: 'params._meta.vhsr_query returns only the routed Top-3 schemas' } },
+                           list_param: 'params._meta.vhsr_query returns only the routed Top-3 schemas' },
+                   v14: { secret_shield: 'structuredContent gate (C2) + hlm_dag tier gate (C1)',
+                          approval_gate: 'vinext_approve_action open/verify/cancel, TTL 300s, watchdog 60s',
+                          zero_drain_idle: 'auto flush + 0 scheduled work when idle >60s' } },
         },
       });
     }
@@ -1154,11 +1373,11 @@ function handle(msg) {
       return send({
         jsonrpc: '2.0', id,
         result: {
-          serverInfo: { name: 'infinite-genesis-mcp', version: '9.0.0' },
+          serverInfo: { name: 'infinite-genesis-mcp', version: '14.0.0' },
           protocolVersion: '2024-11-05',
           discoverVersion: '2026-07-28',
           capabilities: { tools: {}, resources: {} },
-          instructions: 'ViNext v9.0 OMNI-SYNTHESIS bridge (NUM-3 / SOMA-PULSE / OMNI-LEXICON / DEI gates).',
+          instructions: 'ViNext v14.0 OMEGA SOVEREIGN bridge (NUM-3 / SOMA-PULSE / OMNI-LEXICON / Secret-Shield / Approval-Gate / Browser-Actuator).',
           promptCache: {
             pinnedMethods: ['initialize', 'server/discover', 'tools/list', 'resources/list'],
             cacheControl: { type: 'persistent' },
@@ -1183,7 +1402,12 @@ function handle(msg) {
         let routed = [];
         let scanNs = null;
         try {
-          const out = execFileSync(path.join(BIN_DIR, 'vinext_v13_tool'),
+          /* v14.0 routes over the 40-tool registry (vinext_v14_tool) when
+           * built; falls back to the byte-identical v13 37-tool surface. */
+          const v14bin = path.join(BIN_DIR, 'vinext_v14_tool');
+          const v13bin = path.join(BIN_DIR, 'vinext_v13_tool');
+          const bin = fs.existsSync(v14bin) ? v14bin : v13bin;
+          const out = execFileSync(bin,
             ['route', query], { encoding: 'utf8', timeout: 10000 });
           routed = [...out.matchAll(/^top\d+=(\S+)/gm)].map((m) => m[1]);
           const sm = out.match(/scan_ns=(\d+)/);
@@ -1206,8 +1430,28 @@ function handle(msg) {
     }
     if (method === 'tools/call') {
       recordUtilityEvent(params?.name);
-      const text = callTool(params?.name, params?.arguments);
+      v14OnActivity();
+      const raw = callTool(params?.name, params?.arguments);
+      /* ---- v14.0 choke point C2: Secret Shield before structuredContent.
+       * Every tool result crosses the same redaction decisions as the
+       * memory tier (C1); a redaction that cannot fit its cap is
+       * fail-closed replaced by an error envelope, never half-shielded. */
+      const sh = ssScan(raw);
+      let text = sh.out;
+      if (sh.report.truncated) {
+        text = JSON.stringify({ ok: false, shield: 'REDACT_TRUNCATED',
+          redactions: sh.report.redactions,
+          note: 'output exceeded the redaction cap; fail-closed rejection (never emitted half-redacted)' });
+      }
       const result = { content: [{ type: 'text', text }] };
+      const meta = {};
+      if (sh.report.redactions > 0 || sh.report.truncated) {
+        meta['vinext/shield'] = {
+          redactions: sh.report.redactions,
+          wires_passed: sh.report.wires_passed,
+          truncated: Boolean(sh.report.truncated),
+        };
+      }
       try {
         const parsed = JSON.parse(text);
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -1216,7 +1460,6 @@ function handle(msg) {
         }
       } catch { /* non-JSON tool output stays text-only */ }
       const ui = TOOL_UI[params?.name];
-      const meta = {};
       if (ui) meta['vinext/ui'] = ui;
       if (params?._meta?.toon === true) meta.toon = true;
       if (Object.keys(meta).length) result._meta = meta;

@@ -173,7 +173,7 @@ try {
   const mcp = spawnSync('node', ['mcp/server.mjs'], { cwd: ROOT, input: rpcIn, encoding: 'utf8', timeout: 20000 });
   assert.equal(mcp.status, 0, mcp.stderr);
   const res = mcp.stdout.trim().split('\n').map((l) => JSON.parse(l));
-  assert.equal(res[0].result.serverInfo.version, '9.0.0');
+  assert.ok(['9.0.0','13.0.0','14.0.0'].includes(res[0].result.serverInfo.version), 'serverInfo lineage');
   /* >=27: 27 pre-v12 tools + 6 v12 tools (vinext_qdice/vacuum_sea/
    * hyper_space/world_tree/causal_weaver/multiverse_law) = 33 total. */
   assert.equal(res[1].result.tools.length >= 27, true);

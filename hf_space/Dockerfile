@@ -27,6 +27,7 @@ RUN set -e; \
     TARGETS="build/genesis_stage0 build/genesis_compiler build/evolve_engine build/proofgrid_node build/genesis_cli build/world_sim build/soph_host"; \
     if [ -f core/vinext_v4_tool.c ]; then TARGETS="$TARGETS build/vinext_v4_tool"; fi; \
     if [ -f core/vinext_omega_tool.c ]; then TARGETS="$TARGETS build/vinext_omega"; fi; \
+    if [ -f core/vinext_v14_tool.c ]; then TARGETS="$TARGETS build/vinext_v14_tool"; fi; \
     make -j2 $TARGETS; \
     mkdir -p /out_bins && cp $TARGETS /out_bins/
 
@@ -49,6 +50,9 @@ COPY --from=builder --chown=1000:1000 /src/grammar /app/grammar
 COPY --from=builder --chown=1000:1000 /src/hf_space/daemon.mjs /src/hf_space/dynamic_receipt.mjs /src/hf_space/omni_modules.mjs /src/hf_space/omni_cortex.mjs /src/hf_space/swarm_git.mjs /src/hf_space/index.html /app/hf_space/
 # v9.0 OMNI-BRIDGE: daemon.mjs imports ../mcp/server.mjs (MCP/A2A codec bridge)
 COPY --from=builder --chown=1000:1000 /src/mcp /app/mcp
+# v14.0 OMEGA SOVEREIGN: mcp/server.mjs imports ../security/secret_shield.mjs
+# (C2 choke point) — the runtime image must carry the JS mirror too
+COPY --from=builder --chown=1000:1000 /src/security/*.mjs /app/security/
 
 USER 1000
 ENV HOST=0.0.0.0 \
